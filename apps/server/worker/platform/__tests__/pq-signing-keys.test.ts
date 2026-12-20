@@ -178,7 +178,11 @@ describe('POST /v1/platform/pq-signing-keys', () => {
 
   it('publishes alongside a pending classical next key without touching it', async () => {
     const h = harness()
-    seedClassicalKey(h.db, { kid: 'k_active', status: 'active', createdAt: NOW - 30 * 24 * HOUR_MS })
+    seedClassicalKey(h.db, {
+      kid: 'k_active',
+      status: 'active',
+      createdAt: NOW - 30 * 24 * HOUR_MS,
+    })
     seedClassicalKey(h.db, { kid: 'k_next', status: 'next', createdAt: NOW - HOUR_MS })
 
     const res = await post(h, '')
@@ -238,7 +242,11 @@ describe('POST /v1/platform/pq-signing-keys/:kid/activate', () => {
 
   it('promotes a warm next key and moves the previous active key to retiring', async () => {
     const h = harness()
-    seedClassicalKey(h.db, { kid: 'k_active', status: 'active', createdAt: NOW - 30 * 24 * HOUR_MS })
+    seedClassicalKey(h.db, {
+      kid: 'k_active',
+      status: 'active',
+      createdAt: NOW - 30 * 24 * HOUR_MS,
+    })
     seedPqKey(h.db, { kid: 'pq_old', status: 'active', createdAt: NOW - 30 * 24 * HOUR_MS })
     seedPqKey(h.db, { kid: 'pq_new', status: 'next', createdAt: NOW - 2 * HOUR_MS })
 
@@ -272,7 +280,11 @@ describe('signing key lane isolation', () => {
 
   it('classical activation neither lists nor activates a PQ kid', async () => {
     const h = harness()
-    seedClassicalKey(h.db, { kid: 'k_active', status: 'active', createdAt: NOW - 30 * 24 * HOUR_MS })
+    seedClassicalKey(h.db, {
+      kid: 'k_active',
+      status: 'active',
+      createdAt: NOW - 30 * 24 * HOUR_MS,
+    })
     seedPqKey(h.db, { kid: 'pq_next', status: 'next', createdAt: NOW - 2 * HOUR_MS })
 
     const res = await post(h, '/pq_next/activate', true, CLASSICAL)
@@ -301,9 +313,9 @@ describe('signing key lane isolation', () => {
     seedPqKey(h.db, { kid: 'pq_next', status: 'next', createdAt: NOW })
     seedPqKey(h.db, { kid: 'pq_active', status: 'active', createdAt: NOW })
 
-    expect(() => seedClassicalKey(h.db, { kid: 'k_next2', status: 'next', createdAt: NOW })).toThrow(
-      /UNIQUE/,
-    )
+    expect(() =>
+      seedClassicalKey(h.db, { kid: 'k_next2', status: 'next', createdAt: NOW }),
+    ).toThrow(/UNIQUE/)
     expect(() => seedPqKey(h.db, { kid: 'pq_next2', status: 'next', createdAt: NOW })).toThrow(
       /UNIQUE/,
     )

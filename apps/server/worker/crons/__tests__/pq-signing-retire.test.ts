@@ -43,11 +43,21 @@ describe('rotateSigningKeysCheck ML-DSA-65 lane', () => {
   it('retires only retiring PQ keys past retire_after and never promotes or publishes', async () => {
     const db = new SqliteD1()
     seedKey(db, { kid: 'pq_past', alg: 'ML-DSA-65', status: 'retiring', retireAfter: NOW - 1 })
-    seedKey(db, { kid: 'pq_future', alg: 'ML-DSA-65', status: 'retiring', retireAfter: NOW + 60_000 })
+    seedKey(db, {
+      kid: 'pq_future',
+      alg: 'ML-DSA-65',
+      status: 'retiring',
+      retireAfter: NOW + 60_000,
+    })
     seedKey(db, { kid: 'pq_next', alg: 'ML-DSA-65', status: 'next' })
     // A PQ active key older than 90 days triggers no publish: publishing a PQ key is an admin
     // action only.
-    seedKey(db, { kid: 'pq_active', alg: 'ML-DSA-65', status: 'active', activatedAt: NOW - 91 * DAY_MS })
+    seedKey(db, {
+      kid: 'pq_active',
+      alg: 'ML-DSA-65',
+      status: 'active',
+      activatedAt: NOW - 91 * DAY_MS,
+    })
 
     await run(db)
 
@@ -67,7 +77,9 @@ describe('rotateSigningKeysCheck ML-DSA-65 lane', () => {
     await run(db)
 
     const published = rows(db).filter((r) => !['k_active', 'pq_next'].includes(String(r['kid'])))
-    expect(published).toEqual([{ kid: expect.stringMatching(/^key_/), alg: 'ES256', status: 'next' }])
+    expect(published).toEqual([
+      { kid: expect.stringMatching(/^key_/), alg: 'ES256', status: 'next' },
+    ])
     expect(rows(db).filter((r) => r['alg'] === 'ML-DSA-65')).toEqual([
       { kid: 'pq_next', alg: 'ML-DSA-65', status: 'next' },
     ])
