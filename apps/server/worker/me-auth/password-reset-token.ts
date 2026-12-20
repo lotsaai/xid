@@ -10,6 +10,7 @@ import type { ResetTokenContext } from '../auth/password'
 import { recordAuthTokenIssued } from '../auth/token-audit'
 import { hostedAuthOriginForTenant } from '../lib/hosted-origin'
 import { enqueueTransactionalEmail } from '../lib/transactional-email'
+import { AppError } from '../lib/errors'
 import type { TenantVar } from '../lib/types'
 import { loadActiveSigner } from '../oidc/shared'
 
@@ -26,16 +27,23 @@ type IssueResetTokenInput = {
   db: ReturnType<typeof createTenantDb>
   userId: string
   flow?: ResetFlow | null
-  email?: string | null
+  email: string
 }
 
+// 收件邮箱按 租户 + 用户 + normalized 地址 直接定位到行,把行 id 签进 token:
+// 移除后重新绑定同一地址会得到新行,旧链接随之失效。找不到行就不签发。
 async function resetTokenContext(input: IssueResetTokenInput): Promise<Partial<ResetTokenContext>> {
-  const email = input.email?.trim().toLowerCase()
+  const email = input.email.trim().toLowerCase()
+  const row = await input.db.userEmails.findOne(
+    and(eq(schema.userEmails.userId, input.userId), eq(schema.userEmails.email, email)),
+  )
+  if (!row || row.userId !== input.userId) throw new AppError('invalid_request')
   return {
     intent: input.flow?.intent ?? null,
     continuePath: input.flow?.continuePath ?? null,
     clientId: input.flow?.applicationClientId ?? null,
-    emailHash: email ? await sha256Hex(email) : null,
+    emailHash: await sha256Hex(email),
+    emailId: row.id,
   }
 }
 
@@ -72,7 +80,7 @@ export async function issuePasswordResetToken(
 }
 
 export async function sendPasswordResetEmail(
-  input: IssueResetTokenInput & { email: string; locale: string },
+  input: IssueResetTokenInput & { locale: string },
 ): Promise<void> {
   const { token } = await issuePasswordResetToken(input)
   const fragment = new URLSearchParams({ token }).toString()

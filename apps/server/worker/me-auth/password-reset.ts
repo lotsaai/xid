@@ -31,6 +31,7 @@ import { postAuthRedirectPath, resolvePostAuthMfaGate } from '../lib/mfa-session
 import { shouldSkipDefaultMembership } from './passwordless-users'
 import { sendPasswordResetEmail, type ResetFlow } from './password-reset-token'
 import { redeemResetToken, resolveBoundResetEmail } from './password-reset-redeem'
+import type { BoundResetEmail } from './password-reset-redeem'
 
 const nullableString = v.optional(v.nullable(v.string()))
 const forgotBodySchema = v.object({
@@ -142,22 +143,26 @@ async function applyEmailProof(opts: {
   db: Db
   tenant: TenantVar
   userId: string
-  emailHash: string | null
+  boundEmail: BoundResetEmail
   hadPassword: boolean
   flow: ResetFlow
 }): Promise<void> {
-  const { db, tenant, userId } = opts
-  if (!opts.emailHash) return
+  const { db, tenant, userId, boundEmail } = opts
   const user = await db.users.findOne(eq(schema.users.id, userId))
-  if (!user?.primaryEmailId) return
+  // 只有兑换时绑定的那一行仍是主邮箱才算证明;更新同样以行 id + 用户 + 地址为前提。
+  if (!user?.primaryEmailId || user.primaryEmailId !== boundEmail.id) return
   const primary = await db.userEmails.findOne(
-    and(eq(schema.userEmails.id, user.primaryEmailId), eq(schema.userEmails.userId, userId)),
+    and(eq(schema.userEmails.id, boundEmail.id), eq(schema.userEmails.userId, userId)),
   )
-  if (!primary || (await sha256Hex(primary.email.trim().toLowerCase())) !== opts.emailHash) return
+  if (!primary || primary.email !== boundEmail.email) return
   if (!primary.verified || primary.verificationStatus !== 'verified') {
     await db.userEmails.update(
       { verified: true, verificationStatus: 'verified', verifiedAt: new Date() },
-      and(eq(schema.userEmails.id, primary.id), eq(schema.userEmails.userId, userId)),
+      and(
+        eq(schema.userEmails.id, boundEmail.id),
+        eq(schema.userEmails.userId, userId),
+        eq(schema.userEmails.email, boundEmail.email),
+      ),
     )
   }
   const skipDefaultMembership = shouldSkipDefaultMembership({
@@ -235,7 +240,7 @@ export async function handleResetPassword(c: Context<XidHonoEnv>): Promise<Respo
     const tokenHash = await sha256Hex(token)
     await assertResetTokenRedeemable(db, tokenHash, verified.userId)
     // 签发时的收件邮箱必须仍绑定在该用户上,且仍满足当前租户邮箱域策略。
-    const boundEmail = await resolveBoundResetEmail(db, verified.userId, verified.context.emailHash)
+    const boundEmail = await resolveBoundResetEmail(db, verified.userId, verified.context)
     try {
       assertEmailAllowed(tenant, boundEmail.email)
     } catch (error) {
@@ -263,7 +268,7 @@ export async function handleResetPassword(c: Context<XidHonoEnv>): Promise<Respo
       db,
       tenant,
       userId: verified.userId,
-      emailHash: verified.context.emailHash,
+      boundEmail,
       hadPassword,
       flow,
     })

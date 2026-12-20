@@ -284,6 +284,7 @@ export type ResetTokenPayload = {
   continue_path?: string
   client_id?: string
   email_hash?: string
+  email_id?: string
 }
 
 // 签名保护的续跑上下文与收件邮箱绑定;取值由调用方校验(intent/continue 走 resolveHostedAuthFlow)。
@@ -292,6 +293,7 @@ export type ResetTokenContext = {
   continuePath: string | null
   clientId: string | null
   emailHash: string | null
+  emailId: string | null
 }
 
 const RESET_CONTEXT_CLAIMS = {
@@ -299,6 +301,7 @@ const RESET_CONTEXT_CLAIMS = {
   continuePath: 'continue_path',
   clientId: 'client_id',
   emailHash: 'email_hash',
+  emailId: 'email_id',
 } as const satisfies Record<keyof ResetTokenContext, keyof ResetTokenPayload>
 
 function resetContextClaims(
@@ -318,6 +321,7 @@ function readResetContext(payload: Record<string, unknown>): ResetTokenContext |
     continuePath: null,
     clientId: null,
     emailHash: null,
+    emailId: null,
   }
   for (const [key, claim] of Object.entries(RESET_CONTEXT_CLAIMS)) {
     const value = payload[claim]

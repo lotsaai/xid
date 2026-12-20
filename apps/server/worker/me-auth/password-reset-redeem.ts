@@ -6,7 +6,7 @@
 
 import { sha256Hex } from '@xid-kit/crypto'
 import { createTenantDb, schema } from '@xid-kit/db'
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { AppError } from '../lib/errors'
 import { sessionDoRevokeAll } from '../lib/session'
 import { userCredentialRevocationStatements } from '../lib/revoke-user-credentials'
@@ -14,28 +14,25 @@ import type { TenantVar } from '../lib/types'
 import { constantTimeEqualStr } from '../auth/otp'
 
 const RESET_PURPOSE = 'password_reset'
-const MAX_USER_EMAILS = 100
 
 export type BoundResetEmail = { id: string; email: string }
 
-// 签发时的收件邮箱必须仍属于该用户(同租户)。邮箱被移除/转给他人/token 未绑定邮箱 -> token_invalid。
+// 签发时绑定的收件邮箱行(email_id)必须仍属于该用户(同租户)且地址哈希一致。按行 id 直接定位,不枚举用户邮箱。
+// 行被移除/重新绑定(新行 id)/转给他人,或旧链接没有 email_id -> token_invalid(fail closed)。
 export async function resolveBoundResetEmail(
   db: ReturnType<typeof createTenantDb>,
   userId: string,
-  emailHash: string | null,
+  binding: { emailId: string | null; emailHash: string | null },
 ): Promise<BoundResetEmail> {
-  if (!emailHash) throw new AppError('token_invalid')
-  const rows = await db.userEmails.findMany(eq(schema.userEmails.userId, userId), {
-    limit: MAX_USER_EMAILS,
-  })
-  let bound: BoundResetEmail | null = null
-  for (const row of rows) {
-    if (row.userId !== userId) continue
-    const hash = await sha256Hex(row.email.trim().toLowerCase())
-    if (constantTimeEqualStr(hash, emailHash) && !bound) bound = { id: row.id, email: row.email }
-  }
-  if (!bound) throw new AppError('token_invalid')
-  return bound
+  const { emailId, emailHash } = binding
+  if (!emailId || !emailHash) throw new AppError('token_invalid')
+  const row = await db.userEmails.findOne(
+    and(eq(schema.userEmails.id, emailId), eq(schema.userEmails.userId, userId)),
+  )
+  if (!row || row.userId !== userId) throw new AppError('token_invalid')
+  const hash = await sha256Hex(row.email.trim().toLowerCase())
+  if (!constantTimeEqualStr(hash, emailHash)) throw new AppError('token_invalid')
+  return { id: row.id, email: row.email }
 }
 
 export type RedeemResetInput = {

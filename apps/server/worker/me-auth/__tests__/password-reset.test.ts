@@ -93,6 +93,7 @@ function validReset(
     continuePath: string | null
     clientId: string | null
     emailHash: string | null
+    emailId: string | null
   }> = {},
 ) {
   return {
@@ -104,6 +105,7 @@ function validReset(
       continuePath: null,
       clientId: null,
       emailHash: 'hash-of-token',
+      emailId: 'email-1',
       ...context,
     },
   }
@@ -626,10 +628,9 @@ function resetDb(tokenRow: { userId: string; consumedAt: Date | null; expiresAt:
       findOne: vi.fn().mockResolvedValue({ id: 'user-1', status: 'active', deletedAt: null }),
     },
     userEmails: {
-      findMany: vi
+      findOne: vi
         .fn()
-        .mockResolvedValue([{ id: 'email-1', userId: 'user-1', email: 'user@example.com' }]),
-      findOne: vi.fn().mockResolvedValue(undefined),
+        .mockResolvedValue({ id: 'email-1', userId: 'user-1', email: 'user@example.com' }),
       update: vi.fn().mockResolvedValue([]),
     },
     passwords: {
@@ -802,11 +803,9 @@ describe('POST /auth/reset-password', () => {
     const membershipInsert = vi.fn().mockResolvedValue([])
     Object.assign(db, {
       userEmails: {
-        findMany: vi
-          .fn()
-          .mockResolvedValue([{ id: 'email-1', userId: 'user-1', email: 'user@example.com' }]),
         findOne: vi.fn().mockResolvedValue({
           id: 'email-1',
+          userId: 'user-1',
           email: 'user@example.com',
           verified: false,
           verificationStatus: 'unverified',
@@ -984,7 +983,7 @@ describe('POST /auth/reset-password', () => {
       consumedAt: null,
       expiresAt: new Date(Date.now() + 900000),
     })
-    vi.mocked(db.userEmails.findMany).mockResolvedValue([])
+    vi.mocked(db.userEmails.findOne).mockResolvedValue(undefined)
     vi.mocked(createTenantDb).mockReturnValue(db)
     const { env, batch } = resetEnv()
     const app = makeApp(registerSessionAuthRoutes)
@@ -995,6 +994,28 @@ describe('POST /auth/reset-password', () => {
     })
 
     expect(((await res.json()) as { code: string }).code).toBe('token_invalid')
+    expect(batch).not.toHaveBeenCalled()
+    expect(db.sessions.insert).not.toHaveBeenCalled()
+  })
+
+  it('rejects a legacy link without email_id before any email lookup or write', async () => {
+    vi.mocked(verifyResetToken).mockResolvedValue(validReset({ emailId: null }))
+    const db = resetDb({
+      userId: 'user-1',
+      consumedAt: null,
+      expiresAt: new Date(Date.now() + 900000),
+    })
+    vi.mocked(createTenantDb).mockReturnValue(db)
+    const { env, batch } = resetEnv()
+    const app = makeApp(registerSessionAuthRoutes)
+
+    const res = await post(app, env, '/auth/reset-password', {
+      token: 'valid.token',
+      password: 'NewStrongPass1',
+    })
+
+    expect(((await res.json()) as { code: string }).code).toBe('token_invalid')
+    expect(db.userEmails.findOne).not.toHaveBeenCalled()
     expect(batch).not.toHaveBeenCalled()
     expect(db.sessions.insert).not.toHaveBeenCalled()
   })
