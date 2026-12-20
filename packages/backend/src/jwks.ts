@@ -2,6 +2,7 @@
 
 import type { Jwks, PublicJwk, VerifyKeySet } from '@xid-kit/crypto'
 import { importJwkForVerify } from '@xid-kit/crypto'
+import { SIGNING_ALGS, type SigningAlg } from '@xid-kit/types'
 
 import { AppError } from './errors'
 
@@ -18,12 +19,29 @@ function isImportedKey(key: JwtKey): key is { alg: PublicJwk['alg']; publicKey: 
   return 'publicKey' in key
 }
 
+const CLASSICAL_KTY: Readonly<Record<SigningAlg, string>> = {
+  ES256: 'EC',
+  RS256: 'RSA',
+  PS256: 'RSA',
+}
+
+// JWKS 可同时发布本 SDK 不支持的密钥(如 ML-DSA-65 AKP):按 RFC 7517 5 节忽略,只导入 alg/kty 匹配的经典密钥;
+// 指向被忽略 kid 的 token 照常验签失败。显式传入的单个 JWK 不过滤,仍按原样导入校验。
+function isClassicalJwk(jwk: { alg?: unknown; kty?: unknown }): jwk is PublicJwk {
+  return (
+    (SIGNING_ALGS as readonly unknown[]).includes(jwk.alg) &&
+    CLASSICAL_KTY[jwk.alg as SigningAlg] === jwk.kty
+  )
+}
+
 // 单 CryptoKey 无 kid 时用占位空 kid,verifyJwt 对单钥集忽略 kid;多 kid 轮换须传 JWKS。
 export async function toVerifyKeySet(key: JwtKey): Promise<VerifyKeySet> {
   if (isImportedKey(key)) {
     return { keys: [{ kid: '', alg: key.alg, publicKey: key.publicKey }] }
   }
-  const jwks: readonly PublicJwk[] = isJwks(key) ? key.keys : [key as PublicJwk]
+  const jwks: readonly PublicJwk[] = isJwks(key)
+    ? key.keys.filter(isClassicalJwk)
+    : [key as PublicJwk]
   const keys = await Promise.all(
     jwks.map(async (jwk) => ({
       kid: jwk.kid,
