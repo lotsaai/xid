@@ -346,6 +346,39 @@ default signing source for `xid.dev`.
   signing to the new kid -> delete the old public key once old tokens have expired
 - If advanced compliance (FIPS 140-2 L3) becomes a requirement, an external KMS can be integrated
   over mTLS; the architecture reserves the substitution point
+- Opt-in post-quantum lane (`client_credentials` access tokens only). Its ML-DSA-65 keys are rows
+  of the same `instance_signing_keys` table with `alg = 'ML-DSA-65'` and a `pq_` kid, wrapped under
+  the same KEK; there is no second signing table. The `alg` value partitions the table into two
+  lanes with independent lifecycles: every classical query (TenantContext `signingKeys`, the
+  classical activation endpoint, the 90-day publish cron, bootstrap repair, ops attention) excludes
+  `ML-DSA-65` rows, and the partial UNIQUE indexes allow one classical `next` plus one PQ `next` and
+  one PQ `active` per instance. PQ keys are never published by the cron and never become the
+  classical active signer.
+  - Opt-in is three-way and fail closed. The lane is used only when the requested resource server
+    has `signing_alg = 'ML-DSA-65'`, the TenantContext token policy sets `mlDsaClientCredentials`,
+    and the client sets `access_token_signing_alg = 'ML-DSA-65'`. A resource server that requires
+    ML-DSA-65 never receives an ES256 `client_credentials` token: a missing opt-in returns
+    `invalid_target`; a runtime without native ML-DSA-65, or no active PQ key, returns
+    `temporarily_unavailable`. A client opt-in alone changes nothing; requests without a PQ
+    resource stay ES256. User grants, ID tokens, discovery algorithm lists and org claims are
+    unchanged
+  - Publish before use: an Instance Manager publishes a PQ key as `next` (step-up required); JWKS
+    emits it immediately as an RFC 9964 `AKP` key, and activation is refused until one JWKS cache
+    TTL after publication. The JWKS KV cache key embeds the PQ kid set, so publishing or retiring a
+    PQ key changes the key and a stale cached JWKS is never served; a PQ `next -> active` does not
+    change the kid set or the emitted keys. Activation moves the previous PQ active key to
+    `retiring` with a grace window covering the longest access token TTL plus one JWKS TTL; the
+    daily cron retires it (step 4, shared with the classical lane)
+  - Plaintext PKCS8 and the decoded KEK are zeroed in `finally` blocks, including on failure
+  - Runtime: Core enables the `webcrypto_modern_algorithms` compatibility flag, which exposes native
+    ML-DSA-65 in workerd (verified on workerd 1.20261001: generate, PKCS8 export and
+    non-extractable re-import, AKP JWK round trip, sign and verify). Without the flag the lane fails
+    closed
+  - Trade-off: one table keeps a single signing source (iron rule 4) at the cost of an `alg`
+    predicate on every classical query; the alternative second table was rejected because it adds
+    a second signing source. Rollback: before running older code, set PQ rows to `retired`
+    (`UPDATE ... SET status = 'retired' WHERE alg = 'ML-DSA-65'`), because older code does not
+    filter by lane in its activation endpoint
 
 ### 7.2 Protocol-layer security (RFC 9700 / OWASP ASVS 10)
 

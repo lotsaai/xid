@@ -1,4 +1,4 @@
-<!-- xid-translation source=docs/design/00-overview.md source-commit=working-tree source-blob=1504f6b4c530388f86beafae24b191e2824ff8fc -->
+<!-- xid-translation source=docs/design/00-overview.md source-commit=working-tree source-blob=fd084dd1d754e35686d31e435d9eac8f2bf7031f -->
 
 > Translation of `docs/design/00-overview.md` at commit `5d55b0c`. The English version is authoritative.
 > 本文是 [`docs/design/00-overview.md`](../../design/00-overview.md) 的中文翻译,英文版为准。两版不一致时以英文版为准。
@@ -260,6 +260,7 @@ POST /v1/organizations/:orgId/custom-hostnames
 - 算法 ES256(密钥小、签名快、JWKS 体积小,优于 RS256;但对外仍支持 RS256 兼容老客户端)
 - 每个 instance 多 kid 并存,JWKS 输出所有未过期公钥,四步轮换(加新公钥 -> 等缓存 TTL -> 切签名 -> 旧 token 过期后删旧公钥)
 - 进阶合规(FIPS 140-2 L3)需求出现时接外部 KMS(mTLS 调用),架构预留替换点
+- 可选后量子通道(仅 `client_credentials`):独立的 per-instance ML-DSA-65 密钥存 `instance_pq_signing_keys`,同一 KEK 信封加密,kid 前缀 `pq_`。只有租户 token policy 设置 `mlDsaClientCredentials`、client 设置 `access_token_signing_alg = 'ML-DSA-65'`、且所请求 resource server 的 `signing_alg = 'ML-DSA-65'` 时才使用。要求 ML-DSA-65 的 resource server 绝不会拿到 ES256 token:缺少 opt-in 返回 `invalid_target`,运行时没有原生 ML-DSA-65 或没有 active 密钥返回 `temporarily_unavailable`。公钥在 `next` 阶段即以 RFC 9964 `AKP` 形状发布到 JWKS,Instance Manager 只能在 JWKS 缓存 TTL 之后激活。ES256、ID Token 与用户 grant 不变。Workers 运行时支持为 `UNKNOWN`:workerd 1.20261001 没有原生 ML-DSA-65,该通道在其上 fail closed
 
 ### 7.2 协议层安全(RFC 9700 / OWASP ASVS 10)
 

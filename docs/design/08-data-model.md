@@ -518,6 +518,7 @@ entity).
 | access_token_format                 | text            | NOT NULL                                      | `'jwt'`                                         | `jwt`/`opaque` (see chapter 03 section 3)                                                                                                              |
 | access_token_ttl_sec                | integer number  | nullable                                      | null                                            | Nullable; NULL means inherit the tenant token policy (the three-level chain application -> org -> instance, bounds 60-86400, see chapter 03 section 3) |
 | id_token_signed_alg                 | text            | NOT NULL                                      | `'ES256'`                                       | Overridable per client (`RS256`/`PS256`)                                                                                                               |
+| access_token_signing_alg            | text            | nullable                                      | null                                            | `NULL` = classical ES256; `ML-DSA-65` opts the client in to PQ `client_credentials` tokens (see 00 7.1)                                                |
 | first_party                         | integer boolean | NOT NULL                                      | `0`                                             | First-party clients skip consent (see chapter 03 section 10.5)                                                                                         |
 | require_org_context                 | integer boolean | NOT NULL                                      | `0`                                             | Force org selection (see chapter 02 section 4)                                                                                                         |
 | custom_claims_config                | text json       | NOT NULL                                      | `{}`                                            | Client-level custom claim injection declaration (see chapter 02 section 7.1; keys MUST be declared explicitly)                                         |
@@ -1395,7 +1396,7 @@ parsing overhead and field ordering ambiguity, consistent with CertStore (see 16
 | id                      | text           | PK                           | `sk_`+nanoid |                                                                                                                                                                          |
 | instance_id             | text           | NOT NULL, FK -> instances.id | --           | The instance issuer's default signing key                                                                                                                                |
 | kid                     | text           | NOT NULL                     | --           | The JWK key id used in the JWKS output; see `UNIQUE(instance_id,kid)`                                                                                                    |
-| alg                     | text           | NOT NULL                     | `'ES256'`    | `ES256` (default) / `RS256` / `PS256`                                                                                                                                    |
+| alg                     | text           | NOT NULL                     | `'ES256'`    | `ES256` (default) / `RS256` / `PS256` classical lane; `ML-DSA-65` opt-in PQ lane (`client_credentials` only, `pq_` kid, see chapter 00 section 7.1)                     |
 | public_key_jwk          | text json      | NOT NULL                     | --           | The public JWK (served directly by the JWKS endpoint, see /jwks in chapter 03 section 1)                                                                                 |
 | private_key_iv          | blob buffer    | NOT NULL                     | --           | The AES-256-GCM IV (12 bytes)                                                                                                                                            |
 | private_key_ciphertext  | blob buffer    | NOT NULL                     | --           | The private key ciphertext wrapped by the KEK (AES-256-GCM); the plaintext private key exists only briefly inside the isolate (see the signing-keys rule)                |
@@ -1406,9 +1407,13 @@ parsing overhead and field ordering ambiguity, consistent with CertStore (see 16
 | retire_after            | integer ts_ms  | nullable                     | null         | Delete the public key once old tokens have expired                                                                                                                       |
 | created_at / updated_at | integer ts_ms  | NOT NULL                     | See 9.3      |                                                                                                                                                                          |
 
-Indexes: `UNIQUE(instance_id, kid)`, `INDEX(instance_id, status)`. JWKS publishes every unexpired
-public key with `status IN (active,next,retiring)` (multiple kids coexist so rotation never interrupts
-verification, see the signing-keys rule).
+Indexes: `UNIQUE(instance_id, kid)`, `INDEX(instance_id, status)`, and partial UNIQUE(instance_id)
+per lane: `instance_signing_keys_instance_next_unq` (`status = 'next' AND alg <> 'ML-DSA-65'`),
+`instance_signing_keys_instance_pq_next_unq` (`status = 'next' AND alg = 'ML-DSA-65'`) and
+`instance_signing_keys_instance_pq_active_unq` (`status = 'active' AND alg = 'ML-DSA-65'`). JWKS
+publishes every unexpired public key with `status IN (active,next,retiring)` (multiple kids coexist
+so rotation never interrupts verification, see the signing-keys rule); `ML-DSA-65` rows are emitted
+as RFC 9964 `AKP` keys and never enter the classical signer set.
 
 ### 16.5 directories (SCIM directory connections, see chapter 04 sections 6 and 10.2)
 
