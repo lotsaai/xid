@@ -273,8 +273,9 @@ detail goes to the audit log):
 - Reset tokens are stored as SHA-256 hashes only; the token itself never enters the database, so a
   database leak cannot be replayed
 - Issuing another reset email does not revoke an unconsumed reset link that is still within its
-  15-minute lifetime. Each link remains independently single-use; consumed and expired rows are
-  removed opportunistically during later issuance.
+  15-minute lifetime. Each link remains independently single-use until one of them completes a
+  reset, which consumes the rest; consumed and expired rows are removed opportunistically during
+  later issuance.
 - Entering password recovery from an Organization-scoped Hosted Auth page preserves the
   `organization_id` and locale in both directions. The request sends that Organization hint through
   the normal Tenant resolver; dropping it would silently run the enumeration-resistant request
@@ -296,8 +297,21 @@ detail goes to the audit log):
   same default Membership that Email verification grants.
 - A successful reset revokes every existing credential of the user before the new session is
   issued: SessionDO entries, D1 sessions in `active`, `pending_mfa`, or `pending_mfa_setup`,
-  outstanding access tokens through the denylist, and every refresh-token family. A password change
-  performs the same revocation but keeps the current session.
+  outstanding access tokens through the denylist, every refresh-token family, and every other
+  unconsumed reset link of the user. A password change performs the same revocation (except reset
+  links) but keeps the current session.
+- Reset redemption re-checks eligibility at the moment it writes, not only in the precheck: the
+  token row is in the token's Tenant, bound to the same user, unconsumed and unexpired; the user is
+  still `active` and not deleted; and the recipient Email (`email_hash`) is still the same
+  `user_emails` row with the same address on that user in that Tenant. Token consumption, the
+  password write (old hash archived to history), and the D1 credential cutoff commit in one D1
+  batch. Every statement re-asserts those conditions, so any failed condition or mid-batch error
+  leaves zero writes and returns `token_invalid`. A password written by another path after the
+  precheck is archived to history and replaced like any current password.
+- SessionDO revoke-all runs after that commit. Session reads require both the D1 status and
+  SessionDO, so the committed D1 cutoff already rejects old sessions. If SessionDO fails the
+  request fails closed with `server_error` and issues no new session; the token stays consumed and
+  the new password stays in force, so the user signs in with it.
 - Setting a new password (reset, first password, or change) applies one gate in order: length
   12-128 (`validation_failed`), HIBP (`password_breached`), recent history (`password_reused`).
   Every failure carries `meta.paramName` for the password field.
@@ -573,8 +587,9 @@ audited as `connection.unlinked`. Step-up for this deletion is not implemented.
   the token and issue a session.
 - Resending a magic link does not revoke another unconsumed magic link that is still within its
   15-minute lifetime. Every issued link remains independently single-use. The same parallel-validity
-  rule applies to Email verification and password-reset links; OTP deliberately keeps only the most
-  recently issued code per user and channel.
+  rule applies to Email verification and password-reset links (a completed reset consumes the
+  user's other reset links); OTP deliberately keeps only the most recently issued code per user and
+  channel.
 - OTPs are stored as SHA-256 hashes and marked consumed immediately after successful verification
 - OTP send and verify resolve the Tenant through one shared function with the same channel,
   identifier, Organization hint, intent, and application client, so a code is always verified in the

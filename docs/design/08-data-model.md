@@ -774,8 +774,9 @@ Indexes: `INDEX(tenant_id, user_id, created_at)`.
 Indexes: `UNIQUE(token_hash)`, `INDEX(tenant_id, user_id)`.
 
 Issuing another password-reset link preserves every unconsumed row whose `expires_at` is still in
-the future. Each row remains independently single-use. Issuance may hard-delete only consumed or
-expired rows for the same user and purpose.
+the future. Each row remains independently single-use. A successful reset consumes the redeemed
+row and every other unconsumed `password_reset` row of the user in the same D1 batch. Issuance may
+hard-delete only consumed or expired rows for the same user and purpose.
 
 ### 12.3a verification_tokens (the shared short-lived token table for magic link and OTP, = the OtpCode/MagicLinkToken entities, see chapter 01 section 4)
 
