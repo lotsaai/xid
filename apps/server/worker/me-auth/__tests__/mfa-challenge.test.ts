@@ -19,7 +19,7 @@ vi.mock('@xid-kit/db', () => ({
     passkeyCredentials: { userId: 'userId', revokedAt: 'revokedAt' },
     backupCodes: { userId: 'userId', used: 'used' },
     verificationTokens: { tokenHash: 'tokenHash' },
-    sessions: { id: 'id' },
+    sessions: { id: 'id', userId: 'userId', status: 'status' },
   },
 }))
 
@@ -208,7 +208,7 @@ describe('POST /auth/mfa/verify', () => {
 
   it('totp 正确 -> 200(非 stepUp:touch session)', async () => {
     vi.mocked(verifyTotp).mockResolvedValue({ ok: true })
-    const update = vi.fn().mockResolvedValue([])
+    const update = vi.fn().mockResolvedValue([{ id: 'sess-1' }])
     vi.mocked(createTenantDb).mockReturnValue({
       mfaFactors: { findOne: vi.fn().mockResolvedValue({ id: 'factor-1' }) },
       sessions: { update },
@@ -237,7 +237,7 @@ describe('POST /auth/mfa/verify', () => {
       return session
     })
     vi.mocked(verifyTotp).mockResolvedValue({ ok: true })
-    const update = vi.fn().mockResolvedValue([])
+    const update = vi.fn().mockResolvedValue([{ id: 'sess-1' }])
     vi.mocked(createTenantDb).mockReturnValue({
       mfaFactors: { findOne: vi.fn().mockResolvedValue({ id: 'factor-1' }) },
       sessions: { update },
@@ -268,7 +268,7 @@ describe('POST /auth/mfa/verify', () => {
   it('backup 正确 -> 200', async () => {
     vi.mocked(verifyAndConsumeBackupCode).mockResolvedValue({ ok: true, codeId: 'bc-1' })
     vi.mocked(createTenantDb).mockReturnValue({
-      sessions: { update: vi.fn().mockResolvedValue([]) },
+      sessions: { update: vi.fn().mockResolvedValue([{ id: 'sess-1' }]) },
     } as unknown as ReturnType<typeof createTenantDb>)
     const app = makeApp(registerSessionAuthRoutes, { session: makeSession() })
     const res = await post(app, makeEnv(), '/auth/mfa/verify', {

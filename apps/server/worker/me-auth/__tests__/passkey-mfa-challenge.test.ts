@@ -12,7 +12,7 @@ vi.mock('@xid-kit/db', () => ({
       credentialId: 'credentialId',
       revokedAt: 'revokedAt',
     },
-    sessions: { id: 'id' },
+    sessions: { id: 'id', userId: 'userId', status: 'status' },
   },
 }))
 
@@ -58,7 +58,7 @@ function makeOAuthStateNs(pending: Record<string, string> | null): DurableObject
 function passkeyDbMocks(
   overrides: { backedUp?: boolean; enterpriseAttestationVerified?: boolean } = {},
 ) {
-  const sessionUpdate = vi.fn().mockResolvedValue(undefined)
+  const sessionUpdate = vi.fn().mockResolvedValue([{ id: 'sess-1' }])
   const credential = {
     id: 'pk_1',
     credentialId: 'cred_1',

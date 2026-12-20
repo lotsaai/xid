@@ -8,7 +8,7 @@ vi.mock('@xid-kit/db', () => ({
     backupCodes: { userId: 'userId', used: 'used' },
     userPhones: { id: 'id', userId: 'userId', verified: 'verified' },
     passkeyCredentials: { userId: 'userId', revokedAt: 'revokedAt' },
-    sessions: { id: 'id' },
+    sessions: { id: 'id', userId: 'userId', status: 'status' },
   },
 }))
 
@@ -80,7 +80,7 @@ function setupSession(overrides: Partial<SessionData> = {}): SessionData {
 }
 
 function mockFactors(state: FactorState): ReturnType<typeof vi.fn> {
-  const sessionUpdate = vi.fn().mockResolvedValue([])
+  const sessionUpdate = vi.fn().mockResolvedValue([{ id: 'sess_1' }])
   // listMfaMethods 每轮先查 TOTP 再查 SMS 因子,按调用奇偶返回对应行。
   let calls = 0
   const mfaFactorFindOne = vi.fn().mockImplementation(async () => {

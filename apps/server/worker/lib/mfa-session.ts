@@ -1,6 +1,6 @@
 import { createTenantDb, schema } from '@xid-kit/db'
 import { normalizeLocalPath, type AmrValue } from '@xid-kit/types'
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import type { Context } from 'hono'
 import { isProductSignUpIntent } from '../../shared/hosted-auth-intent'
 import {
@@ -93,6 +93,8 @@ export async function requireMfaSession(c: Context<XidHonoEnv>): Promise<Session
 }
 
 // 完成一个第二因子后把会话升为 active,并在同一次写入里记录 acr/amr/aal。
+// 条件更新:id + 用户 + 读取时的状态必须仍成立且恰好改一行。凭据截断已把 D1 行置为 revoked 时
+// (即便 SessionDO revoke-all 失败)不会复活会话,返回 unauthorized,不记激活、不签 step-up。
 export async function completeMfaOnSession(
   c: Context<XidHonoEnv>,
   tenant: TenantVar,
@@ -108,7 +110,7 @@ export async function completeMfaOnSession(
     method,
   )
   const db = createTenantDb(c.env.DB, tenant)
-  await db.sessions.update(
+  const updated = await db.sessions.update(
     {
       status: ACTIVE_SESSION_STATUS,
       lastActiveAt: new Date(),
@@ -116,8 +118,13 @@ export async function completeMfaOnSession(
       amr: [...next.amr],
       aal: next.aal,
     },
-    eq(schema.sessions.id, session.sessionId),
+    and(
+      eq(schema.sessions.id, session.sessionId),
+      eq(schema.sessions.userId, session.userId),
+      eq(schema.sessions.status, session.status),
+    ),
   )
+  if (updated.length !== 1) throw new AppError('unauthorized', { httpStatus: 401 })
   recordSessionActivated(c, session)
 }
 
