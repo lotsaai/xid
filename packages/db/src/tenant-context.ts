@@ -178,7 +178,8 @@ export function buildPolicy(
     rememberMeDefault: instanceSession.rememberMeDefault,
   })
   result.token = normalizeTokenPolicy(policy?.tokenPolicy ?? instance.tokenPolicy)
-  // org token_policy 未写 ML-DSA-65 opt-in 时继承 instance 值;org 显式值优先。
+  // When the org token_policy omits the ML-DSA-65 opt-in, inherit the instance value; an explicit
+  // org value wins.
   const orgToken = isRecord(policy?.tokenPolicy) ? policy.tokenPolicy : null
   if (
     orgToken &&
@@ -231,8 +232,9 @@ function buildSigningKeySet(rows: InstanceSigningKeyRow[]): ActiveSigningKeySet 
   }
 }
 
-// 同一张 instance_signing_keys 按 alg 分通道:ML-DSA-65 行只进 pqSigningKeys,
-// buildSigningKeySet 的 SIGNING_ALGS 过滤保证它们永远不进经典 kid 集与经典 signer。
+// One instance_signing_keys table, split into lanes by alg: ML-DSA-65 rows go only into
+// pqSigningKeys, and the SIGNING_ALGS filter in buildSigningKeySet keeps them out of the classical
+// kid set and signer.
 function buildPqSigningKeys(rows: InstanceSigningKeyRow[]): PqSigningKeyMaterial[] {
   return rows
     .filter((r) => r.alg === PQ_SIGNING_ALG && SIGNING_STATUSES.has(r.status as SigningKeyStatus))

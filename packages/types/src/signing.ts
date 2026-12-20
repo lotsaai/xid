@@ -25,7 +25,8 @@ export type SigningKeyMaterial = {
   encryptedPrivateKey: EnvelopeEncryptedKey
 }
 
-// 可选后量子 client_credentials 签发:独立于经典 kid 集的 ML-DSA-65 实例密钥(RFC 9964 AKP JWK)。
+// Optional post-quantum client_credentials signing: ML-DSA-65 instance keys (RFC 9964 AKP JWK),
+// separate from the classical kid set.
 export const PQ_SIGNING_ALG = 'ML-DSA-65' as const
 export type PqSigningAlg = typeof PQ_SIGNING_ALG
 

@@ -1,5 +1,6 @@
-// ML-DSA-65(FIPS 204)实例签名密钥与 JWS:只走运行时原生 Web Crypto,不引入第三方实现。
-// 运行时不支持时返回 unsupported,由调用方 fail closed;JWK 形状遵循 RFC 9964 AKP。
+// ML-DSA-65 (FIPS 204) instance signing keys and JWS: native runtime Web Crypto only, no
+// third-party implementation. Returns unsupported when the runtime lacks it so the caller fails
+// closed; the JWK shape follows RFC 9964 AKP.
 
 import type {
   EnvelopeEncryptedKey,
@@ -14,7 +15,8 @@ import { envelopeDecrypt, envelopeEncrypt } from './envelope'
 import type { JwtClaims } from './jwt'
 
 const encoder = new TextEncoder()
-// crypto 包对 @xid-kit/types 只有类型依赖,常量就地声明并由类型约束保持一致。
+// The crypto package has only a type dependency on @xid-kit/types, so the constant is declared here
+// and the type annotation keeps it in sync.
 const PQ_SIGNING_ALG: PqSigningAlg = 'ML-DSA-65'
 const ML_DSA_ALGORITHM = { name: PQ_SIGNING_ALG } as const
 
@@ -28,7 +30,8 @@ export type MlDsaPublicJwk = {
   use: 'sig'
 }
 
-// 只有 NotSupportedError 代表"运行时没有该算法";其他异常(密文损坏等)照常抛出。
+// Only NotSupportedError means "the runtime lacks this algorithm"; other errors (corrupt
+// ciphertext, etc.) propagate.
 function isNotSupported(error: unknown): boolean {
   return error instanceof Error && error.name === 'NotSupportedError'
 }
@@ -50,7 +53,8 @@ export function mlDsaPublicJwk(
   return { kty: 'AKP', alg: PQ_SIGNING_ALG, pub, kid: material.kid, use: 'sig' }
 }
 
-// extractable 生成 -> PKCS8 信封加密 -> 明文清零;公钥只保留 AKP 必需成员。
+// Generate extractable -> envelope-encrypt PKCS8 -> zero the plaintext; the public key keeps only
+// the required AKP members.
 export async function generateMlDsaSigningKey(options: {
   kid: string
   kekRaw: Uint8Array

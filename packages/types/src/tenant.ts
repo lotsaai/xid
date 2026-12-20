@@ -30,7 +30,8 @@ export type TokenPolicy = {
   sessionTokenTtlSec: number
   refreshIdleTimeoutDays: number
   refreshAbsoluteTimeoutDays: number
-  // 租户级 opt-in:仅当 client 与 resource server 也要求时,client_credentials 才改签 ML-DSA-65。
+  // Tenant-level opt-in: client_credentials switch to ML-DSA-65 only when the client also opts in
+  // and the resource server requires it.
   mlDsaClientCredentials?: boolean
 }
 
@@ -309,7 +310,7 @@ export function normalizeTokenPolicy(input: unknown): TokenPolicy {
       DEFAULT_TOKEN_POLICY.refreshAbsoluteTimeoutDays,
       TOKEN_POLICY_BOUNDS.refreshAbsoluteTimeoutDays,
     ),
-    // 只认字面量 true:缺省、字符串或其他值都保持 ES256,fail closed。
+    // Accept only the literal true: missing, string or any other value stays ES256 (fail closed).
     ...(policyField(source, 'mlDsaClientCredentials', 'ml_dsa_client_credentials') === true
       ? { mlDsaClientCredentials: true }
       : {}),
@@ -491,7 +492,8 @@ export type TenantContext = {
   // 实例默认语言(instances.default_locale):请求语言都不受支持时的回退。
   defaultLocale?: string
   signingKeys: ActiveSigningKeySet
-  // 独立的 ML-DSA-65 实例密钥(next/active/retiring);缺省视为无 PQ 密钥,签发 fail closed。
+  // Separate ML-DSA-65 instance keys (next/active/retiring); absent means no PQ keys, so PQ
+  // issuance fails closed.
   pqSigningKeys?: readonly PqSigningKeyMaterial[]
   policy: TenantPolicy
 }

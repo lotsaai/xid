@@ -262,7 +262,8 @@ export async function grantClientCredentials(tc: TokenContext): Promise<GrantRes
   }
 }
 
-// resource server 要求 ML-DSA-65 时走 PQ 签发(或拒绝);其余保持经典 TenantContext active signer。
+// When the resource server requires ML-DSA-65, issue via PQ (or reject); otherwise keep the
+// classical TenantContext active signer.
 async function issueClientCredentialsAccessToken(
   tc: TokenContext,
   scope: string,

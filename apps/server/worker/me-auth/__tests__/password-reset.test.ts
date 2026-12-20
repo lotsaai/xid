@@ -111,8 +111,10 @@ function validReset(
   }
 }
 
-// 兑换走单个 D1 batch(消费 + 写密码 + 撤销旧凭据):记录 SQL;changes 按语句模拟 D1 结果。
-// consumed=false 模拟并发兑换落败(消费语句 0 行);hadPassword=false 模拟历史复制 0 行(首次设密)。
+// Redemption runs as one D1 batch (consume + password write + old-credential revocation): records
+// SQL and simulates D1 changes per statement. consumed=false simulates losing a concurrent
+// redemption (consume changes 0 rows); hadPassword=false simulates a history copy of 0 rows (first
+// password).
 function makeRecordingDb(options: { consumed?: boolean; hadPassword?: boolean } = {}) {
   const { consumed = true, hadPassword = true } = options
   const statements: { sql: string; binds: unknown[] }[] = []
@@ -976,7 +978,7 @@ describe('POST /auth/reset-password', () => {
     })
     expect(((await res.json()) as { code: string }).code).toBe('token_invalid')
   })
-  it('签发时的收件邮箱已不再属于该用户 -> token_invalid,不消费 token 不改密码', async () => {
+  it('recipient email bound at issuance no longer belongs to the user -> token_invalid, token not consumed, password unchanged', async () => {
     vi.mocked(verifyResetToken).mockResolvedValue(validReset())
     const db = resetDb({
       userId: 'user-1',
@@ -1020,7 +1022,7 @@ describe('POST /auth/reset-password', () => {
     expect(db.sessions.insert).not.toHaveBeenCalled()
   })
 
-  it('token 未绑定收件邮箱 -> token_invalid,不消费 token', async () => {
+  it('token without a recipient email hash -> token_invalid, token not consumed', async () => {
     vi.mocked(verifyResetToken).mockResolvedValue(validReset({ emailHash: null }))
     vi.mocked(createTenantDb).mockReturnValue(
       resetDb({ userId: 'user-1', consumedAt: null, expiresAt: new Date(Date.now() + 900000) }),
@@ -1037,7 +1039,7 @@ describe('POST /auth/reset-password', () => {
     expect(batch).not.toHaveBeenCalled()
   })
 
-  it('收件邮箱域在签发后被租户策略屏蔽 -> 策略拒绝审计,不消费 token 不改密码', async () => {
+  it('recipient email domain blocked by tenant policy after issuance -> policy-denied audit, token not consumed, password unchanged', async () => {
     const auditSend = vi.fn()
     vi.mocked(verifyResetToken).mockResolvedValue(validReset())
     const db = resetDb({
@@ -1067,7 +1069,7 @@ describe('POST /auth/reset-password', () => {
     )
   })
 
-  it('并发兑换落败(消费语句 0 行)-> token_invalid,不签发 session', async () => {
+  it('lost concurrent redemption (consume changes 0 rows) -> token_invalid, no session issued', async () => {
     vi.mocked(verifyResetToken).mockResolvedValue(validReset())
     const db = resetDb({
       userId: 'user-1',
@@ -1088,7 +1090,7 @@ describe('POST /auth/reset-password', () => {
     expect(db.sessions.insert).not.toHaveBeenCalled()
   })
 
-  it('写密码与撤销旧凭据都以 token 可兑换为前提,消费语句排在 batch 最后', async () => {
+  it('every batch statement requires a redeemable token and the bound email; consume runs last', async () => {
     vi.mocked(verifyResetToken).mockResolvedValue(validReset())
     vi.mocked(createTenantDb).mockReturnValue(
       resetDb({ userId: 'user-1', consumedAt: null, expiresAt: new Date(Date.now() + 900000) }),

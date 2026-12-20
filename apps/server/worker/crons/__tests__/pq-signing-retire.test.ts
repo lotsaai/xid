@@ -1,4 +1,5 @@
-// 每日 Cron 与 ML-DSA-65 通道:PQ 行只做第 4 步退役,不生成、不激活;经典第 1 步发布不受 PQ 行阻塞或触发。
+// Daily cron and the ML-DSA-65 lane: PQ rows only get step 4 (retire), never generation or
+// activation. Classical step 1 (publish next) is neither blocked nor triggered by PQ rows.
 
 import { describe, expect, it } from 'vitest'
 import { asUnknown } from '../../me/__tests__/harness'
@@ -44,7 +45,8 @@ describe('rotateSigningKeysCheck ML-DSA-65 lane', () => {
     seedKey(db, { kid: 'pq_past', alg: 'ML-DSA-65', status: 'retiring', retireAfter: NOW - 1 })
     seedKey(db, { kid: 'pq_future', alg: 'ML-DSA-65', status: 'retiring', retireAfter: NOW + 60_000 })
     seedKey(db, { kid: 'pq_next', alg: 'ML-DSA-65', status: 'next' })
-    // 超过 90 天的 PQ active 不触发任何发布:PQ 发布只能是管理员动作。
+    // A PQ active key older than 90 days triggers no publish: publishing a PQ key is an admin
+    // action only.
     seedKey(db, { kid: 'pq_active', alg: 'ML-DSA-65', status: 'active', activatedAt: NOW - 91 * DAY_MS })
 
     await run(db)

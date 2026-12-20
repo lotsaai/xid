@@ -180,7 +180,8 @@ function mergeSessionPolicyPatch(
   }
 }
 
-// tokenPolicy 三态合并:同上,四字段逐字段与现存值合并,snake_case 落库;ML-DSA-65 opt-in 原样保留。
+// tokenPolicy tri-state merge: as above, the four fields merge with existing values field by field
+// and are stored in snake_case; the ML-DSA-65 opt-in is preserved as is.
 function mergeTokenPolicyPatch(
   patch: v.InferOutput<typeof tokenPolicyPatchSchema>,
   existing: unknown,
@@ -195,7 +196,7 @@ function mergeTokenPolicyPatch(
     refresh_idle_timeout_days: patch.refreshIdleTimeoutDays ?? current.refreshIdleTimeoutDays,
     refresh_absolute_timeout_days:
       patch.refreshAbsoluteTimeoutDays ?? current.refreshAbsoluteTimeoutDays,
-    // 生命周期 patch 不得悄悄关掉 ML-DSA-65 opt-in。
+    // A lifetime patch must not silently turn off the ML-DSA-65 opt-in.
     ...(current.mlDsaClientCredentials ? { ml_dsa_client_credentials: true } : {}),
   }
 }

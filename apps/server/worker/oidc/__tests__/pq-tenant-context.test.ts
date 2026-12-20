@@ -1,5 +1,6 @@
-// TenantContext 只从 instance_signing_keys 读取:alg=ML-DSA-65 的可见行(next/active/retiring)只进
-// pqSigningKeys,经典 signingKeys 集合与 activeKid 不受影响;没有 PQ 行时不出现 pqSigningKeys 字段。
+// TenantContext reads only instance_signing_keys: visible alg=ML-DSA-65 rows (next/active/retiring)
+// go only into pqSigningKeys; the classical signingKeys set and activeKid are unaffected. With no
+// PQ rows, pqSigningKeys is absent.
 
 import { resolveTenantContext } from '@xid-kit/db'
 import { describe, expect, it } from 'vitest'

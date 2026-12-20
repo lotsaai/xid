@@ -93,8 +93,10 @@ export async function requireMfaSession(c: Context<XidHonoEnv>): Promise<Session
 }
 
 // 完成一个第二因子后把会话升为 active,并在同一次写入里记录 acr/amr/aal。
-// 条件更新:id + 用户 + 读取时的状态必须仍成立且恰好改一行。凭据截断已把 D1 行置为 revoked 时
-// (即便 SessionDO revoke-all 失败)不会复活会话,返回 unauthorized,不记激活、不签 step-up。
+// Conditional update: id, user and the status read earlier must still hold, and exactly one row
+// must change. If a credential cutoff already revoked the D1 row (even if SessionDO revoke-all
+// failed), the session is not revived: return unauthorized, record no activation and issue no
+// step-up.
 export async function completeMfaOnSession(
   c: Context<XidHonoEnv>,
   tenant: TenantVar,

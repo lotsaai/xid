@@ -79,7 +79,8 @@ export async function verifyDomainDnsTxt(domain: string, token: string): Promise
 
 // JWKS 密钥轮换检查:到达 retire_after 的旧公钥下线;active 密钥临近过期则发布 next key。
 // 四步轮换(signing-keys rule):此 Cron 负责第 1 步(发布 next)和第 4 步(下线 retiring)。
-// 第 4 步对经典与 ML-DSA-65 两条通道一视同仁;第 1 步只发布经典 next,PQ 密钥只能由管理员发布。
+// Step 4 treats the classical and ML-DSA-65 lanes alike; step 1 publishes only a classical next
+// key. PQ keys are published only by an admin.
 // 第 3 步切 active 仍必须由显式管理流程触发,避免后台在 RP 缓存窗口外擅自切签名 kid。
 export async function rotateSigningKeysCheck(env: Env): Promise<void> {
   const now = Date.now()

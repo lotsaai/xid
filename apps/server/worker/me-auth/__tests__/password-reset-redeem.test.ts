@@ -1,5 +1,7 @@
-// redeemResetToken 原子性:真实迁移 schema 的 SQLite D1 上验证消费 + 写密码 + 撤销旧凭据同事务提交,
-// 并发兑换只有一方生效,邮箱/用户状态在预检后变化、batch 中途失败、跨租户时零写入。
+// redeemResetToken atomicity on SQLite D1 with the real migrated schema: consume + password write +
+// old-credential revocation commit in one transaction. Concurrent redemptions have one winner;
+// email/user changes after the precheck, a mid-batch failure, and cross-tenant attempts write
+// nothing.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createBillingDatabase } from '../../billing/__tests__/sqlite-d1'

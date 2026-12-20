@@ -69,7 +69,8 @@ function toResponse(row: SigningKeyRow & { status: VisibleStatus }): PlatformSig
 }
 
 // 只投影公钥元数据列;私钥密文三元组绝不进入这个模块的查询结果。
-// 只管经典通道:ML-DSA-65 行由 /v1/platform/pq-signing-keys 管理,这里既不可见也不可激活。
+// Classical lane only: ML-DSA-65 rows are managed by /v1/platform/pq-signing-keys and are neither
+// visible nor activatable here.
 async function loadVisibleKeys(env: Env, instanceId: string): Promise<PlatformSigningKey[]> {
   const rows: SigningKeyRow[] = await managementDb(env)
     .select({
@@ -164,7 +165,7 @@ app.post('/:kid/activate', async (c) => {
 
   await enqueuePersistedPlatformAudit(c.env, audit)
   if (previous) {
-    // 与 /jwks 同一派生:旧 active kid + 当前已发布 PQ kid 集合。
+    // Same derivation as /jwks: previous active kid + currently published PQ kid set.
     const key = await jwksCacheKey(
       instanceIssuerFor(instance),
       previous.kid,
@@ -175,7 +176,8 @@ app.post('/:kid/activate', async (c) => {
   return c.json({ data: await loadVisibleKeys(c.env, instance.id) })
 })
 
-// 与 TenantContext pqSigningKeys 相同的可见状态:/jwks 正是用这组 kid 派生缓存键。
+// Same visible statuses as TenantContext pqSigningKeys: /jwks derives its cache key from exactly
+// these kids.
 async function loadPublishedPqKids(env: Env, instanceId: string): Promise<string[]> {
   const rows = await managementDb(env)
     .select({ kid: schema.instanceSigningKeys.kid })

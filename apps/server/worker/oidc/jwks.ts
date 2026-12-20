@@ -13,14 +13,17 @@ export async function jwksCacheKey(
   pqKids: readonly string[] = [],
 ): Promise<string> {
   // 含 activeKid:轮换 publish_next 改变密钥集时 key 变化,旧缓存自然失效。
-  // 含排序后 PQ kid 集合的 SHA-256(Web Crypto):发布或退役 ML-DSA-65 公钥立即换键,激活前绝不返回缺新 kid 的缓存;
-  // 摘要定长,反复轮换累积的 retiring kid 不会让 KV key 无界增长。所有失效都必须经此函数派生。
+  // Includes a SHA-256 (Web Crypto) of the sorted PQ kid set: publishing or retiring an ML-DSA-65
+  // public key changes the key at once, so a cache entry missing a new kid is never served before
+  // activation. The digest is fixed-length, so retiring kids accumulated over rotations never grow
+  // the KV key without bound. Every invalidation must derive its key through this function.
   const base = `jwks:${issuer}:${activeKid}`
   if (pqKids.length === 0) return base
   return `${base}:pq:${await sha256Hex([...pqKids].sort().join(','))}`
 }
 
-// 经典 kid 在前保持原顺序;可选 ML-DSA-65 公钥以 RFC 9964 AKP 形状追加,先于激活发布。
+// Classical kids come first in their original order; optional ML-DSA-65 public keys are appended in
+// RFC 9964 AKP shape and published before activation.
 export type PublishedJwks = { keys: (Jwks['keys'][number] | MlDsaPublicJwk)[] }
 
 async function getJwks(c: Context<XidHonoEnv>): Promise<PublishedJwks> {

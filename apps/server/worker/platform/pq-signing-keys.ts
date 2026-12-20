@@ -1,7 +1,9 @@
-// /v1/platform/pq-signing-keys:可选 ML-DSA-65 client_credentials 实例密钥的发布与激活。
-// 密钥行存在唯一签发源 instance_signing_keys(alg = 'ML-DSA-65'),本模块只读写这一通道,
-// 经典 /v1/platform/signing-keys 只读写另一通道。先以 next 发布到 JWKS,过 JWKS 缓存窗口后才能由
-// Instance Manager 显式激活(warm-cache 轮换);旧 active 进入 retiring,由每日 Cron 退役。
+// /v1/platform/pq-signing-keys: publish and activate optional ML-DSA-65 client_credentials instance
+// keys. Key rows live in the sole signing source, instance_signing_keys (alg = 'ML-DSA-65'); this
+// module reads and writes only that lane, and classical /v1/platform/signing-keys only the other. A
+// key is first published to JWKS as next; only after the JWKS cache window can an Instance Manager
+// explicitly activate it (warm-cache rotation). The old active key becomes retiring and the daily
+// cron retires it.
 
 import { generateMlDsaSigningKey } from '@xid-kit/crypto'
 import { schema } from '@xid-kit/db'
@@ -45,7 +47,8 @@ function isVisibleStatus(status: string): status is VisibleStatus {
   return (VISIBLE_STATUSES as readonly string[]).includes(status)
 }
 
-// 只投影公钥元数据列;私钥密文三元组绝不进入响应。
+// Projects only public-key metadata columns; the private-key ciphertext triple never enters the
+// response.
 async function loadVisibleKeys(env: Env, instanceId: string): Promise<PlatformPqSigningKey[]> {
   const t = schema.instanceSigningKeys
   const rows = await managementDb(env)
@@ -96,7 +99,8 @@ app.get('/', async (c) => {
   return c.json({ data: await loadVisibleKeys(c.env, instance.id) })
 })
 
-// 发布 next:运行时不支持 ML-DSA-65 时 503,绝不回退到别的算法或第三方实现。
+// Publish next: 503 when the runtime lacks ML-DSA-65; never falls back to another algorithm or a
+// third-party implementation.
 app.post('/', async (c) => {
   const session = await requireInstanceManager(c)
   await requireStepUp(c, c.get('tenant'), session)
@@ -162,7 +166,8 @@ app.post('/', async (c) => {
   if (auditPersisted !== inserted) throw new AppError('internal_error', { httpStatus: 500 })
   if (!inserted) throw new AppError('conflict', { httpStatus: 409 })
 
-  // 无需清 KV:/jwks 缓存键含 PQ kid 集合,新 kid 落库后任何 issuer 都不会再命中旧缓存。
+  // No KV purge needed: the /jwks cache key includes the PQ kid set, so once the new kid is stored
+  // no issuer hits the old cache entry.
   await enqueuePersistedPlatformAudit(c.env, audit)
   return c.json({ data: await loadVisibleKeys(c.env, instance.id) }, 201)
 })

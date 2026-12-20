@@ -1,9 +1,11 @@
 // POST /auth/forgot-password + /auth/reset-password。
 // forgot-password:恒 200(邮箱不存在、形状错误、多组织都不泄露);identifier 匹配多个组织时逐个发信,
 //   重置链接自带租户 hint。续跑上下文(client_id / continue / intent)写进 token 签名 claim。
-// reset-password:验签 -> 长度/HIBP/历史 -> 用户仍 active -> 收件邮箱仍绑定且合策略
-//   -> 原子 batch(一次性消费 + 写密码 + 撤销 D1 旧凭据)-> SessionDO revoke-all -> 证明过的主邮箱标为已验证
-//   -> 签发新 session,按续跑上下文返回 redirectUrl。
+// reset-password: verify signature -> length/HIBP/history -> user still active
+//   -> recipient email still bound and allowed by policy
+//   -> atomic batch (single-use consume + password write + revoke old D1 credentials)
+//   -> SessionDO revoke-all -> mark the proven primary email verified
+//   -> issue a new session and return redirectUrl from the resume context.
 
 import { sha256Hex } from '@xid-kit/crypto'
 import { createTenantDb, schema } from '@xid-kit/db'
@@ -121,7 +123,8 @@ export async function handleForgotPassword(c: Context<XidHonoEnv>): Promise<Resp
   return c.json({ ok: true })
 }
 
-// 只读预检:给出 token_invalid / token_expired 的精确错误码。真正的一次性消费在 redeemResetToken 的原子 batch 里。
+// Read-only precheck that yields the exact token_invalid / token_expired code. The real single-use
+// consume happens in redeemResetToken's atomic batch.
 async function assertResetTokenRedeemable(
   db: Db,
   tokenHash: string,
@@ -149,7 +152,8 @@ async function applyEmailProof(opts: {
 }): Promise<void> {
   const { db, tenant, userId, boundEmail } = opts
   const user = await db.users.findOne(eq(schema.users.id, userId))
-  // 只有兑换时绑定的那一行仍是主邮箱才算证明;更新同样以行 id + 用户 + 地址为前提。
+  // Only counts as proof if the row bound at redemption is still the primary email; the update is
+  // likewise conditioned on row id + user + address.
   if (!user?.primaryEmailId || user.primaryEmailId !== boundEmail.id) return
   const primary = await db.userEmails.findOne(
     and(eq(schema.userEmails.id, boundEmail.id), eq(schema.userEmails.userId, userId)),
@@ -239,7 +243,8 @@ export async function handleResetPassword(c: Context<XidHonoEnv>): Promise<Respo
     await assertActiveSessionUser(db, verified.userId)
     const tokenHash = await sha256Hex(token)
     await assertResetTokenRedeemable(db, tokenHash, verified.userId)
-    // 签发时的收件邮箱必须仍绑定在该用户上,且仍满足当前租户邮箱域策略。
+    // The recipient email bound at issuance must still be attached to this user and still pass the
+    // current tenant email-domain policy.
     const boundEmail = await resolveBoundResetEmail(db, verified.userId, verified.context)
     try {
       assertEmailAllowed(tenant, boundEmail.email)
@@ -252,8 +257,9 @@ export async function handleResetPassword(c: Context<XidHonoEnv>): Promise<Respo
       })
     }
     const newHash = await hashPassword(password, c.env.PEPPER)
-    // 消费 token + 写密码 + 撤销全部旧 session / access token / refresh family 同一事务提交,
-    // 随后 revoke-all SessionDO;重置意味着旧凭据可能已泄露,之后才签发本次 session。
+    // Consume the token, write the password and revoke all old sessions / access tokens / refresh
+    // families in one transaction, then SessionDO revoke-all; a reset implies old credentials may
+    // be compromised. Only then issue this session.
     const { hadPassword } = await redeemResetToken(c.env, tenant, {
       tokenHash,
       userId: verified.userId,

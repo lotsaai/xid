@@ -28,11 +28,13 @@ export async function revokeUserCredentials(
   )
 }
 
-// 附加条件 guard:调用方把撤销与其它写入放进同一 batch,仅当 guard 成立(例如重置 token 刚被本次消费)才撤销。
+// Optional guard: callers that batch revocation with other writes revoke only while the guard holds
+// (for example, while the reset token being redeemed is still unconsumed).
 export type RevocationGuard = { sql: string; binds: readonly unknown[] }
 
-// 三条 D1 撤销语句(sessions / access token denylist / refresh family),不含 SessionDO。
-// 供需要"写凭据 + 撤销旧凭据"原子提交的调用方并入自己的 batch。
+// The three D1 revocation statements (sessions, access-token denylist, refresh families); excludes
+// SessionDO. For callers that must commit "write new credential + revoke old credentials"
+// atomically in their own batch.
 export function userCredentialRevocationStatements(
   env: Env,
   tenant: TenantContext,

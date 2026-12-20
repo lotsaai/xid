@@ -1,5 +1,6 @@
-// 可选 ML-DSA-65 client_credentials:三方 opt-in(租户 / client / resource server)才签发,
-// resource server 要求 PQ 但条件不满足时 fail closed,绝不静默降级 ES256;JWKS 发布 RFC 9964 AKP。
+// Optional ML-DSA-65 client_credentials: issued only with three-way opt-in (tenant / client /
+// resource server). A resource server that requires PQ fails closed when the conditions are unmet
+// and never silently downgrades to ES256; JWKS publishes RFC 9964 AKP keys.
 
 import { createHash } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'

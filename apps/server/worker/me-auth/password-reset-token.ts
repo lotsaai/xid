@@ -30,8 +30,9 @@ type IssueResetTokenInput = {
   email: string
 }
 
-// 收件邮箱按 租户 + 用户 + normalized 地址 直接定位到行,把行 id 签进 token:
-// 移除后重新绑定同一地址会得到新行,旧链接随之失效。找不到行就不签发。
+// Locate the recipient email row directly by tenant + user + normalized address and sign its row id
+// into the token: removing and re-adding the same address creates a new row, which invalidates old
+// links. No row, no token.
 async function resetTokenContext(input: IssueResetTokenInput): Promise<Partial<ResetTokenContext>> {
   const email = input.email.trim().toLowerCase()
   const row = await input.db.userEmails.findOne(

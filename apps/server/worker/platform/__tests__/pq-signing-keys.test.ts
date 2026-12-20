@@ -167,7 +167,7 @@ describe('POST /v1/platform/pq-signing-keys', () => {
     expect(rows[0]).toMatchObject({ alg: 'ML-DSA-65', status: 'next', kek_version: 1 })
     expect(String(rows[0]?.['kid'])).toMatch(/^pq_/)
     expect(JSON.parse(String(rows[0]?.['public_key_jwk']))).toMatchObject({ kty: 'AKP' })
-    // /jwks 缓存键含 PQ kid 集合,发布无需清 KV。
+    // The /jwks cache key includes the PQ kid set, so publishing needs no KV purge.
     expect(h.cacheDelete).not.toHaveBeenCalled()
     expect(
       h.db.rows(

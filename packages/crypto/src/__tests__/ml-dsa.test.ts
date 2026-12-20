@@ -67,7 +67,7 @@ describe('generateMlDsaSigningKey', () => {
       return out
     }) as typeof original)
 
-    // 5 字节 KEK 让 AES-GCM importKey 抛错,模拟信封加密失败。
+    // A 5-byte KEK makes AES-GCM importKey throw, simulating an envelope-encryption failure.
     await expect(
       generateMlDsaSigningKey({ kid: 'pq_x', kekRaw: new Uint8Array(5), kekVersion: 1 }),
     ).rejects.toThrow()

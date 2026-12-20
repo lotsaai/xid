@@ -25,8 +25,10 @@ const CLASSICAL_KTY: Readonly<Record<SigningAlg, string>> = {
   PS256: 'RSA',
 }
 
-// JWKS 可同时发布本 SDK 不支持的密钥(如 ML-DSA-65 AKP):按 RFC 7517 5 节忽略,只导入 alg/kty 匹配的经典密钥;
-// 指向被忽略 kid 的 token 照常验签失败。显式传入的单个 JWK 不过滤,仍按原样导入校验。
+// A JWKS may also publish keys this SDK does not support (e.g. ML-DSA-65 AKP): ignore them per
+// RFC 7517 section 5 and import only classical keys whose alg/kty match; a token pointing at an
+// ignored kid still fails verification. A single explicitly passed JWK is not filtered and is
+// imported and validated as is.
 function isClassicalJwk(jwk: { alg?: unknown; kty?: unknown }): jwk is PublicJwk {
   return (
     (SIGNING_ALGS as readonly unknown[]).includes(jwk.alg) &&

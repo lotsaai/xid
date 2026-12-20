@@ -1,6 +1,8 @@
-// 可选 ML-DSA-65 client_credentials access token(RFC 9068 at+jwt,RFC 9964 AKP 公钥)。
-// 只有 resource server 要求 ML-DSA-65 时才进入本路径;租户与 client 都 opt-in 才签发,否则失败,
-// 绝不静默降级为 ES256。运行时不支持、密钥缺失或未过 JWKS 预热窗口时 fail closed。
+// Optional ML-DSA-65 client_credentials access tokens (RFC 9068 at+jwt, RFC 9964 AKP public key).
+// This path runs only when the resource server requires ML-DSA-65; it issues only if both tenant
+// and client opt in, otherwise it fails, never silently downgrading to ES256. Fails closed when
+// there is no active key or the runtime cannot load it. The JWKS warm-up window is enforced at
+// activation, so the active key is always already published.
 
 import { loadMlDsaSigningKey, signMlDsaJwt } from '@xid-kit/crypto'
 import { buildAccessTokenClaims } from '@xid-kit/protocol'
@@ -13,7 +15,8 @@ import type { ResourceServerRow, TokenContext } from './token-issue'
 
 export type PqAccessTokenDecision = 'classical' | 'ml_dsa' | 'denied'
 
-// 纯策略:resource server 决定是否需要 PQ;租户与 client 是许可,不是触发条件。
+// Pure policy: the resource server decides whether PQ is required; tenant and client opt-ins permit
+// it but never trigger it.
 export function decidePqAccessToken(input: {
   tenantOptIn: boolean
   clientSigningAlg: string | null

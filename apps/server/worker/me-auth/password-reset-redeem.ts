@@ -1,8 +1,12 @@
-// 重置 token 兑换的原子提交:消费 token + 写新密码(旧 hash 入历史)+ 撤销旧 D1 凭据在同一 D1 batch。
-// 消费语句同时要求用户仍 active 且签发时的收件邮箱仍绑定在该用户/租户上;任一条件在预检之后被并发改变,
-// 整批为 no-op(token 不消费、密码不变、凭据不撤销)。batch 中途失败由 D1 事务整体回滚。
-// 预检后并发写入的密码同样先入历史再被替换。成功兑换同时消费该用户其它未用的重置链接。
-// 之后再 revoke-all SessionDO:读 session 时 D1 status 与 DO 同时校验,DO 失败时旧 session 已被 D1 截断。
+// Atomic reset-token redemption: consume the token, write the new password (old hash to history)
+// and revoke old D1 credentials in one D1 batch. Every statement requires that the user is still
+// active and the recipient email bound at issuance is still attached to that user/tenant; if any of
+// this changes concurrently after the precheck, the whole batch is a no-op (token unconsumed,
+// password unchanged, credentials kept). A mid-batch failure rolls back the whole D1 transaction. A
+// password written concurrently after the precheck is also moved to history before it is replaced.
+// A successful redemption also consumes the user's other unused reset links. SessionDO revoke-all
+// runs afterwards: session reads check both D1 status and the DO, so if the DO call fails the old
+// sessions are already cut off in D1.
 
 import { sha256Hex } from '@xid-kit/crypto'
 import { createTenantDb, schema } from '@xid-kit/db'
@@ -17,8 +21,10 @@ const RESET_PURPOSE = 'password_reset'
 
 export type BoundResetEmail = { id: string; email: string }
 
-// 签发时绑定的收件邮箱行(email_id)必须仍属于该用户(同租户)且地址哈希一致。按行 id 直接定位,不枚举用户邮箱。
-// 行被移除/重新绑定(新行 id)/转给他人,或旧链接没有 email_id -> token_invalid(fail closed)。
+// The recipient email row bound at issuance (email_id) must still belong to this user (same tenant)
+// and match the address hash. The row is looked up by id; the user's emails are never enumerated.
+// Row removed, re-added (new row id) or moved to another user, or a legacy link without email_id ->
+// token_invalid (fail closed).
 export async function resolveBoundResetEmail(
   db: ReturnType<typeof createTenantDb>,
   userId: string,
@@ -45,8 +51,10 @@ export type RedeemResetInput = {
 
 type Guard = { sql: string; binds: readonly unknown[] }
 
-// token 未消费未过期 + 用户 active + 收件邮箱仍绑定。batch 内所有写入都以它为前提,消费语句排在最后:
-// 同一事务里前面的语句看到的是同一快照;并发兑换的另一方在本事务提交后看到 consumed_at 非空,整批 no-op。
+// Token unconsumed and unexpired + user active + recipient email still bound. Every write in the
+// batch depends on it, and the consume statements run last: earlier statements in the same
+// transaction see the same snapshot, and a concurrent redemption sees consumed_at set once this
+// transaction commits, so its whole batch is a no-op.
 function redeemablePrecondition(tenantId: string, input: RedeemResetInput, now: number): Guard {
   return {
     sql: `EXISTS (
@@ -154,7 +162,8 @@ function changes(result: D1Result<unknown> | undefined): number {
   return result?.meta.changes ?? 0
 }
 
-// 返回此前是否已有密码。并发兑换/预检后状态变化 -> token_invalid 且无任何写入。
+// Returns whether the user already had a password. A lost concurrent redemption or a state change
+// after the precheck -> token_invalid with no writes.
 export async function redeemResetToken(
   env: Env,
   tenant: TenantVar,
