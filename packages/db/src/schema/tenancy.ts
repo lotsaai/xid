@@ -198,6 +198,8 @@ export const applications = sqliteTable(
     // NULL 才继承 application->org->instance;列默认值会让 policy 层永远轮不到。
     accessTokenTtlSec: numCol('access_token_ttl_sec'),
     idTokenSignedAlg: text('id_token_signed_alg').notNull().default('ES256'),
+    // NULL=经典 ES256;'ML-DSA-65' 只对 client_credentials 生效,且仍需租户与 resource server 同时 opt-in。
+    accessTokenSigningAlg: text('access_token_signing_alg'),
     firstParty: boolCol('first_party').notNull().default(false),
     requireOrgContext: boolCol('require_org_context').notNull().default(false),
     customClaimsConfig: text('custom_claims_config', { mode: 'json' })

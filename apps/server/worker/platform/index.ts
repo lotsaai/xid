@@ -12,6 +12,7 @@ import { registerPlatformAuditVerifyRoutes } from './audit-verify'
 import { registerPlatformUsageRoutes } from './usage'
 import { registerPlatformSettingsRoutes } from './settings'
 import { registerPlatformSigningKeyRoutes } from './signing-keys'
+import { registerPlatformPqSigningKeyRoutes } from './pq-signing-keys'
 import { registerPlatformDeadLetterRoutes } from './dead-letters'
 import { registerPlatformQuotaRoutes } from './quotas'
 import { registerPlatformAnnouncementRoutes } from './announcements'
@@ -29,6 +30,7 @@ export function registerPlatformConsoleRoutes(app: Hono<XidHonoEnv>): void {
   registerPlatformUsageRoutes(app)
   registerPlatformSettingsRoutes(app)
   registerPlatformSigningKeyRoutes(app)
+  registerPlatformPqSigningKeyRoutes(app)
   registerPlatformDeadLetterRoutes(app)
   registerPlatformQuotaRoutes(app)
   registerPlatformAnnouncementRoutes(app)

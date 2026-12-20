@@ -405,6 +405,13 @@ function isSafeScimLiveUniquenessIndexDrop(statement) {
   ].includes(normalized)
 }
 
+// 0033 recreates this index under the same name, narrowed to the classical lane
+// (alg <> 'ML-DSA-65'); older code never writes ML-DSA-65 rows, so it sees the same constraint.
+function isSafeSigningKeyLaneIndexDrop(statement) {
+  const normalized = statement.replace(/\s+/gu, ' ').trim()
+  return normalized === 'DROP INDEX IF EXISTS `instance_signing_keys_instance_next_unq`'
+}
+
 // Earlier presets stored idpId values that were never applied; removing exactly those keeps the
 // NameID binding existing connections have always used.
 function isSafePresetIdpIdCleanup(statement) {
@@ -506,6 +513,7 @@ function isApprovedAdditiveStatement(statement) {
     isSafeScimPasswordScrub(statement) ||
     isSafeMeterReportSentBackfill(statement) ||
     isSafeScimLiveUniquenessIndexDrop(statement) ||
+    isSafeSigningKeyLaneIndexDrop(statement) ||
     isSafePresetIdpIdCleanup(statement)
   )
 }

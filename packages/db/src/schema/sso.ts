@@ -110,9 +110,16 @@ export const instanceSigningKeys = sqliteTable(
   },
   (t) => [
     uniqueIndex('instance_signing_keys_instance_kid_unq').on(t.instanceId, t.kid),
+    // alg 把同一张表分成经典与 ML-DSA-65 两条互不阻塞的轮换通道;每条通道各自只允许一个 next。
     uniqueIndex('instance_signing_keys_instance_next_unq')
       .on(t.instanceId)
-      .where(sql`${t.status} = 'next'`),
+      .where(sql`${t.status} = 'next' AND ${t.alg} <> 'ML-DSA-65'`),
+    uniqueIndex('instance_signing_keys_instance_pq_next_unq')
+      .on(t.instanceId)
+      .where(sql`${t.status} = 'next' AND ${t.alg} = 'ML-DSA-65'`),
+    uniqueIndex('instance_signing_keys_instance_pq_active_unq')
+      .on(t.instanceId)
+      .where(sql`${t.status} = 'active' AND ${t.alg} = 'ML-DSA-65'`),
     index('instance_signing_keys_instance_status_idx').on(t.instanceId, t.status),
   ],
 )

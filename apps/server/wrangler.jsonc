@@ -14,7 +14,8 @@
     { "pattern": "*/*", "zone_name": "xid.dev" },
   ],
   "compatibility_date": "2025-04-08",
-  "compatibility_flags": ["nodejs_compat"],
+  // webcrypto_modern_algorithms: native ML-DSA-65 for the opt-in PQ client_credentials lane.
+  "compatibility_flags": ["nodejs_compat", "webcrypto_modern_algorithms"],
   "assets": {
     "binding": "ASSETS",
     "run_worker_first": true,

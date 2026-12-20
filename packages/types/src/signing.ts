@@ -24,3 +24,14 @@ export type SigningKeyMaterial = {
   publicKeyJwk: JsonWebKey
   encryptedPrivateKey: EnvelopeEncryptedKey
 }
+
+// 可选后量子 client_credentials 签发:独立于经典 kid 集的 ML-DSA-65 实例密钥(RFC 9964 AKP JWK)。
+export const PQ_SIGNING_ALG = 'ML-DSA-65' as const
+export type PqSigningAlg = typeof PQ_SIGNING_ALG
+
+export type PqSigningKeyMaterial = {
+  kid: string
+  status: SigningKeyStatus
+  publicKeyJwk: JsonWebKey
+  encryptedPrivateKey: Omit<EnvelopeEncryptedKey, 'alg'>
+}

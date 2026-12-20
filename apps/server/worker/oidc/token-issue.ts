@@ -84,16 +84,27 @@ export async function assertActiveTokenUser(
 // audience(RFC8707 resource)白名单校验:resource 必须是已注册 ResourceServer.audience。
 // 未带 resource -> null(调用方用 aud=client_id);带但未注册 -> invalid_target。
 // 返回 Result:ok.value 为校验后的 audience(string)或 null。
-export async function resolveResource(
+export type ResourceServerRow = typeof schema.resourceServers.$inferSelect
+
+export async function findResourceServer(
   tc: TokenContext,
   resource: string | null,
-): Promise<Result<string | null, XidError>> {
+): Promise<Result<ResourceServerRow | null, XidError>> {
   if (resource === null || resource === '') return { ok: true, value: null }
   const ctx = tc.c.get('tenant')
   const db = createTenantDb(tc.c.env.DB, ctx)
   const row = await db.resourceServers.findOne(eq(schema.resourceServers.audience, resource))
   if (!row) return fail('invalid_target', 'resource is not a registered audience')
-  return { ok: true, value: resource }
+  return { ok: true, value: row }
+}
+
+export async function resolveResource(
+  tc: TokenContext,
+  resource: string | null,
+): Promise<Result<string | null, XidError>> {
+  const found = await findResourceServer(tc, resource)
+  if (!found.ok) return found
+  return { ok: true, value: found.value?.audience ?? null }
 }
 
 // access token claims options:DPoP cnf.jkt + sid(若有)+ RBAC/hook extra claims(若有)。

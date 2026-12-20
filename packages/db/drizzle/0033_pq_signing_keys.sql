@@ -1,0 +1,5 @@
+DROP INDEX IF EXISTS `instance_signing_keys_instance_next_unq`;--> statement-breakpoint
+CREATE UNIQUE INDEX `instance_signing_keys_instance_pq_next_unq` ON `instance_signing_keys` (`instance_id`) WHERE "instance_signing_keys"."status" = 'next' AND "instance_signing_keys"."alg" = 'ML-DSA-65';--> statement-breakpoint
+CREATE UNIQUE INDEX `instance_signing_keys_instance_pq_active_unq` ON `instance_signing_keys` (`instance_id`) WHERE "instance_signing_keys"."status" = 'active' AND "instance_signing_keys"."alg" = 'ML-DSA-65';--> statement-breakpoint
+CREATE UNIQUE INDEX `instance_signing_keys_instance_next_unq` ON `instance_signing_keys` (`instance_id`) WHERE "instance_signing_keys"."status" = 'next' AND "instance_signing_keys"."alg" <> 'ML-DSA-65';--> statement-breakpoint
+ALTER TABLE `applications` ADD `access_token_signing_alg` text;

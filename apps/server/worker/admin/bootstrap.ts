@@ -212,6 +212,7 @@ async function handleBootstrapRepair(c: Context<XidHonoEnv>): Promise<Response> 
            SELECT 1 FROM instance_signing_keys signing_key
            WHERE signing_key.instance_id = inst.id
              AND signing_key.status IN ('active', 'next', 'retiring')
+             AND signing_key.alg <> 'ML-DSA-65'
          )
        ORDER BY inst.id
        LIMIT 20`,

@@ -313,6 +313,22 @@ END;`,
     ).toThrow('migration compatibility requires approved additive DDL only')
   })
 
+  it('accepts dropping only the classical signing key next index that 0033 recreates', () => {
+    const exact = 'DROP INDEX IF EXISTS `instance_signing_keys_instance_next_unq`;'
+
+    expect(() =>
+      assertMigrationCompatibility(migrationSet('0033_pq_signing_keys.sql', exact)),
+    ).not.toThrow()
+    for (const statement of [
+      'DROP INDEX `instance_signing_keys_instance_next_unq`;',
+      'DROP INDEX IF EXISTS `instance_signing_keys_instance_kid_unq`;',
+    ]) {
+      expect(() =>
+        assertMigrationCompatibility(migrationSet('0033_pq_signing_keys.sql', statement)),
+      ).toThrow('migration compatibility requires approved additive DDL only')
+    }
+  })
+
   it('accepts only the exact cleanup of never-applied preset idpId values', () => {
     const exact =
       "UPDATE `sso_connections` SET `attribute_mapping` = json_remove(`attribute_mapping`, '$.idpId') WHERE json_valid(`attribute_mapping`) AND json_extract(`attribute_mapping`, '$.idpId') IN ('nameID', 'User.username', 'sub', 'http://schemas.microsoft.com/ws/2008/06/identity/claims/windowsaccountname', 'eduPersonPrincipalName');"

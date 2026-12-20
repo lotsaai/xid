@@ -7,6 +7,7 @@ import type {
   XidError,
   Result,
   SigningAlg,
+  PqSigningKeyMaterial,
   SigningKeyMaterial,
   SigningKeyStatus,
   TenantContext,
@@ -21,6 +22,7 @@ import {
   normalizeSessionPolicy,
   normalizeSocialProviders,
   normalizeTokenPolicy,
+  PQ_SIGNING_ALG,
 } from '@xid-kit/types'
 import { and, eq, gt, inArray, isNull } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/d1'
@@ -219,6 +221,25 @@ function buildSigningKeySet(rows: InstanceSigningKeyRow[]): ActiveSigningKeySet 
   }
 }
 
+// 同一张 instance_signing_keys 按 alg 分通道:ML-DSA-65 行只进 pqSigningKeys,
+// buildSigningKeySet 的 SIGNING_ALGS 过滤保证它们永远不进经典 kid 集与经典 signer。
+function buildPqSigningKeys(rows: InstanceSigningKeyRow[]): PqSigningKeyMaterial[] {
+  return rows
+    .filter((r) => r.alg === PQ_SIGNING_ALG && SIGNING_STATUSES.has(r.status as SigningKeyStatus))
+    .map((r) => ({
+      kid: r.kid,
+      status: r.status as SigningKeyStatus,
+      publicKeyJwk: r.publicKeyJwk as unknown as JsonWebKey,
+      encryptedPrivateKey: {
+        iv: new Uint8Array(r.privateKeyIv),
+        ciphertext: new Uint8Array(r.privateKeyCiphertext),
+        tag: new Uint8Array(r.privateKeyTag),
+        kekVersion: r.kekVersion,
+        kid: r.kid,
+      },
+    }))
+}
+
 async function loadOrgPolicy(
   db: Db,
   tenantId: string,
@@ -262,6 +283,7 @@ async function buildContext(
     loadOrgPolicy(db, org.tenantId, org.id),
     loadInstanceSigningKeys(db, instance.id),
   ])
+  const pqSigningKeys = buildPqSigningKeys(signingRows)
   return {
     tenantId: org.tenantId,
     instanceId: instance.id,
@@ -273,6 +295,7 @@ async function buildContext(
       : { hostedAuthOrigin: options.hostedAuthOrigin }),
     defaultLocale: instance.defaultLocale,
     signingKeys: buildSigningKeySet(signingRows),
+    ...(pqSigningKeys.length > 0 ? { pqSigningKeys } : {}),
     policy: buildPolicy(instance, org, policy),
   }
 }
