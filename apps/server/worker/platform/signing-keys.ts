@@ -163,9 +163,32 @@ app.post('/:kid/activate', async (c) => {
   if (!activated) throw new AppError('conflict', { httpStatus: 409 })
 
   await enqueuePersistedPlatformAudit(c.env, audit)
-  if (previous) await c.env.CACHE.delete(jwksCacheKey(instanceIssuerFor(instance), previous.kid))
+  if (previous) {
+    // 与 /jwks 同一派生:旧 active kid + 当前已发布 PQ kid 集合。
+    const key = await jwksCacheKey(
+      instanceIssuerFor(instance),
+      previous.kid,
+      await loadPublishedPqKids(c.env, instance.id),
+    )
+    await c.env.CACHE.delete(key)
+  }
   return c.json({ data: await loadVisibleKeys(c.env, instance.id) })
 })
+
+// 与 TenantContext pqSigningKeys 相同的可见状态:/jwks 正是用这组 kid 派生缓存键。
+async function loadPublishedPqKids(env: Env, instanceId: string): Promise<string[]> {
+  const rows = await managementDb(env)
+    .select({ kid: schema.instanceSigningKeys.kid })
+    .from(schema.instanceSigningKeys)
+    .where(
+      and(
+        eq(schema.instanceSigningKeys.instanceId, instanceId),
+        eq(schema.instanceSigningKeys.alg, PQ_SIGNING_ALG),
+        inArray(schema.instanceSigningKeys.status, [...VISIBLE_STATUSES]),
+      ),
+    )
+  return rows.map((row) => row.kid)
+}
 
 export function registerPlatformSigningKeyRoutes(honoApp: Hono<XidHonoEnv>): void {
   honoApp.route('/v1/platform/signing-keys', app)

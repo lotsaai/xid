@@ -1,6 +1,7 @@
 // 可选 ML-DSA-65 client_credentials:三方 opt-in(租户 / client / resource server)才签发,
 // resource server 要求 PQ 但条件不满足时 fail closed,绝不静默降级 ES256;JWKS 发布 RFC 9964 AKP。
 
+import { createHash } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   base64UrlDecode,
@@ -281,7 +282,10 @@ describe('/jwks ML-DSA-65 publication', () => {
   it('never serves a JWKS cached before the PQ key was published', async () => {
     const { ctx, env, pq } = await setup({ ...FULL_OPT_IN, pqStatus: 'next' })
     const stale = { keys: [{ kid: 'kid-test', kty: 'EC' }] }
-    await env.CACHE.put(jwksCacheKey(ctx.issuer, ctx.signingKeys.activeKid), JSON.stringify(stale))
+    await env.CACHE.put(
+      await jwksCacheKey(ctx.issuer, ctx.signingKeys.activeKid),
+      JSON.stringify(stale),
+    )
 
     const res = await makeApp(ctx, registerJwksRoutes).request('https://acme.xid.dev/jwks', {}, env)
     const jwks = (await res.json()) as { keys: Record<string, unknown>[] }
@@ -289,7 +293,10 @@ describe('/jwks ML-DSA-65 publication', () => {
 
     expect(jwks.keys.map((k) => k['kid'])).toEqual(['kid-test', pqKid])
     expect(
-      await env.CACHE.get(jwksCacheKey(ctx.issuer, ctx.signingKeys.activeKid, [pqKid]), 'json'),
+      await env.CACHE.get(
+        await jwksCacheKey(ctx.issuer, ctx.signingKeys.activeKid, [pqKid]),
+        'json',
+      ),
     ).toEqual(jwks)
   })
 
@@ -299,7 +306,7 @@ describe('/jwks ML-DSA-65 publication', () => {
     const res = await makeApp(ctx, registerJwksRoutes).request('https://acme.xid.dev/jwks', {}, env)
 
     expect(res.status).toBe(200)
-    expect(jwksCacheKey(ctx.issuer, ctx.signingKeys.activeKid, [])).toBe(
+    expect(await jwksCacheKey(ctx.issuer, ctx.signingKeys.activeKid, [])).toBe(
       'jwks:https://acme.xid.dev:kid-test',
     )
     expect(await env.CACHE.get('jwks:https://acme.xid.dev:kid-test', 'json')).toEqual(
@@ -307,7 +314,23 @@ describe('/jwks ML-DSA-65 publication', () => {
     )
   })
 
-  it('derives the PQ cache key from the sorted kid set', () => {
-    expect(jwksCacheKey('https://i', 'k1', ['pq_b', 'pq_a'])).toBe('jwks:https://i:k1:pq:pq_a,pq_b')
+  it('derives the PQ cache key from a SHA-256 digest of the sorted kid set', async () => {
+    const digest = createHash('sha256').update('pq_a,pq_b').digest('hex')
+
+    expect(await jwksCacheKey('https://i', 'k1', ['pq_b', 'pq_a'])).toBe(
+      `jwks:https://i:k1:pq:${digest}`,
+    )
+    expect(await jwksCacheKey('https://i', 'k1', ['pq_a'])).not.toBe(
+      await jwksCacheKey('https://i', 'k1', ['pq_a', 'pq_b']),
+    )
+  })
+
+  it('keeps the PQ cache key length fixed under repeated rotations', async () => {
+    const kids = Array.from({ length: 200 }, (_, i) => `pq_${'x'.repeat(40)}_${i}`)
+    const one = await jwksCacheKey('https://i', 'k1', kids.slice(0, 1))
+    const many = await jwksCacheKey('https://i', 'k1', kids)
+
+    expect(many.length).toBe(one.length)
+    expect(new TextEncoder().encode(many).byteLength).toBeLessThan(512)
   })
 })
