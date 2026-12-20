@@ -310,7 +310,7 @@ export function normalizeTokenPolicy(input: unknown): TokenPolicy {
       DEFAULT_TOKEN_POLICY.refreshAbsoluteTimeoutDays,
       TOKEN_POLICY_BOUNDS.refreshAbsoluteTimeoutDays,
     ),
-    // Accept only the literal true: missing, string or any other value stays ES256 (fail closed).
+    // Only the literal true enables the opt-in; a PQ-required request without it is rejected, not downgraded.
     ...(policyField(source, 'mlDsaClientCredentials', 'ml_dsa_client_credentials') === true
       ? { mlDsaClientCredentials: true }
       : {}),
