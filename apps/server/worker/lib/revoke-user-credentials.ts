@@ -20,31 +20,52 @@ export async function revokeUserCredentials(
   if (keepSessionId) await sessionDoRevokeAllExcept(env, userId, keepSessionId)
   else await sessionDoRevokeAll(env, userId)
 
-  const now = Date.now()
-  await env.DB.batch([
+  await env.DB.batch(
+    userCredentialRevocationStatements(env, tenant, userId, {
+      nowMs: Date.now(),
+      ...(keepSessionId ? { keepSessionId } : {}),
+    }),
+  )
+}
+
+// 附加条件 guard:调用方把撤销与其它写入放进同一 batch,仅当 guard 成立(例如重置 token 刚被本次消费)才撤销。
+export type RevocationGuard = { sql: string; binds: readonly unknown[] }
+
+// 三条 D1 撤销语句(sessions / access token denylist / refresh family),不含 SessionDO。
+// 供需要"写凭据 + 撤销旧凭据"原子提交的调用方并入自己的 batch。
+export function userCredentialRevocationStatements(
+  env: Env,
+  tenant: TenantContext,
+  userId: string,
+  options: { nowMs: number; keepSessionId?: string; guard?: RevocationGuard },
+): D1PreparedStatement[] {
+  const { nowMs: now, keepSessionId, guard } = options
+  const guardSql = guard ? ` AND ${guard.sql}` : ''
+  const guardBinds = guard?.binds ?? []
+  return [
     env.DB.prepare(
       `UPDATE sessions
           SET status = 'revoked'
         WHERE tenant_id = ?
           AND user_id = ?
           AND status IN ('active', 'pending_mfa', 'pending_mfa_setup')
-          AND id != ?`,
-    ).bind(tenant.tenantId, userId, keepSessionId ?? ''),
+          AND id != ?${guardSql}`,
+    ).bind(tenant.tenantId, userId, keepSessionId ?? '', ...guardBinds),
     env.DB.prepare(
       `INSERT OR IGNORE INTO access_token_revocations (
          id, tenant_id, jti, client_id, subject, expires_at, revoked_at, created_at
        ) SELECT lower(hex(randomblob(16))), tenant_id, jti, client_id, subject, expires_at, ?, ?
            FROM access_token_issuances
-          WHERE tenant_id = ? AND subject = ? AND expires_at > ?`,
-    ).bind(now, now, tenant.tenantId, userId, now),
+          WHERE tenant_id = ? AND subject = ? AND expires_at > ?${guardSql}`,
+    ).bind(now, now, tenant.tenantId, userId, now, ...guardBinds),
     env.DB.prepare(
       `UPDATE refresh_tokens
           SET revoked_at = COALESCE(revoked_at, ?), family_revoked_at = ?
         WHERE tenant_id = ?
           AND user_id = ?
-          AND family_revoked_at IS NULL`,
-    ).bind(now, now, tenant.tenantId, userId),
-  ])
+          AND family_revoked_at IS NULL${guardSql}`,
+    ).bind(now, now, tenant.tenantId, userId, ...guardBinds),
+  ]
 }
 
 async function revokeClientTokens(
