@@ -178,6 +178,16 @@ export function buildPolicy(
     rememberMeDefault: instanceSession.rememberMeDefault,
   })
   result.token = normalizeTokenPolicy(policy?.tokenPolicy ?? instance.tokenPolicy)
+  // org token_policy 未写 ML-DSA-65 opt-in 时继承 instance 值;org 显式值优先。
+  const orgToken = isRecord(policy?.tokenPolicy) ? policy.tokenPolicy : null
+  if (
+    orgToken &&
+    orgToken['mlDsaClientCredentials'] === undefined &&
+    orgToken['ml_dsa_client_credentials'] === undefined &&
+    normalizeTokenPolicy(instance.tokenPolicy).mlDsaClientCredentials
+  ) {
+    result.token = { ...result.token, mlDsaClientCredentials: true }
+  }
   const metadata = isRecord(org.privateMetadata) ? org.privateMetadata : {}
   result.hostedAuth = applyOrgLoginColumns(
     normalizeHostedAuthPolicy(metadata['hostedAuth']),

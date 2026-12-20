@@ -180,7 +180,7 @@ function mergeSessionPolicyPatch(
   }
 }
 
-// tokenPolicy 三态合并:同上,四字段逐字段与现存值合并,snake_case 落库。
+// tokenPolicy 三态合并:同上,四字段逐字段与现存值合并,snake_case 落库;ML-DSA-65 opt-in 原样保留。
 function mergeTokenPolicyPatch(
   patch: v.InferOutput<typeof tokenPolicyPatchSchema>,
   existing: unknown,
@@ -195,6 +195,8 @@ function mergeTokenPolicyPatch(
     refresh_idle_timeout_days: patch.refreshIdleTimeoutDays ?? current.refreshIdleTimeoutDays,
     refresh_absolute_timeout_days:
       patch.refreshAbsoluteTimeoutDays ?? current.refreshAbsoluteTimeoutDays,
+    // 生命周期 patch 不得悄悄关掉 ML-DSA-65 opt-in。
+    ...(current.mlDsaClientCredentials ? { ml_dsa_client_credentials: true } : {}),
   }
 }
 
