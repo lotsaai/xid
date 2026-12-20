@@ -644,4 +644,7 @@ export async function main(options = {}) {
   }
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) await main()
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const files = process.argv.slice(2)
+  await main(files.length === 0 ? {} : { files })
+}
