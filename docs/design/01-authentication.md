@@ -291,7 +291,14 @@ detail goes to the audit log):
   reset delivery, and the response stays the same `200`. When a session cookie at the Instance root
   already selected a Tenant, the Organizations that the Email resolves to also receive the reset
   (and the verification resend), so a cookie for Organization A never hides Organization B's account.
-- The reset token also carries `email_hash`, the SHA-256 of the recipient Email. Completing the
+- The reset token also carries `email_id`, the `user_emails` row id of the recipient Email at
+  issuance, and `email_hash`, the SHA-256 of that address. Issuance resolves the row by direct
+  lookup scoped to the Tenant, the user and the normalized address, and issues nothing when the row
+  is missing. Redemption loads exactly that row by id, user and Tenant (no listing of the user's
+  Emails) and requires its address to hash to `email_hash`. Removing the Email and enrolling the
+  same address again creates a new row, so links issued for the old row fail with
+  `token_invalid`. Links issued before `email_id` existed carry no row binding and also fail closed
+  with `token_invalid`; the user requests a new link. Completing the
   reset proves control of that address: if it is still the user's unverified primary Email, the
   reset marks it verified, and a `hosted_password` account setting its first password receives the
   same default Membership that Email verification grants.
@@ -302,8 +309,10 @@ detail goes to the audit log):
   links) but keeps the current session.
 - Reset redemption re-checks eligibility at the moment it writes, not only in the precheck: the
   token row is in the token's Tenant, bound to the same user, unconsumed and unexpired; the user is
-  still `active` and not deleted; and the recipient Email (`email_hash`) is still the same
-  `user_emails` row with the same address on that user in that Tenant. Token consumption, the
+  still `active` and not deleted; and the recipient Email is still the `user_emails` row named by
+  `email_id`, with the address matching `email_hash`, on that user in that Tenant. The post-commit
+  proof that marks the primary Email verified applies only when that same row is the primary Email
+  and its update is guarded by the row id, user and address. Token consumption, the
   password write (old hash archived to history), and the D1 credential cutoff commit in one D1
   batch. Every statement re-asserts those conditions, so any failed condition or mid-batch error
   leaves zero writes and returns `token_invalid`. A password written by another path after the
@@ -312,6 +321,13 @@ detail goes to the audit log):
   SessionDO, so the committed D1 cutoff already rejects old sessions. If SessionDO fails the
   request fails closed with `server_error` and issues no new session; the token stays consumed and
   the new password stays in force, so the user signs in with it.
+- Completing a second factor (the `/mfa` challenge, a passkey challenge, or mandatory TOTP or
+  passkey setup) promotes the session with one conditional D1 update: it matches the session id,
+  user and Tenant and the exact status the session was read with (`pending_mfa`,
+  `pending_mfa_setup`, or `active` for re-verification). The update must change exactly one row;
+  otherwise the request fails with `unauthorized`, records no session activation and issues no
+  step-up. A credential cutoff that set the session to `revoked` after it was read therefore wins
+  even when its SessionDO revoke-all failed, because a revoked row never matches.
 - Setting a new password (reset, first password, or change) applies one gate in order: length
   12-128 (`validation_failed`), HIBP (`password_breached`), recent history (`password_reused`).
   Every failure carries `meta.paramName` for the password field.

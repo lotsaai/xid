@@ -361,14 +361,23 @@ default signing source for `xid.dev`.
     `invalid_target`; a runtime without native ML-DSA-65, or no active PQ key, returns
     `temporarily_unavailable`. A client opt-in alone changes nothing; requests without a PQ
     resource stay ES256. User grants, ID tokens, discovery algorithm lists and org claims are
-    unchanged
+    unchanged. The tenant opt-in survives every token policy write: the Instance settings patch of
+    token lifetimes keeps `ml_dsa_client_credentials`, and an Organization `token_policy` override
+    that does not set the field inherits the Instance value; an explicit Organization value wins
   - Publish before use: an Instance Manager publishes a PQ key as `next` (step-up required); JWKS
     emits it immediately as an RFC 9964 `AKP` key, and activation is refused until one JWKS cache
-    TTL after publication. The JWKS KV cache key embeds the PQ kid set, so publishing or retiring a
-    PQ key changes the key and a stale cached JWKS is never served; a PQ `next -> active` does not
+    TTL after publication. The JWKS KV cache key embeds a SHA-256 digest (Web Crypto) of the sorted
+    PQ kid set, so its length stays fixed under repeated rotations while publishing or retiring a
+    PQ key still changes the key and a stale cached JWKS is never served. Every invalidation derives
+    the key from the same function and kid set as `/jwks`; classical activation deletes the cache
+    entry of the previous active kid including the current PQ digest; a PQ `next -> active` does not
     change the kid set or the emitted keys. Activation moves the previous PQ active key to
     `retiring` with a grace window covering the longest access token TTL plus one JWKS TTL; the
     daily cron retires it (step 4, shared with the classical lane)
+  - Classical verifiers keep working on the mixed JWKS. `@xid-kit/backend` imports only keys whose
+    `alg` is ES256, RS256 or PS256 with the matching `kty` (`EC` or `RSA`) and ignores other keys,
+    such as `AKP`, as RFC 7517 section 5 allows; a token whose `kid` names an ignored key fails
+    verification. A single JWK passed explicitly is still imported and validated as before
   - Plaintext PKCS8 and the decoded KEK are zeroed in `finally` blocks, including on failure
   - Runtime: Core enables the `webcrypto_modern_algorithms` compatibility flag, which exposes native
     ML-DSA-65 in workerd (verified on workerd 1.20261001: generate, PKCS8 export and
