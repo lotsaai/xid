@@ -1,31 +1,18 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { startEs256ResourceServer } from './harness/es256-resource-server.mjs'
 import {
+  clientCredentialsRequest,
   fetchDiscovery,
   fetchLocal,
-  startEs256ResourceServer,
-} from './harness/es256-resource-server.mjs'
+  issuerEndpoint,
+  jsonResponse,
+  postJson,
+  sqlString,
+} from './harness/local-oauth-http.mjs'
 
 const issuer = process.env.XID_L3_BASE_URL
 const audience = 'https://resource.example.test'
 const scope = 'resource:read'
-
-async function jsonResponse(url, status, init) {
-  const response = await fetchLocal(url, init)
-  expect(response.status, `${init?.method ?? 'GET'} ${new URL(url).pathname}`).toBe(status)
-  return response.json()
-}
-
-function postJson(body) {
-  return {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-  }
-}
-
-function sqlString(value) {
-  return `'${String(value).replaceAll("'", "''")}'`
-}
 
 describe('XID client credentials over HTTP', () => {
   let bootstrap
@@ -59,11 +46,9 @@ describe('XID client credentials over HTTP', () => {
     const metadata = await fetchDiscovery(issuer)
     expect(metadata.grant_types_supported).toContain('client_credentials')
     expect(metadata.id_token_signing_alg_values_supported).toContain('ES256')
-    expect(new URL(metadata.token_endpoint).origin).toBe(issuer)
-    expect(new URL(metadata.registration_endpoint).origin).toBe(issuer)
-    tokenEndpoint = metadata.token_endpoint
+    tokenEndpoint = issuerEndpoint(issuer, metadata.token_endpoint)
     client = await jsonResponse(
-      metadata.registration_endpoint,
+      issuerEndpoint(issuer, metadata.registration_endpoint),
       201,
       postJson({
         client_name: 'Resource Smoke M2M',
@@ -83,14 +68,7 @@ describe('XID client credentials over HTTP', () => {
   })
 
   async function requestToken(params) {
-    const credentials = Buffer.from(`${client.client_id}:${client.client_secret}`).toString(
-      'base64',
-    )
-    const token = await jsonResponse(tokenEndpoint, 200, {
-      method: 'POST',
-      headers: { authorization: `Basic ${credentials}` },
-      body: new URLSearchParams({ grant_type: 'client_credentials', ...params }),
-    })
+    const token = await jsonResponse(tokenEndpoint, 200, clientCredentialsRequest(client, params))
     expect(typeof token.access_token === 'string' && token.access_token.length > 0).toBe(true)
     return token
   }

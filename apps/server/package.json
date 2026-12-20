@@ -26,6 +26,7 @@
     "smoke:l3:passkey-browser": "vitest run --config vitest.smoke.config.ts tests/smoke/l3-passkey-browser.test.mjs",
     "smoke:l3:protocol-client": "vitest run --config vitest.smoke.config.ts tests/smoke/l3-protocol-client.test.mjs",
     "smoke:resource-server": "node scripts/run-l2-l3-smoke.mjs tests/smoke/resource-server.test.mjs",
+    "smoke:pq-resource-server": "node scripts/run-l2-l3-smoke.mjs tests/smoke/pq-resource-server.test.mjs",
     "smoke:l3:password-reset-browser": "vitest run --config vitest.smoke.config.ts tests/smoke/l3-password-reset-browser.test.mjs",
     "smoke:l3:inbound-saml": "vitest run --config vitest.smoke.config.ts tests/smoke/l3-inbound-saml.test.mjs",
     "smoke:l3:social-oauth": "vitest run --config vitest.smoke.config.ts tests/smoke/l3-social-oauth.test.mjs",

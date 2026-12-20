@@ -2,31 +2,11 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { importJwkForVerify, verifyJwt } from '@xid-kit/crypto'
 
-export function fetchLocal(url, init) {
-  const endpoint = new URL(url)
-  if (
-    endpoint.protocol !== 'http:' ||
-    !['localhost', '127.0.0.1'].includes(endpoint.hostname) ||
-    endpoint.username ||
-    endpoint.password
-  ) {
-    throw new Error('Resource smoke requires loopback HTTP')
-  }
-  return fetch(endpoint, { ...init, redirect: 'error', signal: AbortSignal.timeout(10000) })
-}
-
-export async function fetchDiscovery(issuer) {
-  const response = await fetchLocal(`${issuer}/.well-known/openid-configuration`)
-  if (!response.ok) throw new Error(`Discovery returned ${response.status}`)
-  const metadata = await response.json()
-  if (metadata.issuer !== issuer) throw new Error('Discovery issuer mismatch')
-  return metadata
-}
+import { fetchDiscovery, fetchLocal, issuerEndpoint } from './local-oauth-http.mjs'
 
 export async function startEs256ResourceServer({ issuer, audience, scope }) {
   const metadata = await fetchDiscovery(issuer)
-  const jwksUri = new URL(metadata.jwks_uri)
-  if (jwksUri.origin !== issuer) throw new Error('JWKS must use the issuer origin')
+  const jwksUri = issuerEndpoint(issuer, metadata.jwks_uri)
   const response = await fetchLocal(jwksUri)
   if (!response.ok) throw new Error(`JWKS returned ${response.status}`)
   const jwks = await response.json()

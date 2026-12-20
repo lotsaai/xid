@@ -16,4 +16,33 @@ JWKS. It accepts the access token scoped to the resource and rejects a token for
 a token without the required scope, and a request without a token. The runner cleans up workerd
 and its temporary state. No deployed services, real credentials, or sibling checkouts are required.
 
-This is the ES256 baseline, not evidence of post-quantum issuance or standalone-verifier support.
+This command is the ES256 baseline and does not run the standalone verifier.
+
+## Post-quantum integration
+
+From the combined checkout containing the issuer and standalone verifier branches, with Node 24.24+
+(native ML-DSA-65), workspace dependencies, and `scripts/pq-verifier` dependencies installed.
+The issuer's workerd must also support native ML-DSA-65 PKCS#8 key import and signing. Core enables
+this with the `webcrypto_modern_algorithms` compatibility flag in `apps/server/wrangler.jsonc`; the
+pinned workerd 1.20261001.1 signs with it. The smoke fails on issuer 503 rather than substituting
+Node-signed tokens.
+
+Run:
+
+```sh
+pnpm --filter @xid-kit/server smoke:pq-resource-server
+```
+
+The smoke uses the checked-out verifier at `scripts/pq-verifier/server.mjs`. It uses the issuer's
+key-generation helper and the smoke runner's ephemeral KEK to seed encrypted PQ signing keys in D1.
+The test harness never signs access tokens itself. The issuer must mint them over HTTP; the
+verifier's only key source is the issuer's public discovery and JWKS endpoints.
+
+The verifier rejects a real ES256 token minted for the same client, audience, and scope. It also
+rejects a PQ token with insufficient scope, for the wrong tenant, or for an unbound org. The issuer
+rejects a token request for another tenant's resource. For rotation, the test warms one verifier
+with a token from the first key. The fixture inserts a next ML-DSA-65 row into `instance_signing_keys`.
+The issuer's JWKS cache key includes the PQ kid set, so no cache deletion is needed. The test checks the public JWKS,
+promotes the next key in D1, and requires both the old and new tokens to work without restarting the
+verifier or clearing its cache. This exercises verification during overlap, not the management API's
+activation controls or post-retirement cache expiry.
