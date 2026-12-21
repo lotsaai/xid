@@ -72,4 +72,14 @@ Issuer metadata describes only what XID signs:
 
 Inbound algorithm lists are separate and unchanged: `request_object_signing_alg_values_supported` (verified against client JWKS), `dpop_signing_alg_values_supported` and `token_endpoint_auth_methods_supported`.
 
-This slice does not move the token signers. Until they sign with the ML-DSA-65 key, a fresh install issues no ID or access tokens: the classical signer finds no key and fails closed.
+## Token endpoint and `/userinfo` signing
+
+`/token` signs every XID ID and access token with the TenantContext's `active` ML-DSA-65 key. This covers `authorization_code`, refresh rotation, `client_credentials`, and every other grant the endpoint serves. There is no per-tenant, per-client or per-resource switch and no classical fallback. `applications.access_token_signing_alg`, `applications.id_token_signed_alg`, `resource_servers.signing_alg` and the tenant `mlDsaClientCredentials` policy no longer gate issuance. Scope, tenant, client, resource, audience, sender-binding, claim and authorization checks are unchanged.
+
+`/token` loads the signer after client authentication and grant selection, before the grant runs. With no `active` ML-DSA-65 key, or a runtime that cannot import it, it returns 503 `temporarily_unavailable` without consuming the code or rotating the refresh token.
+
+Protected headers carry exactly `alg: "ML-DSA-65"`, the active `kid` and `typ`. `typ` is `at+jwt` for access tokens (RFC 9068) and `JWT` for ID tokens and signed `/userinfo` responses. Claims are unchanged.
+
+ID tokens from `/token` omit `at_hash`. OIDC Core 3.1.3.6 derives the hash from the hash algorithm JWA defines for the ID token's `alg`, and no such hash is defined for ML-DSA-65. `at_hash` is optional for ID tokens returned from the token endpoint, so leaving it out keeps OIDC semantics without guessing a hash. `c_hash` is not issued by `/token`. Flows that require `at_hash` or `c_hash` (hybrid and implicit responses from `/authorize`) are blocked on that definition and are not moved by this change.
+
+`/userinfo` accepts only access tokens that verify against a TenantContext ML-DSA-65 key that is `active` or `retiring`. The header may carry only `alg`, `kid` and an access-token `typ`. The signed claims need the Tenant issuer, `tenant_id` equal to the Tenant, and valid `exp`, `iat` and `nbf`. A classical JWT, including one that names the issuer's `kid`, returns 401 `invalid_token`. Audience, revocation, DPoP and mTLS checks follow verification as before. A signed response (`Accept: application/jwt`) uses the same `active` ML-DSA-65 signer and returns 503 `temporarily_unavailable` when it is missing.
