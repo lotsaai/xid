@@ -7,11 +7,15 @@
 > 本机 main() 自测全部 PASS(见 `docs/sdks/platform-matrix.md`)。
 > 真实 IdP round-trip(L4)尚未验证,生产使用前必须完整测试,见下方"后续增强"。
 
-XID 身份平台 Java 服务端 SDK。支持 Java 17+,Maven 构建。
+XID 身份平台 Java 服务端 SDK。Maven 构建，Java 17 bytecode.
+
+JWT verification requires JCA `KeyFactory` and `Signature` support for `ML-DSA-65`.
+JDK 25 and Temurin 21.0.13.1 (with the provider backport) were tested locally.
+Runtimes without these services fail closed for JWT verification; webhook and session exchange APIs are unchanged.
 
 功能:
 
-- networkless JWT 验证(ES256 主,RS256/PS256 兼容)
+- Local XID access JWT verification with public RFC 9964 `AKP` `pub` keys. No classical fallback.
 - 默认从 `Authorization: Bearer` 提取并验证 access token;应用自有 JWT cookie 必须显式配置
 - Core opaque browser session -> short-lived JWT 显式 exchange
 - webhook HMAC-SHA256 签名验证(svix 风格,5 分钟时间窗防重放)
@@ -40,11 +44,7 @@ mvn install
 </dependency>
 ```
 
-主要依赖(SDK 会传递):
-
-- `com.nimbusds:nimbus-jose-jwt:9.40` -- JWT/JWKS 验证
-- `com.fasterxml.jackson.core:jackson-databind:2.17.1` -- JSON 解析
-- `org.slf4j:slf4j-api:2.0.13` -- 日志门面(调用方自选实现)
+No runtime dependencies beyond the JDK. Run `bash compile.sh` from `sdk/java` with a JDK that provides ML-DSA-65 for offline tests.
 
 ---
 
@@ -59,7 +59,7 @@ import dev.xid.sdk.XidClientOptions;
 XidClient xid = XidClient.create(
     XidClientOptions.builder()
         .issuer("https://xid.dev")       // 自托管时改成你的 issuer
-        .audience("your-client-id")       // OAuth client_id
+        .audience("https://api.example") // exact resource audience
         .webhookSecret("whsec_xxx")       // 来自 XID 控制台的 webhook secret
         .build()
 );
@@ -70,6 +70,8 @@ XidClient xid = XidClient.create(
 `__Host-xid.rt.*` 是 opaque Core browser session,SDK 不会扫描或本地验证它。
 
 ### 2. 验证 access token
+
+The verifier uses the configured issuer's HTTPS `/jwks` or an explicitly configured HTTPS `.jwksUri(...)` and never follows redirects. It requires an exact issuer, resource audience and `at+jwt` or `application/at+jwt`. `verifyToken` verifies the JWT, not sender proof. `authenticateRequest` rejects `cnf` tokens.
 
 ```java
 import dev.xid.sdk.XidClaims;
@@ -157,7 +159,7 @@ try {
 | 方法                            | 默认值            | 说明                                        |
 | ------------------------------- | ----------------- | ------------------------------------------- |
 | `.issuer(String)`               | `https://xid.dev` | OIDC issuer,必须与 token iss claim 完全匹配 |
-| `.audience(String)`             | null              | 期望 aud,null 跳过校验(不推荐生产使用)      |
+| `.audience(String)`             | null              | Exact resource audience, required for JWT verification |
 | `.webhookSecret(String)`        | null              | webhook 密钥(whsec\_ 前缀或纯 base64)       |
 | `.jwksCacheDuration(Duration)`  | 1 小时            | JWKS 内存缓存 TTL                           |
 | `.jwksUri(String)`              | issuer + "/jwks"  | 自定义 JWKS 端点                            |
@@ -229,8 +231,8 @@ sdk/java/
     XidClientOptions.java   -- Builder 模式配置项
     XidClaims.java          -- 验证成功后的 claims 包装
     AuthResult.java         -- 请求认证结果(AUTHENTICATED/UNAUTHENTICATED/INVALID)
-    JwksCache.java          -- JWKS 内存缓存(读写锁保护,TTL 1h)
-    TokenVerifier.java      -- JWT 验证核心(nimbus-jose-jwt)
+    JwksCache.java          -- Public AKP JWKS cache, default TTL 1h
+    TokenVerifier.java      -- ML-DSA-65 access JWT verification via JCA
     WebhookVerifier.java    -- webhook HMAC-SHA256 验证
     SessionTokenTransport.java -- session exchange transport adapter
     XidException.java       -- 顶层异常基类
@@ -246,8 +248,8 @@ sdk/java/
 
 ## 已实现的增强能力
 
-- kid-miss 时强制刷新 JWKS 再重试(`TokenVerifier.resolveKey`)
-- RS256 / PS256 验证路径与测试(`TokenVerifierTest`)
+- Bounded refresh on a warm JWKS `kid` miss. No expired-key fallback on fetch failure.
+- Genuine ES256, ES384, RS256 and PS256 signatures are tested as rejections.
 - 显式应用自有 JWT cookie 名(`XidClientOptions.sessionCookieName`)
 - exact same-origin Core session token exchange
 
@@ -261,4 +263,4 @@ sdk/java/
 
 3. **Spring Boot AutoConfiguration**:提供 `xid-sdk-java-spring-boot-starter`,自动读取 `application.properties` 中的 `xid.issuer` / `xid.audience` 等配置并注册 XidClient bean。
 
-4. **集成测试**:TokenVerifierTest 中的 JwksCache 是 mock。需补充真实 JWKS 端点(或 WireMock)的集成测试,覆盖网络超时、HTTP 4xx/5xx、格式错误等边界场景。
+4. **Integration tests**: Offline fixtures cover public JWKS parsing and cache rotation. Live issuer and HTTPS ingress compatibility remain unverified.

@@ -4,545 +4,328 @@
  */
 package dev.xid.sdk;
 
-import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.Signature;
-import java.security.interfaces.ECPrivateKey;
+import java.security.interfaces.ECPublicKey;
 import java.security.spec.ECGenParameterSpec;
 import java.security.spec.MGF1ParameterSpec;
 import java.security.spec.PSSParameterSpec;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
-import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 
-/**
- * TokenVerifier 自包含测试。
- *
- * 不依赖 JUnit / Mockito:所有断言通过 assert 方法 + main() 驱动。
- * JVM 启动必须带 -ea(enableassertions)。
- */
 public final class TokenVerifierTest {
+    private static final String ISSUER = "https://issuer.example";
+    private static final String AUDIENCE = "https://resource.example";
+    private static final String ALG = "ML-DSA-65";
+    private static final long NOW = 1_800_000_000L;
+    private static final String PAYLOAD = """
+            {"iss":"https://issuer.example","aud":"https://resource.example","sub":"test-user",
+             "exp":1800003600,"iat":1800000000,"nbf":1800000000,"jti":"test-jti",
+             "client_id":"test-client","tenant_id":"test-tenant","scope":"read"}
+            """.strip();
+    private static final XidClientOptions OPTIONS = XidClientOptions.builder().issuer(ISSUER).audience(AUDIENCE).build();
+    private static KeyPair first;
+    private static KeyPair second;
 
-    private static final String ISSUER   = "https://xid.dev";
-    private static final String AUDIENCE = "test-client";
-    private static final Instant NOW     = Instant.parse("2025-06-01T12:00:00Z");
-    private static final Clock FIXED_CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
-
-    private static KeyPair ecKeyPair;
-    private static KeyPair rsaKeyPair;
-    // keyPair kept for backward compat with existing mintToken calls
-    private static KeyPair keyPair;
-    private static JwksCache mockCache;
-    private static TokenVerifier verifier;
-
-    // RS256 / PS256 verifiers backed by RSA key
-    private static TokenVerifier rs256Verifier;
-    private static TokenVerifier ps256Verifier;
-
-    static void setUp() throws Exception {
-        // EC key for ES256
-        KeyPairGenerator ecGen = KeyPairGenerator.getInstance("EC");
-        ecGen.initialize(new ECGenParameterSpec("secp256r1"));
-        ecKeyPair = ecGen.generateKeyPair();
-        keyPair = ecKeyPair; // alias for existing tests
-
-        // RSA key for RS256 / PS256
-        KeyPairGenerator rsaGen = KeyPairGenerator.getInstance("RSA");
-        rsaGen.initialize(2048);
-        rsaKeyPair = rsaGen.generateKeyPair();
-
-        java.security.interfaces.ECPublicKey ecPub =
-                (java.security.interfaces.ECPublicKey) ecKeyPair.getPublic();
-        JwksCache.JwkEntry ecEntry  = new JwksCache.JwkEntry("test-kid-1", "ES256", "EC",  ecPub);
-        JwksCache.JwkEntry rsaEntry = new JwksCache.JwkEntry("test-kid-rsa", "RS256", "RSA", rsaKeyPair.getPublic());
-        JwksCache.JwkEntry ps256Entry = new JwksCache.JwkEntry("test-kid-ps256", "PS256", "RSA", rsaKeyPair.getPublic());
-
-        mockCache = new JwksCache(List.of(ecEntry));
-
-        XidClientOptions opts = XidClientOptions.builder()
-                .issuer(ISSUER)
-                .audience(AUDIENCE)
-                .clockSkewTolerance(Duration.ofSeconds(30))
-                .build();
-        verifier = new TokenVerifier(mockCache, opts, FIXED_CLOCK);
-
-        // RS256 verifier
-        JwksCache rs256Cache = new JwksCache(List.of(rsaEntry));
-        rs256Verifier = new TokenVerifier(rs256Cache, opts, FIXED_CLOCK);
-
-        // PS256 verifier
-        JwksCache ps256Cache = new JwksCache(List.of(ps256Entry));
-        ps256Verifier = new TokenVerifier(ps256Cache, opts, FIXED_CLOCK);
+    private static void validAccessTokens() throws Exception {
+        Fixture fixture = new Fixture(jwks(jwk("first", first)));
+        XidClaims claims = fixture.verifier.verify(mint(first, "first", PAYLOAD));
+        assert claims.getSub().equals("test-user");
+        assert claims.getIss().equals(ISSUER);
+        assert claims.getAud().equals(List.of(AUDIENCE));
+        assert claims.getScope().equals("read");
+        assert claims.getJti().equals("test-jti");
+        assert !claims.isGuest();
+        for (String amr : List.of("guest", "pwd")) {
+            String payload = append(PAYLOAD.replace("\"aud\":\"" + AUDIENCE + "\"",
+                    "\"aud\":[\"other\",\"" + AUDIENCE + "\"]"), "\"amr\":[\"" + amr + "\"]");
+            claims = fixture.verifier.verify(sign(first, ALG, header(ALG, "application/at+jwt", "first"), payload));
+            assert claims.isGuest() == amr.equals("guest");
+            assert claims.getAmr().equals(List.of(amr));
+        }
+        assert fixture.fetches == 1;
     }
 
-    // ------------------------------------------------------------------
-    // Test cases
-    // ------------------------------------------------------------------
-
-    static void test_verifies_valid_token() throws Exception {
-        String token = mintToken(ISSUER, List.of(AUDIENCE),
-                NOW.plusSeconds(3600).getEpochSecond(), null, "test-kid-1");
-
-        XidClaims claims = verifier.verify(token);
-        assertEquals(ISSUER, claims.getIss(), "iss should match");
-        assertTrue(claims.getAud().contains(AUDIENCE), "aud should match");
-        assertEquals("test-user-42", claims.getSub(), "sub should match");
-        System.out.println("  PASS test_verifies_valid_token");
+    private static void rejectsClassicalSignatures() throws Exception {
+        String pq = jwk("first", first);
+        for (boolean p384 : List.of(false, true)) {
+            KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
+            generator.initialize(new ECGenParameterSpec(p384 ? "secp384r1" : "secp256r1"));
+            KeyPair pair = generator.generateKeyPair();
+            ECPublicKey key = (ECPublicKey) pair.getPublic();
+            String alg = p384 ? "ES384" : "ES256";
+            String jca = p384 ? "SHA384withECDSAinP1363Format" : "SHA256withECDSAinP1363Format";
+            int size = p384 ? 48 : 32;
+            String ec = "{\"alg\":\"" + alg + "\",\"kty\":\"EC\",\"kid\":\"ec\",\"crv\":\"P-" + size * 8
+                    + "\",\"x\":\"" + coordinate(key.getW().getAffineX().toByteArray(), size)
+                    + "\",\"y\":\"" + coordinate(key.getW().getAffineY().toByteArray(), size) + "\"}";
+            Fixture fixture = new Fixture(jwks(ec, pq));
+            String token = sign(pair, jca, header(alg, "at+jwt", "ec"), PAYLOAD);
+            assertSignatureValid(pair, jca, token);
+            reject(fixture.verifier, token, XidTokenException.Reason.INVALID_SIGNATURE);
+            assert fixture.fetches == 0;
+            fixture.verifier.verify(mint(first, "first", PAYLOAD));
+            reject(fixture.verifier, token, XidTokenException.Reason.INVALID_SIGNATURE);
+            assert fixture.fetches == 1;
+        }
+        KeyPairGenerator rsa = KeyPairGenerator.getInstance("RSA");
+        rsa.initialize(2048);
+        KeyPair rsaKey = rsa.generateKeyPair();
+        Fixture fixture = new Fixture(jwks(pq));
+        for (String alg : List.of("RS256", "PS256")) {
+            String jca = alg.equals("RS256") ? "SHA256withRSA" : "RSASSA-PSS";
+            String token = sign(rsaKey, jca, header(alg, "at+jwt", "rsa"), PAYLOAD);
+            assertSignatureValid(rsaKey, jca, token);
+            reject(fixture.verifier, token, XidTokenException.Reason.INVALID_SIGNATURE);
+        }
+        assert fixture.fetches == 0;
     }
 
-    static void test_rejects_expired_token() {
-        try {
-            String token = mintToken(ISSUER, List.of(AUDIENCE),
-                    NOW.minusSeconds(60).getEpochSecond(), null, "test-kid-1");
-            verifier.verify(token);
-            fail("Expected XidTokenException for expired token");
-        } catch (XidTokenException e) {
-            assertEquals(XidTokenException.Reason.EXPIRED, e.getReason(),
-                    "reason should be EXPIRED");
-            System.out.println("  PASS test_rejects_expired_token");
-        } catch (Exception e) {
-            fail("Unexpected exception: " + e);
+    private static void rejectsBadSignatures() throws Exception {
+        Fixture fixture = new Fixture(jwks(jwk("first", first)));
+        String token = mint(first, "first", PAYLOAD);
+        int lastDot = token.lastIndexOf('.');
+        byte[] signature = Base64.getUrlDecoder().decode(token.substring(lastDot + 1));
+        signature[0] ^= 1;
+        reject(fixture.verifier, token.substring(0, lastDot + 1) + encode(signature), XidTokenException.Reason.INVALID_SIGNATURE);
+        reject(fixture.verifier, mint(second, "first", PAYLOAD), XidTokenException.Reason.INVALID_SIGNATURE);
+        reject(fixture.verifier, token.substring(0, lastDot + 1) + "AA", XidTokenException.Reason.MALFORMED);
+        assert fixture.fetches == 1 : "bad signature for a known kid must not refresh";
+    }
+
+    private static void rejectsBadHeaders() throws Exception {
+        Fixture fixture = new Fixture(jwks(jwk("first", first)));
+        for (String header : List.of(header(ALG, "JWT", "first"), header(ALG, "at+jwt", " "),
+                "{\"alg\":\"ML-DSA-65\",\"typ\":\"at+jwt\"}",
+                append(header(ALG, "at+jwt", "first"), "\"kid\":\"first\""),
+                append(header(ALG, "at+jwt", "first"), "\"crit\":[\"b64\"],\"b64\":false"),
+                append(header(ALG, "at+jwt", "first"), "\"jwk\":" + jwk("first", first)),
+                append(header(ALG, "at+jwt", "first"), "\"jku\":\"https://other.invalid/jwks\""))) {
+            reject(fixture.verifier, sign(first, ALG, header, PAYLOAD), XidTokenException.Reason.MALFORMED);
+        }
+        reject(fixture.verifier, "  ", XidTokenException.Reason.MALFORMED);
+        reject(fixture.verifier, "not.a.jwt", XidTokenException.Reason.MALFORMED);
+        reject(fixture.verifier, mint(first, "first", "[1]"), XidTokenException.Reason.MALFORMED);
+        reject(fixture.verifier, mint(first, "first", "[".repeat(70) + "]".repeat(70)), XidTokenException.Reason.MALFORMED);
+        reject(fixture.verifier, encode(header("none", "at+jwt", "first")) + "." + encode(PAYLOAD) + ".",
+                XidTokenException.Reason.INVALID_SIGNATURE);
+        assert fixture.fetches == 0;
+    }
+
+    private static void rejectsInvalidAkp() throws Exception {
+        String jwk = jwk("first", first);
+        for (String bad : List.of(jwk.replace("\"AKP\"", "\"OKP\""), jwk.replace("ML-DSA-65", "ML-DSA-44"),
+                jwk.replace("\"pub\"", "\"x\""), append(jwk, "\"priv\":null"), append(jwk, "\"d\":\"AA\""),
+                append(jwk, "\"x5u\":\"https://other.invalid/cert\""), append(jwk, "\"use\":\"enc\""),
+                append(jwk, "\"key_ops\":[\"sign\",\"verify\"]"), append(jwk, "\"pub\":null"),
+                jwk.replace("\"}", "=\"}"), jwk.replace("\"pub\":\"", "\"pub\":\"A"))) {
+            Fixture fixture = new Fixture(jwks(bad));
+            expectJwksFailure(fixture.verifier, mint(first, "first", PAYLOAD));
+            assert fixture.fetches == 1;
+        }
+        for (String duplicate : List.of(jwk("first", second), "{\"kid\":\"first\",\"alg\":\"ES256\",\"kty\":\"EC\"}")) {
+            Fixture fixture = new Fixture(jwks(jwk, duplicate));
+            expectJwksFailure(fixture.verifier, mint(first, "first", PAYLOAD));
         }
     }
 
-    static void test_rejects_wrong_issuer() {
-        try {
-            String token = mintToken("https://evil.example", List.of(AUDIENCE),
-                    NOW.plusSeconds(3600).getEpochSecond(), null, "test-kid-1");
-            verifier.verify(token);
-            fail("Expected XidTokenException for wrong issuer");
-        } catch (XidTokenException e) {
-            assertEquals(XidTokenException.Reason.INVALID_ISSUER, e.getReason(),
-                    "reason should be INVALID_ISSUER");
-            System.out.println("  PASS test_rejects_wrong_issuer");
-        } catch (Exception e) {
-            fail("Unexpected exception: " + e);
+    private static void preservesClaimChecks() throws Exception {
+        Fixture fixture = new Fixture(jwks(jwk("first", first)));
+        var verifier = fixture.verifier;
+        reject(verifier, mint(first, "first", PAYLOAD.replace(ISSUER, ISSUER + "/")), XidTokenException.Reason.INVALID_ISSUER);
+        reject(verifier, mint(first, "first", PAYLOAD.replace(AUDIENCE, "wrong")), XidTokenException.Reason.INVALID_AUDIENCE);
+        reject(verifier, mint(first, "first", PAYLOAD.replace("\"" + AUDIENCE + "\"", "[\"" + AUDIENCE + "\",7]")),
+                XidTokenException.Reason.INVALID_AUDIENCE);
+        var withoutAudience = new TokenVerifier(fixture.cache, XidClientOptions.builder().issuer(ISSUER).build(), fixture.clock);
+        reject(withoutAudience, mint(first, "first", PAYLOAD), XidTokenException.Reason.INVALID_AUDIENCE);
+        reject(verifier, mint(first, "first", PAYLOAD.replace("1800003600", "1799999940").replace("1800000000", "1799999900")),
+                XidTokenException.Reason.EXPIRED);
+        for (String claim : List.of("iat", "nbf")) {
+            reject(verifier, mint(first, "first", PAYLOAD.replace("\"" + claim + "\":1800000000", "\"" + claim + "\":1800000060")),
+                    XidTokenException.Reason.NOT_YET_VALID);
+        }
+        for (String invalid : List.of(PAYLOAD.replace("\"exp\":1800003600,", ""), PAYLOAD.replace("1800003600", "1e999"),
+                PAYLOAD.replace("1800003600", "\"1800003600\""), PAYLOAD.replace("test-user", ""),
+                PAYLOAD.replace("\"test-tenant\"", "null"), append(PAYLOAD, "\"sid\":null"),
+                append(PAYLOAD, "\"azp\":\"other-client\""))) {
+            reject(verifier, mint(first, "first", invalid), XidTokenException.Reason.MALFORMED);
         }
     }
 
-    static void test_rejects_wrong_audience() {
-        try {
-            String token = mintToken(ISSUER, List.of("other-client"),
-                    NOW.plusSeconds(3600).getEpochSecond(), null, "test-kid-1");
-            verifier.verify(token);
-            fail("Expected XidTokenException for wrong audience");
-        } catch (XidTokenException e) {
-            assertEquals(XidTokenException.Reason.INVALID_AUDIENCE, e.getReason(),
-                    "reason should be INVALID_AUDIENCE");
-            System.out.println("  PASS test_rejects_wrong_audience");
-        } catch (Exception e) {
-            fail("Unexpected exception: " + e);
+    private static void refreshesWarmCache() throws Exception {
+        Fixture fixture = new Fixture(jwks(jwk("first", first)));
+        String old = mint(first, "first", PAYLOAD);
+        String next = mint(second, "second", PAYLOAD);
+        reject(fixture.verifier, next, XidTokenException.Reason.INVALID_SIGNATURE);
+        assert fixture.fetches == 1 : "cold miss must not fetch twice";
+        fixture.verifier.verify(old);
+        fixture.document = jwks(jwk("first", first), jwk("second", second));
+        fixture.verifier.verify(next);
+        fixture.verifier.verify(old);
+        reject(fixture.verifier, mint(first, "unknown", PAYLOAD), XidTokenException.Reason.INVALID_SIGNATURE);
+        assert fixture.fetches == 2 : "warm miss must refresh once, then be throttled";
+
+        fixture.clock.now = fixture.clock.now.plusSeconds(60);
+        fixture.document = null;
+        expectJwksFailure(fixture.verifier, old);
+        fixture.document = jwks(jwk("second", second));
+        fixture.verifier.verify(next);
+        reject(fixture.verifier, old, XidTokenException.Reason.INVALID_SIGNATURE);
+    }
+
+    private static void rejectsSenderConstrainedBearerAndCookie() throws Exception {
+        Fixture fixture = new Fixture(jwks(jwk("first", first)));
+        var options = XidClientOptions.builder().issuer(ISSUER).audience(AUDIENCE).sessionCookieName("xid-app").build();
+        var client = new XidClient(options, fixture.cache);
+        Instant now = Instant.now();
+        String current = PAYLOAD.replace("1800003600", Long.toString(now.plusSeconds(3600).getEpochSecond()))
+                .replace("1800000000", Long.toString(now.getEpochSecond()));
+        assert client.authenticateRequest("Bearer " + mint(first, "first", current), null).isAuthenticated();
+        for (String confirmation : List.of("null", "{\"jkt\":\"test\"}", "{\"x5t#S256\":\"test\"}")) {
+            String token = mint(first, "first", append(current, "\"cnf\":" + confirmation));
+            assert client.verifyToken(token).getRaw().containsKey("cnf");
+            assert client.authenticateRequest("Bearer " + token, null).getStatus() == AuthResult.Status.INVALID;
+            assert client.authenticateRequest(null, token).getStatus() == AuthResult.Status.INVALID;
         }
     }
 
-    static void test_rejects_not_yet_valid_token() {
-        try {
-            // nbf = 2 minutes in the future, beyond 30s tolerance
-            String token = mintToken(ISSUER, List.of(AUDIENCE),
-                    NOW.plusSeconds(3600).getEpochSecond(),
-                    NOW.plusSeconds(120).getEpochSecond(),
-                    "test-kid-1");
-            verifier.verify(token);
-            fail("Expected XidTokenException for nbf in future");
-        } catch (XidTokenException e) {
-            assertEquals(XidTokenException.Reason.NOT_YET_VALID, e.getReason(),
-                    "reason should be NOT_YET_VALID");
-            System.out.println("  PASS test_rejects_not_yet_valid_token");
-        } catch (Exception e) {
-            fail("Unexpected exception: " + e);
+    private static void rejectsInsecureJwksConfiguration() throws Exception {
+        String token = mint(first, "first", PAYLOAD);
+        for (String uri : List.of("http://unreachable.invalid/jwks", "https://user@unreachable.invalid/jwks",
+                "https://unreachable.invalid/jwks#fragment", "file:///tmp/xid-jwks.json")) {
+            var cache = new JwksCache(uri, Duration.ofMinutes(1), Duration.ofSeconds(1), Duration.ofSeconds(1));
+            try {
+                new TokenVerifier(cache, OPTIONS, Clock.fixed(Instant.ofEpochSecond(NOW), ZoneOffset.UTC)).verify(token);
+                throw new AssertionError("Expected unsafe configured JWKS to fail");
+            } catch (XidJwksException expected) {
+                assert expected.getMessage().contains("configured HTTPS URL");
+            }
         }
-    }
-
-    static void test_rejects_blank_token() {
-        try {
-            verifier.verify("  ");
-            fail("Expected XidTokenException for blank token");
-        } catch (XidTokenException e) {
-            assertEquals(XidTokenException.Reason.MALFORMED, e.getReason(),
-                    "reason should be MALFORMED");
-            System.out.println("  PASS test_rejects_blank_token");
-        } catch (Exception e) {
-            fail("Unexpected exception: " + e);
-        }
-    }
-
-    static void test_rejects_malformed_token() {
-        try {
-            verifier.verify("not.a.jwt");
-            fail("Expected XidTokenException for malformed token");
-        } catch (XidTokenException e) {
-            assertEquals(XidTokenException.Reason.MALFORMED, e.getReason(),
-                    "reason should be MALFORMED");
-            System.out.println("  PASS test_rejects_malformed_token");
-        } catch (Exception e) {
-            fail("Unexpected exception: " + e);
-        }
-    }
-
-    static void test_rejects_unsupported_alg_none() {
-        // Build a "none" alg token manually (no signature)
-        String header  = base64url("{\"alg\":\"none\",\"typ\":\"JWT\"}");
-        String payload = base64url("{\"sub\":\"x\",\"iss\":\"https://xid.dev\","
-                + "\"aud\":\"test-client\",\"exp\":" + NOW.plusSeconds(3600).getEpochSecond() + "}");
-        String token = header + "." + payload + ".";
-        try {
-            verifier.verify(token);
-            fail("Expected XidTokenException for alg=none");
-        } catch (XidTokenException e) {
-            assertEquals(XidTokenException.Reason.INVALID_SIGNATURE, e.getReason(),
-                    "reason should be INVALID_SIGNATURE for alg=none");
-            System.out.println("  PASS test_rejects_unsupported_alg_none");
-        } catch (Exception e) {
-            fail("Unexpected exception: " + e);
-        }
-    }
-
-    static void test_rawEcDsaToDer_roundtrip() throws Exception {
-        // Generate a real ES256 signature and verify the DER conversion is accepted
-        String token = mintToken(ISSUER, List.of(AUDIENCE),
-                NOW.plusSeconds(3600).getEpochSecond(), null, "test-kid-1");
-        // If verify passes, rawEcDsaToDer worked correctly
-        XidClaims claims = verifier.verify(token);
-        assertNotNull(claims, "claims should not be null after successful verify");
-        System.out.println("  PASS test_rawEcDsaToDer_roundtrip");
-    }
-
-    // RS256 tests
-
-    static void test_rs256_verifies_valid_token() throws Exception {
-        String token = mintRsaToken("RS256", "test-kid-rsa", ISSUER, AUDIENCE,
-                NOW.plusSeconds(3600).getEpochSecond());
-        XidClaims claims = rs256Verifier.verify(token);
-        assertEquals(ISSUER, claims.getIss(), "rs256: iss should match");
-        System.out.println("  PASS test_rs256_verifies_valid_token");
-    }
-
-    static void test_rs256_rejects_bad_signature() {
-        try {
-            // Build token with RS256 header but sign with EC key -- signature will be wrong bytes
-            String token = mintRsaToken("RS256", "test-kid-rsa", ISSUER, AUDIENCE,
-                    NOW.plusSeconds(3600).getEpochSecond());
-            // Tamper: flip one byte in the signature segment
-            String[] parts = token.split("\\.", -1);
-            byte[] sigBytes = Base64.getUrlDecoder().decode(parts[2]);
-            sigBytes[0] ^= 0xFF;
-            String tamperedSig = Base64.getUrlEncoder().withoutPadding().encodeToString(sigBytes);
-            String tampered = parts[0] + "." + parts[1] + "." + tamperedSig;
-            rs256Verifier.verify(tampered);
-            fail("Expected XidTokenException for tampered RS256 token");
-        } catch (XidTokenException e) {
-            assertEquals(XidTokenException.Reason.INVALID_SIGNATURE, e.getReason(),
-                    "rs256 tampered: reason should be INVALID_SIGNATURE");
-            System.out.println("  PASS test_rs256_rejects_bad_signature");
-        } catch (Exception e) {
-            fail("Unexpected exception for RS256 bad sig: " + e);
-        }
-    }
-
-    // PS256 tests
-
-    static void test_ps256_verifies_valid_token() throws Exception {
-        String token = mintRsaToken("PS256", "test-kid-ps256", ISSUER, AUDIENCE,
-                NOW.plusSeconds(3600).getEpochSecond());
-        XidClaims claims = ps256Verifier.verify(token);
-        assertEquals(ISSUER, claims.getIss(), "ps256: iss should match");
-        System.out.println("  PASS test_ps256_verifies_valid_token");
-    }
-
-    static void test_ps256_rejects_bad_signature() {
-        try {
-            String token = mintRsaToken("PS256", "test-kid-ps256", ISSUER, AUDIENCE,
-                    NOW.plusSeconds(3600).getEpochSecond());
-            String[] parts = token.split("\\.", -1);
-            byte[] sigBytes = Base64.getUrlDecoder().decode(parts[2]);
-            sigBytes[0] ^= 0xFF;
-            String tamperedSig = Base64.getUrlEncoder().withoutPadding().encodeToString(sigBytes);
-            String tampered = parts[0] + "." + parts[1] + "." + tamperedSig;
-            ps256Verifier.verify(tampered);
-            fail("Expected XidTokenException for tampered PS256 token");
-        } catch (XidTokenException e) {
-            assertEquals(XidTokenException.Reason.INVALID_SIGNATURE, e.getReason(),
-                    "ps256 tampered: reason should be INVALID_SIGNATURE");
-            System.out.println("  PASS test_ps256_rejects_bad_signature");
-        } catch (Exception e) {
-            fail("Unexpected exception for PS256 bad sig: " + e);
-        }
-    }
-
-    static void test_ps256_not_accepted_by_es256_verifier() {
-        try {
-            // PS256 token presented to verifier that only has EC key -- kid mismatch
-            String token = mintRsaToken("PS256", "test-kid-ps256", ISSUER, AUDIENCE,
-                    NOW.plusSeconds(3600).getEpochSecond());
-            verifier.verify(token); // verifier only has EC kid "test-kid-1"
-            fail("Expected XidTokenException: PS256 kid not in ES256 verifier");
-        } catch (XidTokenException e) {
-            assertEquals(XidTokenException.Reason.INVALID_SIGNATURE, e.getReason(),
-                    "ps256 vs es256 verifier: reason should be INVALID_SIGNATURE");
-            System.out.println("  PASS test_ps256_not_accepted_by_es256_verifier");
-        } catch (Exception e) {
-            fail("Unexpected exception: " + e);
-        }
-    }
-
-    // ------------------------------------------------------------------
-    // main
-    // ------------------------------------------------------------------
-
-    static void test_kid_miss_refreshes_jwks_and_verifies() throws Exception {
-        java.security.interfaces.ECPublicKey ecPub =
-                (java.security.interfaces.ECPublicKey) ecKeyPair.getPublic();
-        JwksCache.JwkEntry oldKid = new JwksCache.JwkEntry("old-kid", "ES256", "EC", ecPub);
-        JwksCache.JwkEntry newKid = new JwksCache.JwkEntry("rotated-kid", "ES256", "EC", ecPub);
-
-        JwksCache rotatingCache = new JwksCache(List.of(oldKid), List.of(newKid));
-        XidClientOptions opts = XidClientOptions.builder()
-                .issuer(ISSUER)
-                .audience(AUDIENCE)
-                .clockSkewTolerance(Duration.ofSeconds(30))
-                .build();
-        TokenVerifier rotationVerifier = new TokenVerifier(rotatingCache, opts, FIXED_CLOCK);
-
-        String token = mintToken(ISSUER, List.of(AUDIENCE),
-                NOW.plusSeconds(3600).getEpochSecond(), null, "rotated-kid");
-
-        XidClaims claims = rotationVerifier.verify(token);
-        assertEquals("test-user-42", claims.getSub(), "sub should match after kid-miss refresh");
-        System.out.println("  PASS test_kid_miss_refreshes_jwks_and_verifies");
-    }
-
-    // Guest amr tests
-
-    static void test_guest_amr_marks_guest() throws Exception {
-        String token = mintToken(ISSUER, List.of(AUDIENCE),
-                NOW.plusSeconds(3600).getEpochSecond(), null, "test-kid-1",
-                "[\"guest\"]");
-        XidClaims claims = verifier.verify(token);
-        assertTrue(claims.isGuest(), "amr [guest] should mark guest");
-        assertTrue(claims.getAmr().contains("guest"), "getAmr should expose guest");
-        System.out.println("  PASS test_guest_amr_marks_guest");
-    }
-
-    static void test_non_guest_amr_not_guest() throws Exception {
-        String token = mintToken(ISSUER, List.of(AUDIENCE),
-                NOW.plusSeconds(3600).getEpochSecond(), null, "test-kid-1",
-                "[\"pwd\"]");
-        XidClaims claims = verifier.verify(token);
-        assertTrue(!claims.isGuest(), "amr [pwd] should not be guest");
-        assertTrue(!claims.getAmr().isEmpty(), "getAmr should expose pwd");
-        System.out.println("  PASS test_non_guest_amr_not_guest");
-    }
-
-    static void test_missing_amr_not_guest() throws Exception {
-        String token = mintToken(ISSUER, List.of(AUDIENCE),
-                NOW.plusSeconds(3600).getEpochSecond(), null, "test-kid-1");
-        XidClaims claims = verifier.verify(token);
-        assertTrue(!claims.isGuest(), "missing amr should not be guest");
-        assertTrue(claims.getAmr().isEmpty(), "getAmr should be empty when amr absent");
-        System.out.println("  PASS test_missing_amr_not_guest");
     }
 
     public static void main(String[] args) throws Exception {
-        System.out.println("=== TokenVerifierTest ===");
-        setUp();
-        int passed = 0;
-        int failed = 0;
+        KeyPairGenerator generator = KeyPairGenerator.getInstance(ALG);
+        first = generator.generateKeyPair();
+        second = generator.generateKeyPair();
+        validAccessTokens();
+        rejectsClassicalSignatures();
+        rejectsBadSignatures();
+        rejectsBadHeaders();
+        rejectsInvalidAkp();
+        preservesClaimChecks();
+        refreshesWarmCache();
+        rejectsSenderConstrainedBearerAndCookie();
+        rejectsInsecureJwksConfiguration();
+        System.out.println("TokenVerifierTest: 9 passed, 0 failed");
+    }
 
-        String[] tests = {
-            "test_verifies_valid_token",
-            "test_rejects_expired_token",
-            "test_rejects_wrong_issuer",
-            "test_rejects_wrong_audience",
-            "test_rejects_not_yet_valid_token",
-            "test_rejects_blank_token",
-            "test_rejects_malformed_token",
-            "test_rejects_unsupported_alg_none",
-            "test_rawEcDsaToDer_roundtrip",
-            "test_rs256_verifies_valid_token",
-            "test_rs256_rejects_bad_signature",
-            "test_ps256_verifies_valid_token",
-            "test_ps256_rejects_bad_signature",
-            "test_ps256_not_accepted_by_es256_verifier",
-            "test_kid_miss_refreshes_jwks_and_verifies",
-            "test_guest_amr_marks_guest",
-            "test_non_guest_amr_not_guest",
-            "test_missing_amr_not_guest"
-        };
-
-        for (String test : tests) {
-            try {
-                TokenVerifierTest.class.getDeclaredMethod(test).invoke(null);
-                passed++;
-            } catch (java.lang.reflect.InvocationTargetException ite) {
-                Throwable cause = ite.getCause();
-                System.out.println("  FAIL " + test + ": " + cause);
-                failed++;
-            } catch (Exception e) {
-                System.out.println("  FAIL " + test + ": " + e);
-                failed++;
-            }
+    private static void reject(TokenVerifier verifier, String token, XidTokenException.Reason reason) throws Exception {
+        try {
+            verifier.verify(token);
+            throw new AssertionError("Expected rejection: " + reason);
+        } catch (XidTokenException e) {
+            assert e.getReason() == reason : "Expected " + reason + ", got " + e.getReason() + ": " + e.getMessage();
         }
-        System.out.println("TokenVerifierTest: " + passed + " passed, " + failed + " failed");
-        if (failed > 0) System.exit(1);
     }
 
-    // ------------------------------------------------------------------
-    // JWT mint helper (JDK built-ins only)
-    // ------------------------------------------------------------------
-
-    private static String mintToken(String iss, List<String> aud,
-                                    long expEpochSec, Long nbfEpochSec, String kid)
-            throws Exception {
-        return mintToken(iss, aud, expEpochSec, nbfEpochSec, kid, null);
-    }
-
-    /** amrJsonArray 为 JSON 数组字面量(如 "[\"guest\"]"),null 表示不带 amr claim。 */
-    private static String mintToken(String iss, List<String> aud,
-                                    long expEpochSec, Long nbfEpochSec, String kid,
-                                    String amrJsonArray)
-            throws Exception {
-        // Build payload JSON
-        StringBuilder payloadJson = new StringBuilder("{");
-        payloadJson.append("\"sub\":\"test-user-42\",");
-        payloadJson.append("\"iss\":\"").append(iss).append("\",");
-        if (aud.size() == 1) {
-            payloadJson.append("\"aud\":\"").append(aud.get(0)).append("\",");
-        } else {
-            payloadJson.append("\"aud\":[");
-            for (int i = 0; i < aud.size(); i++) {
-                if (i > 0) payloadJson.append(",");
-                payloadJson.append("\"").append(aud.get(i)).append("\"");
-            }
-            payloadJson.append("],");
+    private static void expectJwksFailure(TokenVerifier verifier, String token) throws Exception {
+        try {
+            verifier.verify(token);
+            throw new AssertionError("Expected JWKS failure");
+        } catch (XidJwksException expected) {
+            // No claims returned.
         }
-        payloadJson.append("\"exp\":").append(expEpochSec).append(",");
-        payloadJson.append("\"iat\":").append(NOW.getEpochSecond()).append(",");
-        payloadJson.append("\"jti\":\"jti-test-001\"");
-        if (nbfEpochSec != null) {
-            payloadJson.append(",\"nbf\":").append(nbfEpochSec);
+    }
+
+    private static String mint(KeyPair pair, String kid, String payload) throws Exception {
+        return sign(pair, ALG, header(ALG, "at+jwt", kid), payload);
+    }
+
+    private static String header(String alg, String typ, String kid) {
+        return "{\"alg\":\"" + alg + "\",\"typ\":\"" + typ + "\",\"kid\":\"" + kid + "\"}";
+    }
+
+    private static String append(String json, String member) {
+        return json.substring(0, json.length() - 1) + "," + member + "}";
+    }
+
+    private static String jwk(String kid, KeyPair pair) {
+        byte[] spki = pair.getPublic().getEncoded();
+        String pub = encode(Arrays.copyOfRange(spki, spki.length - 1952, spki.length));
+        return "{\"alg\":\"ML-DSA-65\",\"kty\":\"AKP\",\"kid\":\"" + kid + "\",\"pub\":\"" + pub + "\"}";
+    }
+
+    private static String jwks(String... keys) {
+        return "{\"keys\":[" + String.join(",", keys) + "]}";
+    }
+
+    private static String coordinate(byte[] value, int size) {
+        byte[] padded = new byte[size];
+        int length = Math.min(size, value.length);
+        System.arraycopy(value, value.length - length, padded, size - length, length);
+        return encode(padded);
+    }
+
+    private static String sign(KeyPair pair, String algorithm, String header, String payload) throws Exception {
+        String input = encode(header) + "." + encode(payload);
+        Signature signature = signature(algorithm);
+        signature.initSign(pair.getPrivate());
+        signature.update(input.getBytes(StandardCharsets.US_ASCII));
+        return input + "." + encode(signature.sign());
+    }
+
+    private static void assertSignatureValid(KeyPair key, String algorithm, String token) throws Exception {
+        int end = token.lastIndexOf('.');
+        Signature signature = signature(algorithm);
+        signature.initVerify(key.getPublic());
+        signature.update(token.substring(0, end).getBytes(StandardCharsets.US_ASCII));
+        assert signature.verify(Base64.getUrlDecoder().decode(token.substring(end + 1)));
+    }
+
+    private static Signature signature(String algorithm) throws Exception {
+        Signature signature = Signature.getInstance(algorithm);
+        if ("RSASSA-PSS".equals(algorithm)) {
+            signature.setParameter(new PSSParameterSpec("SHA-256", "MGF1", MGF1ParameterSpec.SHA256, 32, 1));
         }
-        if (amrJsonArray != null) {
-            payloadJson.append(",\"amr\":").append(amrJsonArray);
+        return signature;
+    }
+
+    private static String encode(String text) {
+        return encode(text.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static String encode(byte[] bytes) {
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    private static final class TestClock extends Clock {
+        private Instant now = Instant.ofEpochSecond(NOW);
+        @Override public ZoneId getZone() { return ZoneOffset.UTC; }
+        @Override public Clock withZone(ZoneId zone) { return Clock.fixed(now, zone); }
+        @Override public Instant instant() { return now; }
+    }
+
+    private static final class Fixture {
+        private final TestClock clock = new TestClock();
+        private String document;
+        private int fetches;
+        private final JwksCache cache = new JwksCache(Duration.ofMinutes(1), clock, () -> {
+            fetches++;
+            if (document == null) throw new XidJwksException("Fixture JWKS unavailable");
+            return document;
+        });
+        private final TokenVerifier verifier = new TokenVerifier(cache, OPTIONS, clock);
+
+        Fixture(String document) {
+            this.document = document;
         }
-        payloadJson.append("}");
-
-        String headerJson = "{\"alg\":\"ES256\",\"typ\":\"JWT\",\"kid\":\"" + kid + "\"}";
-        String h = base64url(headerJson);
-        String p = base64url(payloadJson.toString());
-        String signingInput = h + "." + p;
-
-        // Sign with JDK ECDSA -- produces DER-encoded signature
-        Signature ecdsaSig = Signature.getInstance("SHA256withECDSA");
-        ecdsaSig.initSign(keyPair.getPrivate());
-        ecdsaSig.update(signingInput.getBytes(StandardCharsets.UTF_8));
-        byte[] derSig = ecdsaSig.sign();
-
-        // Convert DER -> raw r||s (64 bytes) for JWT
-        byte[] rawSig = derEcDsaToRaw(derSig);
-        String s = Base64.getUrlEncoder().withoutPadding().encodeToString(rawSig);
-        return signingInput + "." + s;
-    }
-
-    /** Convert DER ECDSA (SEQUENCE { INTEGER r, INTEGER s }) to raw 64-byte r||s. */
-    static byte[] derEcDsaToRaw(byte[] der) {
-        // DER structure: 0x30 [len] 0x02 [rLen] [r bytes] 0x02 [sLen] [s bytes]
-        int idx = 0;
-        if (der[idx++] != 0x30) throw new IllegalArgumentException("Expected SEQUENCE");
-        int seqLen = der[idx++] & 0xFF;
-        if ((seqLen & 0x80) != 0) {
-            // long form length
-            int numBytes = seqLen & 0x7F;
-            seqLen = 0;
-            for (int i = 0; i < numBytes; i++) seqLen = (seqLen << 8) | (der[idx++] & 0xFF);
-        }
-        if (der[idx++] != 0x02) throw new IllegalArgumentException("Expected INTEGER r");
-        int rLen = der[idx++] & 0xFF;
-        byte[] r = new byte[rLen];
-        System.arraycopy(der, idx, r, 0, rLen);
-        idx += rLen;
-        if (der[idx++] != 0x02) throw new IllegalArgumentException("Expected INTEGER s");
-        int sLen = der[idx++] & 0xFF;
-        byte[] s = new byte[sLen];
-        System.arraycopy(der, idx, s, 0, sLen);
-
-        // Pad r and s to 32 bytes each (strip or prepend zeros)
-        byte[] raw = new byte[64];
-        copyPadded(r, raw, 0,  32);
-        copyPadded(s, raw, 32, 64);
-        return raw;
-    }
-
-    /** Copy src to dst[start..end], right-aligned with zero padding. */
-    private static void copyPadded(byte[] src, byte[] dst, int start, int end) {
-        int size = end - start;
-        // strip leading zeros from src
-        int srcStart = 0;
-        while (srcStart < src.length - 1 && src[srcStart] == 0) srcStart++;
-        int srcLen = src.length - srcStart;
-        int dstOff = start + Math.max(0, size - srcLen);
-        System.arraycopy(src, srcStart, dst, dstOff, Math.min(srcLen, size));
-    }
-
-    private static String base64url(String json) {
-        return Base64.getUrlEncoder().withoutPadding()
-                .encodeToString(json.getBytes(StandardCharsets.UTF_8));
-    }
-
-    /**
-     * Mint an RS256 or PS256 token signed with rsaKeyPair.
-     * Both RS256 and PS256 produce raw-bytes signatures (no DER conversion needed for RSA).
-     */
-    private static String mintRsaToken(String algName, String kid, String iss, String aud,
-                                       long expEpochSec) throws Exception {
-        String headerJson  = "{\"alg\":\"" + algName + "\",\"typ\":\"JWT\",\"kid\":\"" + kid + "\"}";
-        String payloadJson = "{\"sub\":\"test-user-rsa\",\"iss\":\"" + iss + "\",\"aud\":\"" + aud
-                + "\",\"exp\":" + expEpochSec + ",\"iat\":" + NOW.getEpochSecond() + "}";
-        String h = Base64.getUrlEncoder().withoutPadding()
-                .encodeToString(headerJson.getBytes(StandardCharsets.UTF_8));
-        String p = Base64.getUrlEncoder().withoutPadding()
-                .encodeToString(payloadJson.getBytes(StandardCharsets.UTF_8));
-        String signingInput = h + "." + p;
-
-        Signature sig;
-        if ("PS256".equals(algName)) {
-            sig = Signature.getInstance("RSASSA-PSS");
-            sig.setParameter(new PSSParameterSpec("SHA-256", "MGF1", MGF1ParameterSpec.SHA256, 32, 1));
-        } else {
-            // RS256
-            sig = Signature.getInstance("SHA256withRSA");
-        }
-        sig.initSign(rsaKeyPair.getPrivate());
-        sig.update(signingInput.getBytes(StandardCharsets.UTF_8));
-        byte[] rawSig = sig.sign();
-        String s = Base64.getUrlEncoder().withoutPadding().encodeToString(rawSig);
-        return signingInput + "." + s;
-    }
-
-    // ------------------------------------------------------------------
-    // Simple assertion helpers
-    // ------------------------------------------------------------------
-
-    private static void assertEquals(Object expected, Object actual, String msg) {
-        if (expected == null && actual == null) return;
-        if (expected != null && expected.equals(actual)) return;
-        throw new AssertionError(msg + ": expected=" + expected + " actual=" + actual);
-    }
-
-    private static void assertTrue(boolean condition, String msg) {
-        if (!condition) throw new AssertionError(msg);
-    }
-
-    private static void assertNotNull(Object val, String msg) {
-        if (val == null) throw new AssertionError(msg + ": expected non-null");
-    }
-
-    private static void fail(String msg) {
-        throw new AssertionError(msg);
     }
 }

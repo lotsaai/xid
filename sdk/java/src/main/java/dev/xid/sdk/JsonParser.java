@@ -5,7 +5,6 @@
 package dev.xid.sdk;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -40,7 +39,7 @@ final class JsonParser {
             throw new IllegalArgumentException("JSON input is null or blank");
         }
         JsonParser parser = new JsonParser(json.trim());
-        Object result = parser.parseValue();
+        Object result = parser.parseValue(0);
         parser.skipWhitespace();
         if (parser.pos != parser.src.length()) {
             throw new IllegalArgumentException(
@@ -63,14 +62,15 @@ final class JsonParser {
     // private parse methods
     // ------------------------------------------------------------------
 
-    private Object parseValue() {
+    private Object parseValue(int depth) {
+        if (depth > 64) throw new IllegalArgumentException("JSON nesting limit exceeded");
         skipWhitespace();
         if (pos >= src.length()) {
             throw new IllegalArgumentException("Unexpected end of JSON at pos=" + pos);
         }
         char c = src.charAt(pos);
-        if (c == '{') return parseObject_();
-        if (c == '[') return parseArray();
+        if (c == '{') return parseObject_(depth);
+        if (c == '[') return parseArray(depth);
         if (c == '"') return parseString();
         if (c == 't') return parseLiteral("true",  Boolean.TRUE);
         if (c == 'f') return parseLiteral("false", Boolean.FALSE);
@@ -79,7 +79,7 @@ final class JsonParser {
         throw new IllegalArgumentException("Unexpected character '" + c + "' at pos=" + pos);
     }
 
-    private Map<String, Object> parseObject_() {
+    private Map<String, Object> parseObject_(int depth) {
         expect('{');
         Map<String, Object> map = new LinkedHashMap<>();
         skipWhitespace();
@@ -92,8 +92,8 @@ final class JsonParser {
             String key = parseString();
             skipWhitespace();
             expect(':');
-            Object value = parseValue();
-            map.put(key, value);
+            if (map.containsKey(key)) throw new IllegalArgumentException("Duplicate JSON object member");
+            map.put(key, parseValue(depth + 1));
             skipWhitespace();
             char sep = src.charAt(pos);
             if (sep == '}') { pos++; break; }
@@ -103,7 +103,7 @@ final class JsonParser {
         return map;
     }
 
-    private List<Object> parseArray() {
+    private List<Object> parseArray(int depth) {
         expect('[');
         List<Object> list = new ArrayList<>();
         skipWhitespace();
@@ -112,7 +112,7 @@ final class JsonParser {
             return list;
         }
         while (true) {
-            list.add(parseValue());
+            list.add(parseValue(depth + 1));
             skipWhitespace();
             char sep = src.charAt(pos);
             if (sep == ']') { pos++; break; }
@@ -150,9 +150,10 @@ final class JsonParser {
                         break;
                     }
                     default:
-                        sb.append(esc);
+                        throw new IllegalArgumentException("Invalid JSON string escape");
                 }
             } else {
+                if (c < 0x20) throw new IllegalArgumentException("Unescaped JSON control character");
                 sb.append(c);
             }
         }

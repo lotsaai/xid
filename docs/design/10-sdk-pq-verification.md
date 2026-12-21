@@ -7,3 +7,24 @@ ID tokens use `JWT` and are bound to the configured issuer and OIDC client. Acce
 Networkless verification uses caller-supplied public trust material. Remote verification starts from a configured HTTPS issuer, checks the exact issuer in discovery, and fetches JWKS only from that origin with redirects disabled. Explicitly pinned JWKS URLs are also valid trust configuration. Cache verified key material only within its freshness window; a warm unknown `kid` can cause a bounded refresh. An expired cache never permits offline fallback when refresh fails.
 
 An SDK runtime without native ML-DSA-65 cannot verify these JWTs. Do not restore classical acceptance to work around this. Validate each runtime before claiming SDK support. Local synthetic-key tests do not establish hosted issuer, browser, or mobile support.
+
+## Native SDK boundary
+
+All 13 SDKs under `sdk/` have independent XID issuer verification. Some also delegate token exchange or user-info requests; those remote calls do not replace the local signature checks.
+
+| JWT consumed locally | SDK verification entry points                                                                                                                                                                                                                      |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Access JWT           | `go/xid/verify.go`, `python/xid/verify.py`, `java/src/main/java/dev/xid/sdk/TokenVerifier.java`, `dotnet/src/XidClient.cs`, `rust/src/token.rs`, `php/src/Jwt/JwtVerifier.php`, `ruby/lib/xid/token_verifier.rb`                                   |
+| OIDC ID token        | `android/src/main/kotlin/dev/xid/sdk/token/IdTokenVerifier.kt`, `flutter/lib/src/id_token_verifier.dart`, `ios/Sources/Xid/IDTokenDecoder.swift`, `macos/Sources/Xid/IDTokenDecoder.swift`, `linux/src/token.rs`, `windows/src/IdTokenVerifier.cs` |
+
+PKCE, webhook HMAC, client assertions and sender proofs are not XID-issued JWT signatures. Forwarding access tokens from native OIDC clients does not make them resource-server verifiers.
+
+## Java access JWTs
+
+Use JCA `KeyFactory` and `Signature` for `ML-DSA-65`. Wrap the canonical 1,952-byte AKP `pub` in its fixed X.509 SubjectPublicKeyInfo envelope for JCA; do not accept private members or alternate key encodings. Require a unique `kid` and reject classical signatures and token-supplied trust. Keep the configured issuer's HTTPS `/jwks` or a caller-pinned HTTPS JWKS URL, no redirects, cached keys with TTL, and one bounded refresh on a warm key miss with a two-second cooldown. An expired key set is not used if fetching fails.
+
+Java verifies access JWTs only. Require `at+jwt` or `application/at+jwt`, an exact issuer, a configured resource audience, and valid signed XID access claims. Bearer and application-cookie request authentication reject any `cnf` because the SDK does not verify sender proofs. Exchange and webhook APIs keep their existing behavior.
+
+Java keeps its existing Java 17 bytecode target. JWT verification requires a runtime provider exposing both ML-DSA-65 services; a missing provider fails closed. The offline suite needs an ML-DSA-capable JDK, such as JDK 25 or Temurin 21.0.13.1 with the backported provider. Go and Python remain pending: Voltaire's Go 1.24.2 has no standard ML-DSA-65 implementation and the SDK's pinned `golang-jwt/jwt/v5` is not cached. Python has `cryptography` 46.0.5 without the `mldsa` API; the SDK pins 50.x and its HTTP/test packages are absent. Revisit with a supported Go implementation and cached modules, or the Python SDK's pinned environment. Do not bridge through a subprocess or fall back to classical signatures.
+
+The prior TypeScript slice needs native Web Crypto ML-DSA-65 **and** RFC 9964 AKP JWK import. Node 24.24.0 is the local baseline, not a claim about the workspace's Node 22 minimum, CI's Node 24.15.0, browsers, Tauri WebViews or React Native/Hermes. PKCE support does not imply ML-DSA-65 support.

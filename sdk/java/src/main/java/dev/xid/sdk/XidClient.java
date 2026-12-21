@@ -48,13 +48,17 @@ public final class XidClient {
     private final HttpClient         sessionHttpClient;
 
     private XidClient(XidClientOptions options) {
-        this.options = options;
-        this.jwksCache = new JwksCache(
+        this(options, new JwksCache(
                 options.resolveJwksUri(),
                 options.getJwksCacheDuration(),
                 options.getConnectTimeout(),
                 options.getReadTimeout()
-        );
+        ));
+    }
+
+    XidClient(XidClientOptions options, JwksCache jwksCache) {
+        this.options = options;
+        this.jwksCache = jwksCache;
         this.tokenVerifier  = new TokenVerifier(jwksCache, options);
         this.webhookVerifier = options.getWebhookSecret() != null
                 ? new WebhookVerifier(options.getWebhookSecret())
@@ -76,8 +80,7 @@ public final class XidClient {
     }
 
     /**
-     * 使用默认配置创建(issuer = https://xid.dev,不校验 aud,无 webhook secret)。
-     * 适合快速起步,生产环境请显式传 audience 和 webhookSecret。
+     * Creates a default client for session exchange. JWT verification requires an explicit audience.
      */
     public static XidClient createDefault() {
         return new XidClient(XidClientOptions.builder().build());
@@ -91,8 +94,8 @@ public final class XidClient {
      * 验证 access token 字符串。
      *
      * 会从 XID JWKS 端点拉取公钥(带 1h 内存缓存),验证:
-     *   - 签名(ES256 主,RS256/PS256 兼容)
-     *   - iss / aud / exp / nbf / iat(带时钟偏差容忍)
+     *   - ML-DSA-65 signature using public AKP keys
+     *   - access token type and signed claims, including exact issuer, audience and time bounds
      *
      * @param token JWT compact serialization 字符串
      * @return 验证通过后的 {@link XidClaims}
@@ -135,6 +138,9 @@ public final class XidClient {
 
         try {
             XidClaims claims = tokenVerifier.verify(token);
+            if (claims.getRaw().containsKey("cnf")) {
+                return AuthResult.invalid("Sender-constrained tokens require proof verification");
+            }
             return AuthResult.authenticated(claims);
         } catch (XidTokenException e) {
             return AuthResult.invalid(e.getReason().name() + ": " + e.getMessage());

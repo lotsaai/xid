@@ -24,7 +24,7 @@ public final class XidClientOptions {
 
     /**
      * 期望的 audience(aud claim)。
-     * null 表示跳过 aud 校验(不推荐用于生产)。
+     * An explicit audience is required for JWT verification.
      */
     private final String audience;
 
