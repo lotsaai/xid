@@ -1,4 +1,4 @@
-<!-- xid-translation source=docs/design/01-authentication.md source-commit=working-tree source-blob=77ac61b9a1d6b91eaaef14ca2632e0a1815e0f9c -->
+<!-- xid-translation source=docs/design/01-authentication.md source-commit=e3b1384 source-blob=9c4bdea84dfe0f8f2dcd16bb157e2bbb6a74dfbd -->
 
 > Translation of `docs/design/01-authentication.md` at commit `5d55b0c`. The English version is authoritative.
 > 本文是 [`docs/design/01-authentication.md`](../../design/01-authentication.md) 的中文翻译,英文版为准。两版不一致时以英文版为准。
@@ -248,6 +248,13 @@ UTF-8 解码后 `JSON.parse`,按以下顺序校验,任一失败即拒绝并返�
   请求以 `unauthorized` 失败,不记录 session 激活,也不签发 step-up。读取之后把 session 设为
   `revoked` 的凭据切断因此总会胜出,即使其 SessionDO revoke-all 失败,因为 revoked 行永远不会
   匹配。
+- 登记因素(注册 passkey,或激活 pending 状态的 TOTP 因素)不只在请求认证时检查授权 session,
+  还在 D1 写入本身中再次检查。passkey 插入和 TOTP `pending` -> `active` 更新各自带一个针对
+  session 行的条件:相同的 Tenant、用户和 session id,读取时的确切状态(`active`,或强制设置时
+  的 `pending_mfa_setup`),且 `expires_at` 仍在未来。TOTP 更新还要求该因素是该用户自己的、仍处于
+  `pending` 的 `totp` 因素。写入必须恰好改动一行,请求才会报告成功、激活 session 或签发
+  step-up;否则以 `unauthorized` 失败,不留下任何凭据。读取之后撤销该 session 的凭据切断因此也会
+  阻止新因素落地。切断之前已登记的凭据不受影响。
 - 设置新密码(重置、首次设密、修改)按同一顺序校验:长度 12-128(`validation_failed`)、
   HIBP(`password_breached`)、最近历史(`password_reused`)。每种失败都带密码字段的
   `meta.paramName`。
