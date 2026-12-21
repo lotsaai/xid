@@ -174,17 +174,6 @@ export function buildPolicy(
     rememberMeDefault: instanceSession.rememberMeDefault,
   })
   result.token = normalizeTokenPolicy(policy?.tokenPolicy ?? instance.tokenPolicy)
-  // When the org token_policy omits the ML-DSA-65 opt-in, inherit the instance value; an explicit
-  // org value wins.
-  const orgToken = isRecord(policy?.tokenPolicy) ? policy.tokenPolicy : null
-  if (
-    orgToken &&
-    orgToken['mlDsaClientCredentials'] === undefined &&
-    orgToken['ml_dsa_client_credentials'] === undefined &&
-    normalizeTokenPolicy(instance.tokenPolicy).mlDsaClientCredentials
-  ) {
-    result.token = { ...result.token, mlDsaClientCredentials: true }
-  }
   const metadata = isRecord(org.privateMetadata) ? org.privateMetadata : {}
   result.hostedAuth = applyOrgLoginColumns(
     normalizeHostedAuthPolicy(metadata['hostedAuth']),

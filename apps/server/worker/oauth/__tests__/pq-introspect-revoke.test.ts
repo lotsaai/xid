@@ -55,7 +55,6 @@ function tenant(
               sessionTokenTtlSec: 60,
               refreshIdleTimeoutDays: 30,
               refreshAbsoluteTimeoutDays: 7,
-              mlDsaClientCredentials: true,
             },
           },
   }

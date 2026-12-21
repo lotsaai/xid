@@ -196,8 +196,6 @@ function mergeTokenPolicyPatch(
     refresh_idle_timeout_days: patch.refreshIdleTimeoutDays ?? current.refreshIdleTimeoutDays,
     refresh_absolute_timeout_days:
       patch.refreshAbsoluteTimeoutDays ?? current.refreshAbsoluteTimeoutDays,
-    // A lifetime patch must not silently turn off the ML-DSA-65 opt-in.
-    ...(current.mlDsaClientCredentials ? { ml_dsa_client_credentials: true } : {}),
   }
 }
 

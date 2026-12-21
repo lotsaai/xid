@@ -30,9 +30,6 @@ export type TokenPolicy = {
   sessionTokenTtlSec: number
   refreshIdleTimeoutDays: number
   refreshAbsoluteTimeoutDays: number
-  // Tenant-level opt-in: client_credentials switch to ML-DSA-65 only when the client also opts in
-  // and the resource server requires it.
-  mlDsaClientCredentials?: boolean
 }
 
 export const IDENTIFIER_MODES = [
@@ -310,10 +307,6 @@ export function normalizeTokenPolicy(input: unknown): TokenPolicy {
       DEFAULT_TOKEN_POLICY.refreshAbsoluteTimeoutDays,
       TOKEN_POLICY_BOUNDS.refreshAbsoluteTimeoutDays,
     ),
-    // Only the literal true enables the opt-in; a PQ-required request without it is rejected, not downgraded.
-    ...(policyField(source, 'mlDsaClientCredentials', 'ml_dsa_client_credentials') === true
-      ? { mlDsaClientCredentials: true }
-      : {}),
   }
 }
 

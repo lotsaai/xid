@@ -768,7 +768,8 @@ export default function PlatformSettingsPage(): ReactNode {
   const settings = settingsQuery.data
   const domain = settings?.primaryDomain ?? ''
   const keys = keysQuery.data?.data
-  const signingAlg = keys?.find((key) => key.status === 'active')?.alg ?? keys?.[0]?.alg ?? 'ES256'
+  const signingAlg =
+    keys?.find((key) => key.status === 'active')?.alg ?? keys?.[0]?.alg ?? 'ML-DSA-65'
 
   const isLoaded = settings !== undefined
   useEffect(() => {

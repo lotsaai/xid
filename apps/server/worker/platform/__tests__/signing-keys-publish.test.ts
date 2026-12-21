@@ -269,8 +269,10 @@ describe('signing key lane isolation', () => {
     seedClassicalKey(h.db, { kid: 'k_active', status: 'active', createdAt: NOW - HOUR_MS })
     seedPqKey(h.db, { kid: 'pq_active', status: 'active', createdAt: NOW - HOUR_MS })
 
-    const res = await buildApp({ register: registerPlatformSigningKeyRoutes, session: h.session })
-      .request(BASE, undefined, h.env)
+    const res = await buildApp({
+      register: registerPlatformSigningKeyRoutes,
+      session: h.session,
+    }).request(BASE, undefined, h.env)
 
     expect(res.status).toBe(200)
     const body = (await res.json()) as { data: { kid: string; alg: string }[] }
