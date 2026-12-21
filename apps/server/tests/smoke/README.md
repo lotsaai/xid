@@ -51,3 +51,16 @@ The issuer's JWKS cache key includes the PQ kid set, so no cache deletion is nee
 promotes the next key in D1, and requires both the old and new tokens to work without restarting the
 verifier or clearing its cache. This exercises verification during overlap, not the management API's
 activation controls or post-retirement cache expiry.
+
+## Mandatory PQ identity
+
+`pq-identity.test.mjs` checks that a fresh install issues only ML-DSA-65 identity JWTs. It covers
+bootstrap keys, discovery, JWKS, human authorization code, refresh, classical-JWT rejection and
+`client_credentials` without opt-ins. Tokens are verified with the TypeScript SDK sources. It seeds
+no signing keys. Acceptance criteria are in `docs/design/10-sdk-pq-verification.md`. Run:
+
+```sh
+node apps/server/scripts/run-l2-l3-smoke.mjs tests/smoke/pq-identity.test.mjs
+```
+
+It stays red until Core signs only with ML-DSA-65.
