@@ -1,4 +1,4 @@
-<!-- xid-translation source=docs/design/00-overview.md source-commit=working-tree source-blob=c2757c382bb6a2687c18d92c10c9f67ebaba6769 -->
+<!-- xid-translation source=docs/design/00-overview.md source-commit=working-tree source-blob=4ac706e766487c3fcec4791580d46f67e2cb4e99 -->
 
 > Translation of `docs/design/00-overview.md` at commit `5d55b0c`. The English version is authoritative.
 > 本文是 [`docs/design/00-overview.md`](../../design/00-overview.md) 的中文翻译,英文版为准。两版不一致时以英文版为准。
@@ -270,7 +270,8 @@ POST /v1/organizations/:orgId/custom-hostnames
   - 明文 PKCS8 和解码后的 KEK 在 `finally` 块中清零,失败时也是如此
   - 运行时:Core 启用 `webcrypto_modern_algorithms` 兼容性标志,它在 workerd 中提供原生 ML-DSA-65(已在 workerd 1.20261001 上验证:生成、PKCS8 导出与不可导出重新导入、AKP JWK 往返、签名与验证)。未启用该标志时通道 fail closed
   - 取舍:单表保持单一签名源(铁律 4),代价是每个 classical 查询都要带 `alg` 谓词;另建第二张表的方案被否决,因为它会引入第二个签名源
-  - 回滚先排空再删除任何东西。第一步暂停新的 PQ 签发:关闭 Instance 的 `ml_dsa_client_credentials`,并把每个启用它(`mlDsaClientCredentials` 或 `ml_dsa_client_credentials`)的 Organization `token_policy` override 设为 `false`,因为 Organization 的显式值优先;清除每个 PQ client 的 `access_token_signing_alg` 同样会暂停签发。保留每个 resource server 的 `signing_alg = 'ML-DSA-65'`:该 audience 随后以 `invalid_target` fail closed,绝不会拿到 ES256,而无关的 classical audience 照常工作。随后在整个排空期内保留支持 PQ 的 Core 构建、`active` PQ 密钥(`retiring` 密钥保留自己的 `retire_after`,它已覆盖其 token)和 `access_token_revocations` denylist,并让 PQ resource server 继续使用支持 PQ 的验证方;排空期为最后一个 PQ token 签发后的最长 access token TTL 加 60 秒时钟容差再加一个 JWKS TTL。在此之前,每个未过期的 PQ token 都保持可离线验证、可在线内省和撤销。只要 PQ token 仍可能被出示,就不要提前 retire PQ 密钥、不要降级 PQ resource server,也不要部署不含 PQ 通道的 Core 构建。只有排空之后才把 PQ 行设为 `retired`(`UPDATE ... SET status = 'retired' WHERE alg = 'ML-DSA-65'`),然后才能运行更早的代码,因为更早的代码在其激活端点中不按通道过滤
+  - 回滚先排空再删除任何东西。第一步暂停新的 PQ 签发:关闭 Instance 的 `ml_dsa_client_credentials`,并把每个启用它(`mlDsaClientCredentials` 或 `ml_dsa_client_credentials`)的 Organization `token_policy` override 设为 `false`,因为 Organization 的显式值优先;清除每个 PQ client 的 `access_token_signing_alg` 同样会暂停签发。保留每个 resource server 的 `signing_alg = 'ML-DSA-65'`:该 audience 随后以 `invalid_target` fail closed,绝不会拿到 ES256,而无关的 classical audience 照常工作。随后在整个排空期内保留支持 PQ 的 Core 构建、`active` PQ 密钥(`retiring` 密钥保留自己的 `retire_after`,它已覆盖其 token)和 `access_token_revocations` denylist,并让 PQ resource server 继续使用支持 PQ 的验证方;排空期为最后一个 PQ token 签发后的最长 access token TTL 加 60 秒时钟容差再加一个 JWKS TTL。在此之前,每个未过期的 PQ token 都保持可离线验证、可在线内省和撤销。只要 PQ token 仍可能被出示,就不要提前 retire PQ 密钥、不要降级 PQ resource server,也不要部署不含 PQ 通道的 Core 构建。只有排空之后才把 PQ 行设为 `retired`(`UPDATE ... SET status = 'retired' WHERE alg = 'ML-DSA-65'`)
+  - 与其回滚到 pre-PQ 代码,优先保留支持 PQ 的构建并暂停 PQ 签发。不含 PQ 通道的 Core 构建即使在排空之后也仍然禁止:它从不读取 resource server 的 `signing_alg`,因此会悄悄向每个要求 ML-DSA-65 的 audience 签发 ES256,而且其激活端点不按通道过滤。只有在排空完成、PQ 行已 retire 之后,并且只在该构建自身执行的某个控制阻止了对每个要求 PQ 的 audience 的 classical 签发时,才能运行这样的构建。暂停的 PQ 设置和 `signing_alg = 'ML-DSA-65'` 不算数,因为该构建会忽略它们
 
 ### 7.2 协议层安全(RFC 9700 / OWASP ASVS 10)
 

@@ -1,4 +1,4 @@
-<!-- xid-translation source=docs/design/08-data-model.md source-commit=working-tree source-blob=c578a0c7d6e39cb918d95ed6e8ec0c5660f566cd -->
+<!-- xid-translation source=docs/design/08-data-model.md source-commit=working-tree source-blob=c3bfa2779109a3573e6e77ff5b7cdfa9d364a060 -->
 
 > Translation of the current `docs/design/08-data-model.md`. The English version is authoritative.
 > 本文是 [`docs/design/08-data-model.md`](../../design/08-data-model.md) 的中文翻译,英文版为准。两版不一致时以英文版为准。
@@ -1133,22 +1133,22 @@ access token 明文不入库,只保存本 issuer 已验签 JWT 的 `jti`。`/rev
 
 跨租户防线不依赖本表:access token claims 带 `tenant_id`(见 05 章 8.1),`/introspect`、`/userinfo` 先比对 claim 与当前 TenantContext,不匹配即 inactive / 401 invalid_token,同租户 token 才查本 denylist。instance 签名密钥全租户共享,验签通过不代表属于当前租户。
 
-| 字段       | 类型          | 约束                             | 默认          | 说明                                             |
-| ---------- | ------------- | -------------------------------- | ------------- | ------------------------------------------------ |
-| id         | text          | PK                               | `atr_`+nanoid |                                                  |
-| tenant_id  | text          | NOT NULL, FK -> organizations.id | --            | 强制租户过滤                                     |
-| jti        | text          | NOT NULL                         | --            | access token `jti`                               |
-| client_id  | text          | NOT NULL                         | --            | token 归属 client,`/revoke` 只允许同 client 撤销 |
-| subject    | text          | null                             | null          | token `sub`,仅用于审计和清理定位                 |
-| expires_at | integer ts_ms | NOT NULL                         | token exp     | token 到期后 denylist 记录可清理                 |
-| revoked_at | integer ts_ms | NOT NULL                         | now           | revoke 接收时间                                  |
-| created_at | integer ts_ms | NOT NULL                         | 见 9.3        |                                                  |
+| 字段       | 类型          | 约束                             | 默认          | 说明                                                    |
+| ---------- | ------------- | -------------------------------- | ------------- | ------------------------------------------------------- |
+| id         | text          | PK                               | `atr_`+nanoid |                                                         |
+| tenant_id  | text          | NOT NULL, FK -> organizations.id | --            | 强制租户过滤                                            |
+| jti        | text          | NOT NULL                         | --            | access token `jti`                                      |
+| client_id  | text          | NOT NULL                         | --            | token 归属 client,`/revoke` 只允许同 client 撤销        |
+| subject    | text          | null                             | null          | token `sub`,仅用于审计和清理定位                        |
+| expires_at | integer ts_ms | NOT NULL                         | token exp     | 只在没有通道再接受该 token 时清理(`expires_at + 61000`) |
+| revoked_at | integer ts_ms | NOT NULL                         | now           | revoke 接收时间                                         |
+| created_at | integer ts_ms | NOT NULL                         | 见 9.3        |                                                         |
 
 索引:`UNIQUE(tenant_id, jti)`、`INDEX(tenant_id, client_id)`、`INDEX(expires_at)`。
 
 ### 15.4b access_token_issuances(已发 access JWT 元数据,连锁撤销定位用)
 
-只保存可被 replay 连锁撤销的 access JWT 元数据,token 明文不入库;`authorization_code` / `refresh_family_id` 用于 family 或 code 吊销时定位受影响 jti,把未过期 jti 拷入 access_token_revocations denylist(见 15.4a)。
+只保存可被 replay 连锁撤销的 access JWT 元数据,token 明文不入库;`authorization_code` / `refresh_family_id` 用于 family 或 code 吊销时定位受影响 jti,subject 或 client 用于凭据变更、授权撤销、擦除或 SCIM 停用时定位。每种撤销都把仍在接受窗口内的 jti(`expires_at > now - 61000`,即 15.4a 的清理截止点)拷入 access_token_revocations denylist(见 15.4a)。没有按时间的清理会删除这些行;隐私擦除在先把某个 subject 的行拷入 denylist 的同一个 batch 中删除它们。
 
 | 字段               | 类型          | 约束                             | 默认   | 说明                                 |
 | ------------------ | ------------- | -------------------------------- | ------ | ------------------------------------ |
@@ -1159,7 +1159,7 @@ access token 明文不入库,只保存本 issuer 已验签 JWT 的 `jti`。`/rev
 | subject            | text          | NOT NULL                         | --     | token `sub`                          |
 | authorization_code | text          | null                             | null   | 签发来源 code(code 重放连锁定位)     |
 | refresh_family_id  | text          | null                             | null   | 签发来源 family(family 撤销连锁定位) |
-| expires_at         | integer ts_ms | NOT NULL                         | --     | token exp,过期后记录可清理           |
+| expires_at         | integer ts_ms | NOT NULL                         | --     | token exp;无按时间的清理             |
 | created_at         | integer ts_ms | NOT NULL                         | 见 9.3 |                                      |
 
 索引:`UNIQUE(tenant_id, jti)`、`INDEX(tenant_id, authorization_code)`、`INDEX(tenant_id, refresh_family_id)`、`INDEX(expires_at)`。
