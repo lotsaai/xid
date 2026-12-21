@@ -9,12 +9,18 @@ import { Hono } from 'hono'
 import { eq, and } from 'drizzle-orm'
 import * as v from 'valibot'
 import { verifyJwt } from '@xid-kit/crypto'
+import type { JwtClaims } from '@xid-kit/crypto'
 import { hashRefreshToken } from '@xid-kit/protocol'
 import { createTenantDb, schema } from '@xid-kit/db'
 import { importJwkForVerify, buildJwks } from '@xid-kit/crypto'
 import type { XidHonoEnv } from '../lib/types'
 import { AppError } from '../lib/errors'
 import { authenticateClient } from './lib/client-auth'
+import {
+  ACCESS_TOKEN_CLOCK_TOLERANCE_SEC,
+  isMlDsaAccessToken,
+  verifyMlDsaAccessToken,
+} from './lib/pq-access-token-verify'
 import { BASIC_AUTH_CHALLENGE, oauthError, oauthInvalidRequest, tokenJson } from '../oidc/shared'
 
 const app = new Hono<XidHonoEnv>()
@@ -90,7 +96,28 @@ app.post('/introspect', async (c) => {
   return tokenJson(c, rt)
 })
 
-// Access token 内省:JWT 验签 + exp/iss 校验。
+// Classical access token:JWT 验签 + exp/iss 校验。
+async function verifyClassicalAccessToken(
+  ctx: import('@xid-kit/types').TenantContext,
+  token: string,
+): Promise<(JwtClaims & { jti: string }) | null> {
+  const keySet = await buildVerifyKeySet(ctx)
+  const result = await verifyJwt(token, keySet, {
+    expectedIssuer: ctx.issuer,
+    clockToleranceSec: ACCESS_TOKEN_CLOCK_TOLERANCE_SEC,
+  })
+  if (!result.ok) return null
+  const { header, payload } = result.value
+  if (!isAccessTokenJwtTyp(header.typ)) return null
+  if (typeof payload.jti !== 'string') return null
+  // 租户绑定:instance 签名密钥全租户共享,验签通过不代表属于本租户。
+  // tenant_id 在场且不等 -> 按 inactive 处理(RFC7662 对不属本租户 token 回 active:false,不报错);
+  // 无此 claim 的旧 token 按原路径放行(切换前签发的存量,到期自然淘汰)。
+  if (typeof payload.tenant_id === 'string' && payload.tenant_id !== ctx.tenantId) return null
+  return payload as JwtClaims & { jti: string }
+}
+
+// Access token 内省:header alg 只选 lane(ML-DSA-65 或 classical),各 lane 只信自己的 key,不互相回落。
 // 失败返回 null(调用方回落 refresh token 路径)。
 async function introspectAccessToken(
   db: ReturnType<typeof createTenantDb>,
@@ -98,19 +125,10 @@ async function introspectAccessToken(
   token: string,
 ): Promise<Record<string, unknown> | null> {
   try {
-    const keySet = await buildVerifyKeySet(ctx)
-    const result = await verifyJwt(token, keySet, {
-      expectedIssuer: ctx.issuer,
-      clockToleranceSec: 60,
-    })
-    if (!result.ok) return null
-    const { header, payload } = result.value
-    if (!isAccessTokenJwtTyp(header.typ)) return null
-    if (typeof payload.jti !== 'string') return null
-    // 租户绑定:instance 签名密钥全租户共享,验签通过不代表属于本租户。
-    // tenant_id 在场且不等 -> 按 inactive 处理(RFC7662 对不属本租户 token 回 active:false,不报错);
-    // 无此 claim 的旧 token 按原路径放行(切换前签发的存量,到期自然淘汰)。
-    if (typeof payload.tenant_id === 'string' && payload.tenant_id !== ctx.tenantId) return null
+    const payload = isMlDsaAccessToken(token)
+      ? await verifyMlDsaAccessToken(ctx, token)
+      : await verifyClassicalAccessToken(ctx, token)
+    if (!payload) return null
     const revoked = await db.accessTokenRevocations.findOne(
       eq(schema.accessTokenRevocations.jti, payload.jti),
     )

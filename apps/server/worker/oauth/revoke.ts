@@ -12,9 +12,15 @@ import * as v from 'valibot'
 import { hashRefreshToken } from '@xid-kit/protocol'
 import { createTenantDb, schema } from '@xid-kit/db'
 import { verifyJwt } from '@xid-kit/crypto'
+import type { JwtClaims } from '@xid-kit/crypto'
 import type { XidHonoEnv } from '../lib/types'
 import { AppError } from '../lib/errors'
 import { authenticateClient } from './lib/client-auth'
+import {
+  ACCESS_TOKEN_CLOCK_TOLERANCE_SEC,
+  isMlDsaAccessToken,
+  verifyMlDsaAccessToken,
+} from './lib/pq-access-token-verify'
 import {
   BASIC_AUTH_CHALLENGE,
   buildVerifyKeySet,
@@ -82,18 +88,19 @@ function accessTokenTyp(typ: string | undefined): boolean {
   return typ === 'at+jwt' || typ === 'application/at+jwt'
 }
 
-// Access token 撤销:JWT 验签 -> client 归属校验 -> 按 jti 写 denylist。
-// 不认识 token 或 client 不匹配均静默返回,RFC7009 2.2 不泄露 token 归属。
-async function revokeAccessToken(
-  d1: D1Database,
+type RevocableClaims = JwtClaims & { jti: string; exp: number; client_id: string }
+
+async function verifyClassicalAccessToken(
   ctx: import('@xid-kit/types').TenantContext,
   token: string,
-  clientId: string,
-): Promise<void> {
+): Promise<RevocableClaims | null> {
   const keySet = await buildVerifyKeySet(ctx)
-  const result = await verifyJwt(token, keySet, { expectedIssuer: ctx.issuer })
-  if (!result.ok) return
-  if (!accessTokenTyp(result.value.header.typ)) return
+  const result = await verifyJwt(token, keySet, {
+    expectedIssuer: ctx.issuer,
+    clockToleranceSec: ACCESS_TOKEN_CLOCK_TOLERANCE_SEC,
+  })
+  if (!result.ok) return null
+  if (!accessTokenTyp(result.value.header.typ)) return null
 
   const payload = result.value.payload
   if (
@@ -101,8 +108,26 @@ async function revokeAccessToken(
     typeof payload.exp !== 'number' ||
     typeof payload.client_id !== 'string'
   ) {
-    return
+    return null
   }
+  // 与 /introspect 一致:显式外租户 tenant_id 视为不认识;无 tenant_id 的存量 token 仍可撤销。
+  if (typeof payload.tenant_id === 'string' && payload.tenant_id !== ctx.tenantId) return null
+  return payload as RevocableClaims
+}
+
+// Access token 撤销:header alg 只选 lane -> 该 lane 验签与 claims -> client 归属校验 -> 按 jti 写 denylist。
+// 不认识 token 或 client 不匹配均静默返回,RFC7009 2.2 不泄露 token 归属。
+// ML-DSA-65 verifier 故障抛 server_error,不报告未发生的撤销。
+async function revokeAccessToken(
+  d1: D1Database,
+  ctx: import('@xid-kit/types').TenantContext,
+  token: string,
+  clientId: string,
+): Promise<void> {
+  const payload = isMlDsaAccessToken(token)
+    ? await verifyMlDsaAccessToken(ctx, token)
+    : await verifyClassicalAccessToken(ctx, token)
+  if (!payload) return
   if (payload.client_id !== clientId) return
 
   const db = createTenantDb(d1, ctx)
@@ -119,7 +144,8 @@ async function revokeAccessToken(
       jti: payload.jti,
       clientId,
       subject: typeof payload.sub === 'string' ? payload.sub : null,
-      expiresAt: new Date(payload.exp * 1000),
+      // 内省接受 exp 后的时钟容差;denylist 行须活过同一窗口,否则清理后被撤销的 token 重新 active。
+      expiresAt: new Date((payload.exp + ACCESS_TOKEN_CLOCK_TOLERANCE_SEC) * 1000),
       revokedAt: new Date(),
     })
   } catch (err) {
