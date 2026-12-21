@@ -290,7 +290,13 @@ export function makeFakeD1(options: FakeD1Options): D1Database {
         return { results: rows, success: true, meta: {} }
       },
       run: async () => {
-        if (isInsertSql(sql.toLowerCase()) && table(sql) === 'applications') rowsFor(sql)
+        const t = table(sql)
+        if (
+          isInsertSql(sql.toLowerCase()) &&
+          (t === 'applications' || t === 'access_token_revocations')
+        ) {
+          rowsFor(sql)
+        }
         return { results: [], success: true, meta: {} }
       },
     }

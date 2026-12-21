@@ -130,24 +130,31 @@ async function revokeAccessToken(
   if (!payload) return
   if (payload.client_id !== clientId) return
 
-  const db = createTenantDb(d1, ctx)
   // denylist 读写失败必须 fail closed:静默 200 会让 RP 相信 token 已失效,
   // 而 token 仍能通过验签继续访问资源。RFC7009 的 200 只覆盖"不认识该 token",不覆盖存储故障。
+  // Raw statement: the scoped accessor cannot express an atomic UPSERT. A concurrent duplicate
+  // revocation of the same jti keeps the first row and still answers 200; expires_at is the token
+  // exp, and the hourly cleanup keeps the row through the clock tolerance.
+  const now = Date.now()
   try {
-    const existing = await db.accessTokenRevocations.findOne(
-      eq(schema.accessTokenRevocations.jti, payload.jti),
-    )
-    if (existing) return
-    await db.accessTokenRevocations.insert({
-      id: crypto.randomUUID(),
-      tenantId: ctx.tenantId,
-      jti: payload.jti,
-      clientId,
-      subject: typeof payload.sub === 'string' ? payload.sub : null,
-      // The token exp; the hourly cleanup keeps the row through the clock tolerance after it.
-      expiresAt: new Date(payload.exp * 1000),
-      revokedAt: new Date(),
-    })
+    await d1
+      .prepare(
+        `INSERT INTO access_token_revocations (
+           id, tenant_id, jti, client_id, subject, expires_at, revoked_at, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (tenant_id, jti) DO NOTHING`,
+      )
+      .bind(
+        crypto.randomUUID(),
+        ctx.tenantId,
+        payload.jti,
+        clientId,
+        typeof payload.sub === 'string' ? payload.sub : null,
+        payload.exp * 1000,
+        now,
+        now,
+      )
+      .run()
   } catch (err) {
     throw new AppError('server_error', { cause: err })
   }

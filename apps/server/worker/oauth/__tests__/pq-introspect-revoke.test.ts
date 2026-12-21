@@ -459,6 +459,37 @@ describe('ML-DSA-65 access token introspection and revocation', () => {
     expect(revocations()).toHaveLength(1)
     await expect(introspect(ACTIVE_A, token)).resolves.toEqual({ active: false })
   })
+
+  it('answers 200 with one row when a concurrent owner revocation lands first', async () => {
+    db = await seed()
+    const token = await issue()
+    const { jti, exp } = claimsOf(token)
+    // The concurrent winner's row lands after this request's verification, right before its write.
+    const prepare = db.prepare.bind(db)
+    let landed = false
+    vi.spyOn(db, 'prepare').mockImplementation((sql: string) => {
+      if (!landed && /insert into "?access_token_revocations/i.test(sql)) {
+        landed = true
+        db.insert('access_token_revocations', {
+          id: 'rev_winner',
+          tenant_id: 't_1',
+          jti,
+          client_id: 'cli_pq',
+          subject: 'cli_pq',
+          expires_at: (exp ?? 0) * 1000,
+          revoked_at: NOW,
+          created_at: NOW,
+        })
+      }
+      return prepare(sql)
+    })
+
+    const res = await revoke(ACTIVE_A, token)
+
+    expect(res.status).toBe(200)
+    expect(db.rows('SELECT id FROM access_token_revocations')).toEqual([{ id: 'rev_winner' }])
+    await expect(introspect(ACTIVE_A, token)).resolves.toEqual({ active: false })
+  })
 })
 
 // Both lanes accept a token while floor(now / 1000) <= exp + 60, through the last millisecond of
