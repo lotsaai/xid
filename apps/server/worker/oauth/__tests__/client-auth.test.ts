@@ -262,7 +262,7 @@ describe('client-auth: mTLS', () => {
         custom_claims_config: JSON.stringify({
           tlsClientAuthSubjectDn: 'CN=client.example.com',
           ...(method === 'self_signed_tls_client_auth'
-            ? { tlsClientAuthCertThumbprints: ['abcd'] }
+            ? { tlsClientAuthCertThumbprints: ['ab'.repeat(32)] }
             : {}),
         }),
       })
@@ -272,7 +272,7 @@ describe('client-auth: mTLS', () => {
         certVerified: 'SUCCESS',
         certSubjectDN: 'CN=client.example.com',
         certIssuerDN: method === 'tls_client_auth' ? 'CN=Test CA' : '',
-        certFingerprintSHA256: 'abcd',
+        certFingerprintSHA256: 'ab'.repeat(32),
       })
       const result = await runAuth(
         env,

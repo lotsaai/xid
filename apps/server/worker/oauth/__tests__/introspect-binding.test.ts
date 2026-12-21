@@ -23,8 +23,11 @@ import { registerRevoke } from '../revoke'
 const PQ_AUDIENCE = 'https://pq-api.example/v1'
 const SECRET = 'synthetic-secret'
 const SUBJECT_DN = 'CN=client.example.com'
-const FINGERPRINT = new Array(32).fill('AB').join(':')
-const THUMBPRINT = 'ab'.repeat(32)
+// Synthetic 32-byte digest fb ff bf x10 00 01; X5T is its RFC 8705 x5t#S256, encoded independently
+// (Node Buffer and Python base64.urlsafe_b64encode, padding stripped), not by the code under test.
+const DIGEST_HEX = `${'fbffbf'.repeat(10)}0001`
+const FINGERPRINT = (DIGEST_HEX.toUpperCase().match(/../g) ?? []).join(':')
+const X5T = `${'-_'.repeat(20)}AAE`
 const TLS_HEADER = JSON.stringify({
   certVerified: 'SUCCESS',
   certSubjectDN: SUBJECT_DN,
@@ -251,11 +254,41 @@ describe.each(['classical', 'pq'] as const)('%s access token introspection bindi
   it('echoes the verified x5t#S256 of an mTLS-bound token as Bearer', async () => {
     db = await seed()
     const { token } = await issue(lane, 'mtls')
-    expect(claimsOf(token).cnf).toEqual({ 'x5t#S256': THUMBPRINT })
+    expect(claimsOf(token).cnf).toEqual({ 'x5t#S256': X5T })
 
     const body = await inspect(token)
     expect(body).toMatchObject({ active: true, token_type: 'Bearer' })
-    expect(body.cnf).toEqual({ 'x5t#S256': THUMBPRINT })
+    expect(body.cnf).toEqual({ 'x5t#S256': X5T })
+  })
+
+  it('issues no token, bound or unbound, for a malformed verified fingerprint', async () => {
+    db = await seed()
+    for (const fingerprint of [
+      'AB:CD:EF:12',
+      DIGEST_HEX.slice(2),
+      `${DIGEST_HEX}00`,
+      'zz'.repeat(32),
+    ]) {
+      const res = await post(
+        '/token',
+        {
+          grant_type: 'client_credentials',
+          scope: 'api.read',
+          client_id: lane === 'pq' ? 'cli_pq_mtls' : 'cli_es_mtls',
+          ...(lane === 'pq' ? { resource: PQ_AUDIENCE } : {}),
+        },
+        {
+          headers: {
+            'x-mock-tls-client-auth': JSON.stringify({
+              ...(JSON.parse(TLS_HEADER) as object),
+              certFingerprintSHA256: fingerprint,
+            }),
+          },
+        },
+      )
+      expect([fingerprint, res.status]).toEqual([fingerprint, 500])
+      expect(await res.json()).not.toHaveProperty('access_token')
+    }
   })
 
   it('keeps DPoP: token_type DPoP and cnf.jkt only', async () => {
@@ -359,12 +392,17 @@ describe('access token introspection outside the bound lanes', () => {
       'x5t',
       [],
       {},
-      { x5t: THUMBPRINT },
+      { x5t: X5T },
       { 'x5t#S256': '' },
       { 'x5t#S256': 42 },
+      { 'x5t#S256': DIGEST_HEX },
+      { 'x5t#S256': `${X5T}=` },
+      { 'x5t#S256': X5T.slice(0, 42) },
+      { 'x5t#S256': `${X5T.slice(0, 42)}B` },
+      { 'x5t#S256': X5T.replaceAll('-', '+').replaceAll('_', '/') },
       { jwk: { kty: 'EC' } },
-      { 'x5t#S256': THUMBPRINT, extra: 'x' },
-      { jkt: 'synthetic-jkt', 'x5t#S256': THUMBPRINT },
+      { 'x5t#S256': X5T, extra: 'x' },
+      { jkt: 'synthetic-jkt', 'x5t#S256': X5T },
     ]
 
     for (const cnf of shapes) {

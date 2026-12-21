@@ -9,8 +9,10 @@ const TLS_HEADER = JSON.stringify({
   certVerified: 'SUCCESS',
   certSubjectDN: 'CN=client.example.com',
   certIssuerDN: 'CN=Test CA',
-  certFingerprintSHA256: 'AB:CD:EF:12',
+  certFingerprintSHA256: new Array(32).fill('AB').join(':'),
 })
+// RFC 8705 x5t#S256 of the synthetic 32 0xab digest bytes, encoded independently (Node Buffer).
+const X5T_S256 = 'q6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6s'
 
 const SELF_SIGNED_HEADER = JSON.stringify({
   certVerified: 'SUCCESS',
@@ -282,7 +284,7 @@ describe('mTLS client authentication', () => {
     })
     expect(verified.ok).toBe(true)
     if (verified.ok) {
-      expect(verified.value.payload.cnf).toEqual({ 'x5t#S256': 'abcdef12' })
+      expect(verified.value.payload.cnf).toEqual({ 'x5t#S256': X5T_S256 })
     }
   })
 })
