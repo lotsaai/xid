@@ -307,9 +307,10 @@ detail goes to the audit log):
   `POST /v1/me/password/setup-link` is narrower than that rule: it requires the authoritative
   primary pointer (`users.primary_email_id` set, naming a row of the same user in the same Tenant)
   and that row verified on both fields (`verified` set and `verification_status = 'verified'`). It
-  never falls back to the row flagged primary, the oldest row, or any other Email. Issuance
-  re-asserts the same verified-primary condition in its own lookup, so a primary that changed or
-  lost verification after the handler read it issues nothing and returns `invalid_request`. The
+  never falls back to the row flagged primary, the oldest row, or any other Email. The handler
+  passes the id of the row it selected, issuance looks up exactly that row under the
+  verified-primary condition, and a primary that changed or lost verification after the handler
+  read it issues nothing and returns `invalid_request`. The
   initial first-password setup after sign-up and `POST /auth/forgot-password` to a verified
   non-primary Email keep the general rule. `POST /v1/users/:id/password-reset` resolves the
   recipient by a direct lookup scoped to the Tenant and the user: the row named by
@@ -317,7 +318,17 @@ detail goes to the audit log):
   Emails. Redemption loads exactly that row by id, user and Tenant (no listing of the user's
   Emails) and requires its address to hash to `email_hash`. Removing the Email and enrolling the
   same address again creates a new row, so links issued for the old row fail with
-  `token_invalid`. Links issued before `email_id` existed carry no row binding and also fail closed
+  `token_invalid`. The lookup is not the decision: signing is asynchronous, so the token row is
+  persisted by one conditional `INSERT ... SELECT ... WHERE EXISTS` that re-asserts, in the same
+  statement, the Tenant, the user, the signed row id, the normalized address and the sender's
+  eligibility rule (the general rule, or for the setup link the authoritative primary verified on
+  both fields). Exactly one inserted row is required before the issuance is audited, old token
+  rows are cleaned up, or the email is queued. When the recipient was removed, replaced, demoted
+  or lost verification between the lookup and the insert, nothing is persisted, audited or queued,
+  and the sender handles it like the stale recipient above (`200` for forgot-password,
+  `invalid_request` otherwise). The guard ends at the insert: queueing and delivery are
+  asynchronous and not atomic with it, and a change after the insert is caught by the redemption
+  guard below. Links issued before `email_id` existed carry no row binding and also fail closed
   with `token_invalid`; the user requests a new link. Completing the
   reset proves control of that address: if it is still the user's unverified primary Email, the
   reset marks it verified, and a `hosted_password` account setting its first password receives the
