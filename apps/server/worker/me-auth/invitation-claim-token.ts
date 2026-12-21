@@ -1,13 +1,14 @@
 // Invitation Email claim 是独立于 user 的短期证明。JWT 只绑定 invitationId、Tenant 和
 // 精确 Email 哈希；数据库只保存 jti 哈希，raw invitation token 和 claim token 均不落库。
 
-import { base64UrlEncode, sha256Hex, signJwt, verifyJwt } from '@xid-kit/crypto'
+import { base64UrlEncode, sha256Hex } from '@xid-kit/crypto'
 import type { JwtClaims } from '@xid-kit/crypto'
 import { AppError } from '../lib/errors'
 import { hostedAuthOriginForTenant } from '../lib/hosted-origin'
 import type { TenantVar } from '../lib/types'
 import { INVITATION_EMAIL_CLAIM_TTL_MS } from '../lib/ttl'
-import { buildVerifyKeySet, loadActiveSigner } from '../oidc/shared'
+import { signPqJwt } from '../oidc/shared'
+import { LINK_TOKEN_TYP, verifyMlDsaLinkJwt } from '../oauth/lib/pq-access-token-verify'
 
 export const INVITATION_EMAIL_CLAIM_PURPOSE = 'invitation_email_claim'
 
@@ -30,7 +31,6 @@ export async function signInvitationEmailClaim(opts: {
   verifyUrl: string
 }> {
   const { env, tenant, invitationId, normalizedEmail } = opts
-  const signer = await loadActiveSigner(tenant, env.KEK)
   const jti = base64UrlEncode(crypto.getRandomValues(new Uint8Array(32)))
   const emailHash = await sha256Hex(normalizedEmail)
   const now = Math.floor(Date.now() / 1000)
@@ -44,10 +44,7 @@ export async function signInvitationEmailClaim(opts: {
     tenant_id: tenant.tenantId,
     email_hash: emailHash,
   }
-  const token = await signJwt(
-    { header: { alg: signer.alg, kid: signer.kid }, payload },
-    signer.privateKey,
-  )
+  const { token } = await signPqJwt(tenant, env.KEK, { typ: LINK_TOKEN_TYP, payload })
   const verifyUrl = new URL('/accept-invitation', hostedAuthOriginForTenant(tenant))
   verifyUrl.hash = new URLSearchParams({ claim_token: token }).toString()
   return {
@@ -63,11 +60,9 @@ export async function verifyInvitationEmailClaimJwt(
   tenant: TenantVar,
   rawToken: string,
 ): Promise<SignedInvitationEmailClaim> {
-  const verified = await verifyJwt(rawToken, await buildVerifyKeySet(tenant), {
-    expectedIssuer: tenant.issuer,
-  })
+  const verified = await verifyMlDsaLinkJwt(tenant, rawToken)
   if (!verified.ok) {
-    throw new AppError(verified.error.reason === 'expired' ? 'token_expired' : 'token_invalid')
+    throw new AppError(verified.reason === 'expired' ? 'token_expired' : 'token_invalid')
   }
   const {
     sub: invitationId,
@@ -75,7 +70,7 @@ export async function verifyInvitationEmailClaimJwt(
     purpose,
     tenant_id: tenantId,
     email_hash: emailHash,
-  } = verified.value.payload
+  } = verified.payload
   if (
     typeof invitationId !== 'string' ||
     invitationId.length === 0 ||
