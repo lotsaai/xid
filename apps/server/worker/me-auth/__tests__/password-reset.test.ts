@@ -138,6 +138,22 @@ function makeRecordingDb(options: { consumed?: boolean; hadPassword?: boolean } 
   return { db, statements, batch }
 }
 
+// Issuance persists the token row with one conditional INSERT on env.DB: records its binds and
+// reports one inserted row, as when the recipient is still eligible.
+function issuingEnv(options: Parameters<typeof makeEnv>[0] = {}, inserts: unknown[][] = []): Env {
+  const DB = {
+    prepare: (sql: string) => ({
+      bind: (...binds: unknown[]) => ({
+        run: async () => {
+          if (sql.includes('INSERT INTO password_reset_tokens')) inserts.push(binds)
+          return { meta: { changes: 1 } }
+        },
+      }),
+    }),
+  } as unknown as D1Database
+  return { ...makeEnv(options), DB } as Env
+}
+
 function resetEnv(
   options: Parameters<typeof makeEnv>[0] = {},
   dbOptions: Parameters<typeof makeRecordingDb>[0] = {},
@@ -188,18 +204,16 @@ describe('POST /auth/forgot-password', () => {
   it('email 存在 -> 200 + 发 password_reset 邮件', async () => {
     const emailSend = vi.fn()
     const auditSend = vi.fn()
-    const tokenInsert = vi.fn().mockResolvedValue({ id: 't-1' })
+    const inserts: unknown[][] = []
     vi.mocked(createTenantDb).mockReturnValue({
-      userEmails: { findOne: vi.fn().mockResolvedValue({ userId: 'user-1' }) },
+      userEmails: { findOne: vi.fn().mockResolvedValue({ id: 'email-1', userId: 'user-1' }) },
       passwordResetTokens: {
         hardDelete: vi.fn().mockResolvedValue(undefined),
-        insert: tokenInsert,
       },
     } as unknown as ReturnType<typeof createTenantDb>)
     const app = makeApp(registerSessionAuthRoutes)
-    const res = await post(app, makeEnv({ emailSend, auditSend }), '/auth/forgot-password', {
-      email: 'user@example.com',
-    })
+    const env = issuingEnv({ emailSend, auditSend }, inserts)
+    const res = await post(app, env, '/auth/forgot-password', { email: 'user@example.com' })
     expect(res.status).toBe(200)
     expect(loadActiveSigner).toHaveBeenCalledWith(
       expect.objectContaining({ tenantId: 'tenant-1' }),
@@ -229,14 +243,22 @@ describe('POST /auth/forgot-password', () => {
     expect(auditPayload).not.toContain('reset.token.sig')
     expect(auditPayload).not.toContain('jti-1')
     expect(auditPayload).not.toContain('https://tenant-1.xid.dev/reset-password')
-    expect(tokenInsert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        userId: 'user-1',
-        tokenHash: 'hash-of-token',
-        purpose: 'password_reset',
-      }),
-    )
-    expect(JSON.stringify(tokenInsert.mock.calls)).not.toContain('reset.token.sig')
+    expect(inserts).toEqual([
+      [
+        expect.any(String),
+        'tenant-1',
+        'user-1',
+        'hash-of-token',
+        'password_reset',
+        expect.any(Number),
+        expect.any(Number),
+        'tenant-1',
+        'email-1',
+        'user-1',
+        'user@example.com',
+      ],
+    ])
+    expect(JSON.stringify(inserts)).not.toContain('reset.token.sig')
     expect(emailSend).toHaveBeenCalledWith(
       expect.objectContaining({
         type: 'password_reset',
@@ -253,7 +275,6 @@ describe('POST /auth/forgot-password', () => {
       userEmails: { findOne: vi.fn().mockResolvedValue({ userId: 'user-1' }) },
       passwordResetTokens: {
         hardDelete: vi.fn().mockResolvedValue(undefined),
-        insert: vi.fn().mockResolvedValue({ id: 't-1' }),
       },
     } as unknown as ReturnType<typeof createTenantDb>)
     const app = makeApp(registerSessionAuthRoutes, {
@@ -262,7 +283,7 @@ describe('POST /auth/forgot-password', () => {
         issuer: 'https://xid.dev',
       } as never,
     })
-    const res = await post(app, makeEnv({ emailSend }), 'https://xid.dev/auth/forgot-password', {
+    const res = await post(app, issuingEnv({ emailSend }), 'https://xid.dev/auth/forgot-password', {
       email: 'user@example.com',
     })
     expect(res.status).toBe(200)
@@ -296,7 +317,6 @@ describe('POST /auth/forgot-password', () => {
       userEmails: { findOne: vi.fn().mockResolvedValue({ userId: 'admin-user' }) },
       passwordResetTokens: {
         hardDelete: vi.fn().mockResolvedValue(undefined),
-        insert: vi.fn().mockResolvedValue({ id: 't-1' }),
       },
     } as unknown as ReturnType<typeof createTenantDb>)
     const app = makeApp(registerSessionAuthRoutes, {
@@ -308,7 +328,7 @@ describe('POST /auth/forgot-password', () => {
     })
     const res = await post(
       app,
-      makeEnv({ emailSend, auditSend }),
+      issuingEnv({ emailSend, auditSend }),
       'https://xid.dev/auth/forgot-password',
       {
         email: 'admin@example.test',
@@ -361,7 +381,6 @@ describe('POST /auth/forgot-password', () => {
       userEmails: { findOne: vi.fn().mockResolvedValue({ userId: 'selected-user' }) },
       passwordResetTokens: {
         hardDelete: vi.fn().mockResolvedValue(undefined),
-        insert: vi.fn().mockResolvedValue({ id: 't-1' }),
       },
     } as unknown as ReturnType<typeof createTenantDb>)
     const app = makeApp(registerSessionAuthRoutes, {
@@ -373,7 +392,7 @@ describe('POST /auth/forgot-password', () => {
     })
     const res = await post(
       app,
-      makeEnv({ emailSend, auditSend }),
+      issuingEnv({ emailSend, auditSend }),
       'https://xid.dev/auth/forgot-password',
       {
         email: 'user@example.com',
@@ -421,7 +440,6 @@ describe('POST /auth/forgot-password', () => {
       userEmails: { findOne: vi.fn().mockResolvedValue({ userId: 'user-1' }) },
       passwordResetTokens: {
         hardDelete: vi.fn().mockResolvedValue(undefined),
-        insert: vi.fn().mockResolvedValue({ id: 't-1' }),
       },
     } as unknown as ReturnType<typeof createTenantDb>)
     const tenant = makeTenant()
@@ -461,7 +479,6 @@ describe('POST /auth/forgot-password', () => {
       userEmails: { findOne: vi.fn().mockResolvedValue({ userId: 'user-1' }) },
       passwordResetTokens: {
         hardDelete: vi.fn().mockResolvedValue(undefined),
-        insert: vi.fn().mockResolvedValue({ id: 't-1' }),
       },
     } as unknown as ReturnType<typeof createTenantDb>)
     const tenant = makeTenant()
@@ -519,7 +536,6 @@ describe('POST /auth/forgot-password', () => {
           },
           passwordResetTokens: {
             hardDelete: vi.fn().mockResolvedValue(undefined),
-            insert: vi.fn().mockResolvedValue({ id: 't-1' }),
           },
         }) as unknown as ReturnType<typeof createTenantDb>,
     )
@@ -530,7 +546,7 @@ describe('POST /auth/forgot-password', () => {
       } as never,
     })
 
-    const res = await post(app, makeEnv({ emailSend }), 'https://xid.dev/auth/forgot-password', {
+    const res = await post(app, issuingEnv({ emailSend }), 'https://xid.dev/auth/forgot-password', {
       email: 'multi@example.com',
     })
 
@@ -566,7 +582,7 @@ describe('POST /auth/forgot-password', () => {
           value: { status: 'resolved', tenant: id === 'tenant-a' ? tenantA : tenantB },
         }) as never,
     )
-    const tokenInsert = vi.fn().mockResolvedValue({ id: 't-1' })
+    const inserts: unknown[][] = []
     vi.mocked(createTenantDb).mockImplementation((_d1, tenant) => {
       const row = { id: `email-of-${tenant.tenantId}`, userId: `user-of-${tenant.tenantId}` }
       // Tenant A: the address lookup finds the row, then it is gone at issuance.
@@ -578,7 +594,6 @@ describe('POST /auth/forgot-password', () => {
         userEmails: { findOne },
         passwordResetTokens: {
           hardDelete: vi.fn().mockResolvedValue(undefined),
-          insert: tokenInsert,
         },
       } as unknown as ReturnType<typeof createTenantDb>
     })
@@ -589,15 +604,16 @@ describe('POST /auth/forgot-password', () => {
       } as never,
     })
 
-    const res = await post(app, makeEnv({ emailSend }), 'https://xid.dev/auth/forgot-password', {
+    const env = issuingEnv({ emailSend }, inserts)
+    const res = await post(app, env, 'https://xid.dev/auth/forgot-password', {
       email: 'multi@example.com',
     })
 
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ ok: true })
     expect(createResetToken).toHaveBeenCalledOnce()
-    expect(tokenInsert).toHaveBeenCalledOnce()
-    expect(tokenInsert).toHaveBeenCalledWith(expect.objectContaining({ tenantId: 'tenant-b' }))
+    expect(inserts).toHaveLength(1)
+    expect(inserts[0]?.[1]).toBe('tenant-b')
     expect(emailSend).toHaveBeenCalledOnce()
     expect(emailSend).toHaveBeenCalledWith(
       expect.objectContaining({ payload: expect.objectContaining({ tenantId: 'tenant-b' }) }),
@@ -640,7 +656,6 @@ describe('POST /auth/forgot-password', () => {
           },
           passwordResetTokens: {
             hardDelete: vi.fn().mockResolvedValue(undefined),
-            insert: vi.fn().mockResolvedValue({ id: 't-1' }),
           },
         }) as unknown as ReturnType<typeof createTenantDb>,
     )
@@ -651,7 +666,7 @@ describe('POST /auth/forgot-password', () => {
       } as never,
     })
 
-    const res = await post(app, makeEnv({ emailSend }), 'https://xid.dev/auth/forgot-password', {
+    const res = await post(app, issuingEnv({ emailSend }), 'https://xid.dev/auth/forgot-password', {
       email: 'only-b@example.com',
     })
 
@@ -672,17 +687,16 @@ describe('POST /auth/forgot-password', () => {
       userEmails: { findOne: vi.fn().mockResolvedValue({ userId: 'user-1' }) },
       passwordResetTokens: {
         hardDelete: vi.fn().mockResolvedValue(undefined),
-        insert: vi.fn().mockResolvedValue({ id: 't-1' }),
       },
     } as unknown as ReturnType<typeof createTenantDb>)
     const app = makeApp(registerSessionAuthRoutes)
 
-    const res = await post(app, makeEnv(), '/auth/forgot-password', {
+    const res = await post(app, issuingEnv(), '/auth/forgot-password', {
       email: 'user@example.com',
       continue: '/account',
       intent: 'sign-in',
     })
-    const rejected = await post(app, makeEnv(), '/auth/forgot-password', {
+    const rejected = await post(app, issuingEnv(), '/auth/forgot-password', {
       email: 'user@example.com',
       continue: '//evil.example',
     })

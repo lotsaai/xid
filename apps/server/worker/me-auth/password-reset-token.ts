@@ -29,12 +29,16 @@ type IssueResetTokenInput = {
   userId: string
   flow?: ResetFlow | null
   email: string
-  // 'verified_primary' narrows eligibility to the authoritative primary_email_id row, verified on
-  // both fields; the account portal setup-link sender uses it. Default: the general rule below.
-  recipient?: 'verified_primary'
-}
+} & (
+  | { recipient?: undefined }
+  // 'verified_primary' narrows eligibility to the caller-selected row, which must be the
+  // authoritative primary_email_id row verified on both fields; the account portal setup-link
+  // sender uses it. Default: the general rule below.
+  | { recipient: 'verified_primary'; emailId: string }
+)
 
-// The recipient row vanished or moved to another user after the caller looked it up.
+// The recipient row vanished, moved to another user or stopped being eligible after the caller
+// looked it up, up to the moment the token row is persisted.
 type StaleRecipient = 'recipient_not_found'
 
 // Locate the recipient email row directly by tenant + user + normalized address and sign its row id
@@ -43,7 +47,7 @@ type StaleRecipient = 'recipient_not_found'
 // redemption guard re-checks the same rule. No eligible row, no token.
 async function resetTokenContext(
   input: IssueResetTokenInput,
-): Promise<Partial<ResetTokenContext> | null> {
+): Promise<(Partial<ResetTokenContext> & { emailId: string }) | null> {
   const email = input.email.trim().toLowerCase()
   const { users, userEmails } = schema
   const verified = and(eq(userEmails.verified, true), eq(userEmails.verificationStatus, 'verified'))
@@ -53,7 +57,9 @@ async function resetTokenContext(
     and(
       eq(userEmails.userId, input.userId),
       eq(userEmails.email, email),
-      input.recipient === 'verified_primary' ? and(primary, verified) : or(verified, primary),
+      input.recipient === 'verified_primary'
+        ? and(eq(userEmails.id, input.emailId), primary, verified)
+        : or(verified, primary),
     ),
   )
   if (!row || row.userId !== input.userId) return null
@@ -64,6 +70,54 @@ async function resetTokenContext(
     emailHash: await sha256Hex(email),
     emailId: row.id,
   }
+}
+
+// The same recipient rule as the lookup, re-asserted on the signed row inside the insert.
+function eligibleRecipientSql(input: IssueResetTokenInput): string {
+  const verified = `bound.verified = 1 AND bound.verification_status = 'verified'`
+  const primary = `EXISTS (
+      SELECT 1 FROM users AS owner
+       WHERE owner.tenant_id = bound.tenant_id AND owner.id = bound.user_id
+         AND owner.primary_email_id = bound.id
+    )`
+  return input.recipient === 'verified_primary'
+    ? `${verified} AND ${primary}`
+    : `((${verified}) OR ${primary})`
+}
+
+// Raw statement: the scoped accessor cannot express an atomic conditional INSERT. The lookup ran
+// before asynchronous signing, so the row may have been removed, replaced, demoted or lost
+// verification since; exactly one inserted row means it was still eligible when the token landed.
+async function persistResetToken(
+  input: IssueResetTokenInput,
+  token: { tokenHash: string; expiresAt: Date; emailId: string },
+): Promise<boolean> {
+  const { env, tenant, userId } = input
+  const result = await env.DB.prepare(
+    `INSERT INTO password_reset_tokens (
+       id, tenant_id, user_id, token_hash, purpose, expires_at, created_at
+     ) SELECT ?, ?, ?, ?, ?, ?, ?
+        WHERE EXISTS (
+          SELECT 1 FROM user_emails AS bound
+           WHERE bound.tenant_id = ? AND bound.id = ? AND bound.user_id = ? AND bound.email = ?
+             AND ${eligibleRecipientSql(input)}
+        )`,
+  )
+    .bind(
+      crypto.randomUUID(),
+      tenant.tenantId,
+      userId,
+      token.tokenHash,
+      RESET_PURPOSE,
+      token.expiresAt.getTime(),
+      Date.now(),
+      tenant.tenantId,
+      token.emailId,
+      userId,
+      input.email.trim().toLowerCase(),
+    )
+    .run()
+  return result.meta.changes === 1
 }
 
 async function issueResetToken(
@@ -78,6 +132,9 @@ async function issueResetToken(
     tenantId: tenant.tenantId,
     context,
   })
+  if (!(await persistResetToken(input, { tokenHash, expiresAt, emailId: context.emailId }))) {
+    return { ok: false, error: 'recipient_not_found' }
+  }
   await db.passwordResetTokens.hardDelete(
     and(
       eq(schema.passwordResetTokens.userId, userId),
@@ -88,14 +145,6 @@ async function issueResetToken(
       ),
     ),
   )
-  await db.passwordResetTokens.insert({
-    id: crypto.randomUUID(),
-    tenantId: tenant.tenantId,
-    userId,
-    tokenHash,
-    purpose: RESET_PURPOSE,
-    expiresAt,
-  })
   await recordAuthTokenIssued({ env, tenant, purpose: RESET_PURPOSE, userId, kid: signer.kid })
   return { ok: true, value: { token, expiresAt } }
 }

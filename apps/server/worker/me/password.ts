@@ -207,6 +207,7 @@ app.post('/setup-link', async (c) => {
     email: primary.email,
     locale: c.get('locale'),
     recipient: 'verified_primary',
+    emailId: primary.id,
   })
 
   return c.json({ ok: true })

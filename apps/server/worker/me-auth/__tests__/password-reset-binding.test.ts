@@ -69,6 +69,12 @@ function demoteUnverifiedPrimary(d1: SqliteD1) {
   d1.database.prepare(`UPDATE users SET primary_email_id = 'email-3' WHERE id = 'user-1'`).run()
 }
 
+function setVerified(d1: SqliteD1, id: string, verified: boolean) {
+  d1.database
+    .prepare(`UPDATE user_emails SET verified = ?, verification_status = ? WHERE id = ?`)
+    .run(verified ? 1 : 0, verified ? 'verified' : 'unverified', id)
+}
+
 function tokenRows(d1: SqliteD1) {
   return d1.database.prepare(`SELECT token_hash, consumed_at FROM password_reset_tokens`).all() as {
     token_hash: string
@@ -138,7 +144,7 @@ describe('reset link email row binding', () => {
 
   it('verified_primary refuses an unverified primary and a verified non-primary', async () => {
     const db = createTenantDb(env.DB, TENANT)
-    const issueFor = (email: string) =>
+    const issueFor = (email: string, emailId: string) =>
       issuePasswordResetToken({
         env,
         tenant: TENANT,
@@ -146,12 +152,17 @@ describe('reset link email row binding', () => {
         userId: 'user-1',
         email,
         recipient: 'verified_primary',
+        emailId,
       })
 
-    await expect(issueFor('user@example.com')).rejects.toMatchObject({ code: 'invalid_request' })
+    await expect(issueFor('user@example.com', 'email-1')).rejects.toMatchObject({
+      code: 'invalid_request',
+    })
     demoteUnverifiedPrimary(d1)
     d1.database.prepare(`UPDATE users SET primary_email_id = 'email-1' WHERE id = 'user-1'`).run()
-    await expect(issueFor('new@example.com')).rejects.toMatchObject({ code: 'invalid_request' })
+    await expect(issueFor('new@example.com', 'email-3')).rejects.toMatchObject({
+      code: 'invalid_request',
+    })
     expect(d1.database.prepare(`SELECT COUNT(*) AS n FROM password_reset_tokens`).get()?.n).toBe(0)
 
     // The default rule still serves both: first-password setup and verified non-primary recovery.
@@ -324,4 +335,136 @@ describe('reset link email row binding', () => {
       resolveBoundResetEmail(db, 'user-1', { ...context, emailId: null }),
     ).rejects.toMatchObject({ code: 'token_invalid' })
   })
+})
+
+// The recipient lookup runs before asynchronous signing; the token insert itself must re-assert
+// eligibility. Each change lands after the lookup and signing, right before that insert.
+describe('reset token persistence guard', () => {
+  let d1: SqliteD1
+  let env: Env
+  let auditSend: ReturnType<typeof vi.fn>
+  let emailSend: ReturnType<typeof vi.fn>
+
+  beforeEach(() => {
+    d1 = makeDb()
+    auditSend = vi.fn(async () => undefined)
+    emailSend = vi.fn(async () => undefined)
+    env = {
+      DB: d1 as unknown as D1Database,
+      KEK: 'unused',
+      AUDIT_QUEUE: { send: auditSend },
+      EMAIL_QUEUE: { send: emailSend },
+    } as unknown as Env
+    seed(d1)
+    // An expired token row that a successful issuance cleans up.
+    d1.database
+      .prepare(
+        `INSERT INTO password_reset_tokens (id, tenant_id, user_id, token_hash, purpose, expires_at, created_at)
+         VALUES ('old-token', 'org_a', 'user-1', 'old-hash', 'password_reset', 1, 1)`,
+      )
+      .run()
+  })
+
+  afterEach(() => d1.close())
+
+  function beforeTokenInsert(change: () => void): void {
+    const prepare = d1.prepare.bind(d1)
+    vi.spyOn(d1, 'prepare').mockImplementation((sql: string) => {
+      if (sql.includes('INSERT INTO password_reset_tokens')) change()
+      return prepare(sql)
+    })
+  }
+
+  const sendInput = () => ({
+    env,
+    tenant: TENANT,
+    db: createTenantDb(env.DB, TENANT),
+    userId: 'user-1',
+    email: 'user@example.com',
+    locale: 'en',
+  })
+
+  it('persists, cleans up, audits and queues once when nothing changes', async () => {
+    beforeTokenInsert(() => undefined)
+
+    await expect(queuePasswordResetEmail(sendInput())).resolves.toEqual({
+      ok: true,
+      value: undefined,
+    })
+
+    expect(tokenRows(d1)).toEqual([{ token_hash: expect.any(String), consumed_at: null }])
+    expect(tokenRows(d1)[0]?.token_hash).not.toBe('old-hash')
+    expect(auditSend).toHaveBeenCalledOnce()
+    expect(emailSend).toHaveBeenCalledOnce()
+  })
+
+  const changes: [string, (d: SqliteD1) => void, (d: SqliteD1) => void][] = [
+    ['an unverified primary is demoted', () => undefined, demoteUnverifiedPrimary],
+    [
+      'a verified non-primary Email loses verification',
+      (d) => {
+        setVerified(d, 'email-1', true)
+        demoteUnverifiedPrimary(d)
+      },
+      (d) => setVerified(d, 'email-1', false),
+    ],
+    ['the Email is replaced by a new row for the same address', () => undefined, reEnroll],
+    [
+      'the Email moves to another user',
+      (d) => {
+        d.database
+          .prepare(
+            `INSERT INTO users (id, tenant_id, status, created_at, updated_at)
+             VALUES ('user-2', 'org_a', 'active', 1000, 1000)`,
+          )
+          .run()
+      },
+      (d) => {
+        d.database.prepare(`UPDATE users SET primary_email_id = NULL WHERE id = 'user-1'`).run()
+        d.database.prepare(`UPDATE user_emails SET user_id = 'user-2' WHERE id = 'email-1'`).run()
+      },
+    ],
+    [
+      'the Email is removed',
+      () => undefined,
+      (d) => {
+        d.database.prepare(`UPDATE users SET primary_email_id = NULL WHERE id = 'user-1'`).run()
+        d.database.prepare(`DELETE FROM user_emails WHERE id = 'email-1'`).run()
+      },
+    ],
+  ]
+
+  // Administrator and sign-up senders reject; the public forgot-password sender skips opaquely.
+  it.each(changes)(
+    'rejects issuance when %s right before the insert',
+    async (_l, arrange, change) => {
+      arrange(d1)
+      beforeTokenInsert(() => change(d1))
+
+      await expect(issuePasswordResetToken(sendInput())).rejects.toMatchObject({
+        code: 'invalid_request',
+      })
+      expectNothingIssued()
+    },
+  )
+
+  it.each(changes)(
+    'skips the public send when %s right before the insert',
+    async (_l, arrange, change) => {
+      arrange(d1)
+      beforeTokenInsert(() => change(d1))
+
+      await expect(queuePasswordResetEmail(sendInput())).resolves.toEqual({
+        ok: false,
+        error: 'recipient_not_found',
+      })
+      expectNothingIssued()
+    },
+  )
+
+  function expectNothingIssued(): void {
+    expect(tokenRows(d1)).toEqual([{ token_hash: 'old-hash', consumed_at: null }])
+    expect(auditSend).not.toHaveBeenCalled()
+    expect(emailSend).not.toHaveBeenCalled()
+  }
 })
