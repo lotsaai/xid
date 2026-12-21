@@ -419,8 +419,14 @@ default signing source for `xid.dev`.
     introspectable and revocable online. While a PQ token can still be presented, do not retire PQ
     keys early, do not downgrade a PQ resource server, and do not deploy a Core build without the
     PQ lane. Only after the drain set PQ rows to `retired`
-    (`UPDATE ... SET status = 'retired' WHERE alg = 'ML-DSA-65'`), and only then run older code,
-    because older code does not filter by lane in its activation endpoint
+    (`UPDATE ... SET status = 'retired' WHERE alg = 'ML-DSA-65'`)
+  - Prefer the PQ-aware build with PQ issuance paused over any rollback to pre-PQ code. A Core build
+    without the PQ lane stays forbidden even after the drain: it never reads the resource server
+    `signing_alg`, so it would silently issue ES256 to every audience that requires ML-DSA-65, and
+    its activation endpoint does not filter by lane. Run one only after the drain and the PQ rows
+    retired, and only while classical issuance to every PQ-required audience is blocked by a
+    control that build enforces itself. The paused PQ settings and `signing_alg = 'ML-DSA-65'` do
+    not count, because that build ignores them
 
 ### 7.2 Protocol-layer security (RFC 9700 / OWASP ASVS 10)
 
