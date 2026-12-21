@@ -42,6 +42,8 @@ export type IdTokenClaims = StandardClaims & {
   at_hash?: string
   c_hash?: string
   azp?: string
+  // The issuer and instance keys are shared by every Tenant of an instance; consumers bind with this.
+  tenant_id?: string
   sid?: string
   act?: ActClaim
   email?: string

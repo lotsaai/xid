@@ -94,6 +94,7 @@ export function buildIdTokenClaims(input: {
     iat: input.now,
     jti: crypto.randomUUID(),
     azp: input.clientId,
+    tenant_id: input.ctx.tenantId,
   }
   applyAuthClaims(claims, input.authContext)
   if (input.atHash !== undefined) claims.at_hash = input.atHash
