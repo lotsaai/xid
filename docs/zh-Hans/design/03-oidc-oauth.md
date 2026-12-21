@@ -1,4 +1,4 @@
-<!-- xid-translation source=docs/design/03-oidc-oauth.md source-commit=5d55b0c source-blob=20cad152950093cc6c2998db95cf3b0edb3a0a30 -->
+<!-- xid-translation source=docs/design/03-oidc-oauth.md source-commit=5d55b0c source-blob=d2ae56508a0579c704c58c44f25a6cf8d5731b66 -->
 
 > Translation of `docs/design/03-oidc-oauth.md` at commit `5d55b0c`. The English version is authoritative.
 > 本文是 [`docs/design/03-oidc-oauth.md`](../../design/03-oidc-oauth.md) 的中文翻译,英文版为准。两版不一致时以英文版为准。
@@ -526,7 +526,9 @@ function revokeFamily(familyId, tenantId):
 - **轮换 CAS**:`UPDATE refresh_tokens SET revoked_at = now WHERE token_hash = ? AND revoked_at IS NULL`。受影响行数为 0 = 旧 token 已被并发请求轮换(双花)-> `revokeFamily` + `400 invalid_grant`;为 1 才继续插入 successor。
 - **family 栅栏**:successor 用 `INSERT ... SELECT ... WHERE NOT EXISTS(同 tenant 同 family 存在 family_revoked_at IS NOT NULL)` 写入。`revokeFamily` 先标记整个 family 的 `family_revoked_at`,因此旧 token CAS 成功后若另一请求发现重放,本次 successor 写入被栅栏拒绝。
 - **`revokeFamily` 连锁撤销**:`UPDATE refresh_tokens SET revoked_at = now, family_revoked_at = now WHERE tenant_id = ? AND family_id = ? AND family_revoked_at IS NULL`。必须同时标记已撤销的祖先行,否则后到的重放请求看不到 family 栅栏。
-- **撤销传播**:family 撤销同时把该 family 关联的 access token 写入 `access_token_revocations`;显式 `/revoke` access token 时把本 issuer 已验签 JWT 的 `jti` 写入 `access_token_revocations`,`/userinfo` 与 `/introspect` 按 `tenant_id + jti` 拒绝,记录到 `expires_at` 后由清理任务回收。
+- **撤销传播**:family 撤销同时把该 family 关联的 access token 写入 `access_token_revocations`;显式 `/revoke` access token 时把本 issuer 已验签 JWT 的 `jti` 写入 `access_token_revocations`,`/userinfo` 与 `/introspect` 按 `tenant_id + jti` 拒绝。每个写入方都把该行的 `expires_at` 存为 token 的 `exp`(毫秒),即 `access_token_issuances` 已记录的值。两条通道都按整秒比较,在 `floor(now / 1000) <= exp + 60` 时继续接受 token,一直到第 `exp + 60` 秒的最后一毫秒。因此每小时清理只在 `now >= expires_at + 61000`(60 秒容差加上最后被接受的那一整秒)时才删除该行,只要任一通道仍会接受,已撤销的 token 就不会重新读作 active。保留期从不改变哪些 token 能通过验证。同一 token 的所有者并发调用 `/revoke` 时以 `ON CONFLICT (tenant_id, jti) DO NOTHING` 写入:只存一行,每个调用方都得到同样的 `200`;其他存储故障仍为 `server_error`。
+- **在线校验 ML-DSA-65 access token**:`/introspect` 和 `/revoke` 也接受可选的 ML-DSA-65 `client_credentials` access token(见 00 章 7.1)。protected header 只选择通道:`alg = 'ML-DSA-65'` 选择 PQ 通道,其 header 只能携带 `alg`、`kid` 和 access token `typ`(`at+jwt` 或 `application/at+jwt`)。`kid` 必须指向 TenantContext 中状态恰为 `active` 或 `retiring` 的 PQ 密钥;`next` 密钥、已 retire 的密钥或 classical kid 都不被接受,classical header 也永远不会用到 PQ 密钥。验证只把公开的 AKP 密钥导入原生 Web Crypto ML-DSA-65;不通过网络获取密钥,也不加载私钥。签名验证通过后,PQ 通道要求已签名的 `iss` 等于 Tenant issuer,`tenant_id` 等于该 Tenant(没有旧 token 豁免),`exp`、`iat` 和 `nbf` 为有限数值且在 60 秒容差内,字符串 `client_id` 等于 `sub`(machine token),以及字符串 `jti`。任何失败都与未知 token 一样返回 `active: false`(内省)或空的 `200`(撤销),且不回落到另一条通道。验证不查询签发 opt-in,因此暂停签发(tenant、client 或 resource server)不会停止对已签发 token 的内省或撤销。classical 通道不变:`/introspect` 仍接受没有 `tenant_id` 的 classical token,并拒绝显式的外租户 `tenant_id`;`/revoke` 现在同样忽略显式的外租户 `tenant_id`。内省仍只限受信任的 first-party client,撤销只限 token `client_id` 指向的 client。PQ 验证方或 denylist 存储不可用时,`/revoke` 返回 `server_error`,而不是报告一次并未发生的撤销;`/introspect` 报告 `active: false`。
+- **离线验证不等于撤销**:离线用 JWKS 验证 access token 的 resource server(classical 或 ML-DSA-65,包括独立的 PQ 验证方)永远看不到 `access_token_revocations`。被撤销的 token 在其 `exp` 之前仍能离线验证通过;只有 `/introspect` 会立即反映撤销。需要即时撤销的 resource server 必须调用内省,或者缩短 access token 生命周期。
 
 ### 11.4 idle / absolute timeout 更新策略
 
