@@ -257,7 +257,8 @@ detail goes to the audit log):
 - Live strength checking (zxcvbn)
 - Breach detection through the HIBP k-anonymity API (send the first 5 characters of the SHA-1 hash)
 - Hashing: Argon2id (primary), bcrypt cost=12 (migration compatibility)
-- Password reset: HMAC-signed single-use token, valid for 15 minutes
+- Password reset: single-use JWT signed with the instance's active ML-DSA-65 key, valid for 15
+  minutes (chapter 10, "One-time links and logout")
 - Password history: the most recent N hashes (5 by default), with reuse rejected
 - Pepper mechanism (a server-side secret, separate from the salt)
 - Brute-force lockout (per account and per IP)
@@ -638,7 +639,8 @@ audited as `connection.unlinked`. Step-up for this deletion is not implemented.
 
 ### Design decisions
 
-- The magic link is an instance-key-signed JWT (`sub`/`exp`/`jti`); the server stores only
+- The magic link is a JWT (`sub`/`exp`/`jti`) signed with the instance's active ML-DSA-65 key
+  (chapter 10, "One-time links and logout"); the server stores only
   `SHA-256(jti)` so it can be invalidated without persisting the plaintext JWT
 - Transactional Email carries the magic-link token in the Hosted UI URL fragment. The browser
   scrubs that fragment before rendering and does not submit the token until the user presses the
@@ -700,7 +702,7 @@ short lifetimes.
   Email allow/deny rules and Magic Link availability are checked before send, then the method and
   `forceSso` policy are checked again before proof creates or reuses an identity. The target
   Organization's MFA policy, not an Instance-root fallback, determines the issued session status.
-- The message carries an instance-key-signed JWT with
+- The message carries a JWT signed with the instance's active ML-DSA-65 key (chapter 10) with
   `purpose = invitation_email_claim`, `tenant_id`, `sub = invitationId`, `jti`, and `email_hash`.
   It expires after 15 minutes and is single use. D1 stores only the claim record needed to consume
   that `jti`; neither a plaintext invitation token nor a recoverable copy is persisted.
@@ -1008,8 +1010,9 @@ credential. This section is the design contract. It is implemented in
   primary Email is verified. Tenant creation, active Organization switching, sign-out, Email
   verification and resend, and account-security operations are exempt. The Console opens the
   verification panel on this error; it never replays the rejected mutation automatically.
-- An Email verification token binds the exact normalized pending or current primary Email through a
-  signed `email_hash` claim. Consumption compares that claim with the current value and may update
+- An Email verification token is a JWT signed with the instance's active ML-DSA-65 key (chapter
+  10). It binds the exact normalized pending or current primary Email through a signed
+  `email_hash` claim. Consumption compares that claim with the current value and may update
   only the match. Verifying `pending_email` creates the verified primary Email inside the new
   Tenant, clears the pending value, converts a guest in place, revokes every guest session, and
   requires a fresh sign-in. The next token keeps the same `sub`.

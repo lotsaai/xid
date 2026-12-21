@@ -234,7 +234,9 @@ authorization code for it. Expired authorization codes are deleted by the hourly
 that never obtained a refresh token is notified only while its code is retained. Without an
 id_token_hint, sid and sub come from the signed-out session.
 
-The logout_token always contains sid (and also sub) and is signed with the same key as the ID token.
+The logout_token always contains sid (and also sub) and is signed with the same active ML-DSA-65
+key as the ID token. An id_token_hint counts only when it is an ML-DSA-65 ID token of this Tenant;
+an expired hint is allowed (chapter 10, "One-time links and logout").
 The ID token also carries sid: authorization code and refresh records are linked to the hosted session
 through the `session_id` column (chapter 08 sections 15.1 and 15.4), and sid is written during code
 exchange and refresh rotation. `check_session` uses a separate session_state mechanism (see 1.2).

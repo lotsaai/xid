@@ -105,3 +105,30 @@ The `subject_token` and `actor_token` of `urn:ietf:params:oauth:grant-type:token
 - **Revocation**: the `jti` of an access token is not in `access_token_revocations`. A denylist read failure returns `server_error`.
 
 A failed check returns `400 invalid_grant`. A verifier failure returns `server_error`. Client gates, scope narrowing, resource checks, active-user checks and issued-token shapes are unchanged.
+
+## One-time links and logout
+
+XID signs every one-time link credential and every logout token with the TenantContext's `active` ML-DSA-65 key. It accepts them, and `id_token_hint`, only through the ML-DSA-65 verifier. This covers:
+
+- Password reset and first-password setup links, from every sender: forgot password, the account portal, the Management API and the Console, and the setup link returned after Email verification. Redemption is `POST /auth/password/reset`.
+- Email verification links.
+- Invitation Email claim links.
+- Magic links.
+- Back-channel `logout_token` and the `id_token_hint` of `/end_session`.
+
+Issuance loads the signer before it signs or stores the token. With no `active` ML-DSA-65 key, or a runtime that cannot import it, issuance returns 503 `temporarily_unavailable`. It signs nothing, persists no token row and queues no Email. A back-channel delivery without a signer is recorded as a failed delivery, like any other delivery failure. There is no classical fallback.
+
+Link tokens carry a protected header of exactly `alg: "ML-DSA-65"`, the active `kid` and `typ: "xid-link+jwt"`. The explicit type keeps a link token from being read as an ID or access token, and the reverse (RFC 8725 3.11). `logout_token` keeps `typ: "logout+jwt"` (OIDC Back-Channel Logout 2.4). Claims and storage are unchanged: `purpose`, `tenant_id`, `iss`, `sub`, `jti`, `iat`, `exp`, the bound Email hash or row, client and continuation context, the 15-minute lifetime, the stored hash, single-use consumption and the atomic writes that consume a token. A reset link is still bound to its recipient row, and its redemption still applies the recovery eligibility and cutoff checks of section 2 of chapter 01.
+
+A link token verifies only when all of these hold:
+
+- The header holds only `alg`, `kid` and `typ`, `typ` is `xid-link+jwt`, and `kid` names a TenantContext ML-DSA-65 key that is `active` or `retiring`. The public AKP key verifies the signature natively. Classical keys are never read.
+- `iss` equals the Tenant issuer and `tenant_id` equals the Tenant.
+- `exp` is a finite number and `now <= exp + 60`. `iat`, and `nbf` when present, are finite numbers no more than 60 seconds in the future.
+- The purpose-specific claim checks of each flow pass, as before.
+
+A token past `exp` with a valid signature keeps its existing expired error (`token_expired` or `magic_link_expired`). Every other failure, including a genuine ES256 signature by a classical key still stored for the instance, is the flow's existing invalid error. A local verifier failure is `server_error`, never an invalid or expired link.
+
+`/end_session` accepts an `id_token_hint` only when it passes the ID token check of section "Token exchange verification" without its `exp` check: RP-initiated logout allows an expired hint. A classical hint is treated as no hint, so logout requires the confirming `POST`. `logout_token` claims (`iss`, `aud`, `iat`, `exp`, `jti`, `events`, `sub`, `sid`) are unchanged.
+
+Link sizes: an ML-DSA-65 signature is 3,309 bytes, 4,412 base64url characters. Measured with representative identifiers and the longest continuation context, link tokens are 4,925 to 5,205 characters and the Hosted UI links that carry them 4,988 to 5,259. A `logout_token` is about 4,900 characters. Links carry the token only in the URL fragment, so it never reaches a server request line or access log. No XID route caps these tokens below that size, and the Hosted UI reads them from the fragment into memory and `sessionStorage` unchanged. A GET `/end_session` with an ML-DSA-65 `id_token_hint` stays below Cloudflare's 16 KB URL limit. RPs that build longer logout URLs should use POST.
