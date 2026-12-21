@@ -8,7 +8,7 @@
 
 import { describe, it, expect, vi } from 'vitest'
 import { Hono } from 'hono'
-import { envelopeDecrypt, loadSigningKey } from '@xid-kit/crypto'
+import { envelopeDecrypt, loadMlDsaSigningKey } from '@xid-kit/crypto'
 import {
   resolveInstanceLogin,
   resolveTenantContext,
@@ -144,7 +144,8 @@ function makeStatefulD1(store: Store, options: { failBatchAtOnce?: number } = {}
           return !keys.some(
             (key) =>
               key['instance_id'] === instance['id'] &&
-              ['active', 'next', 'retiring'].includes(String(key['status'])),
+              key['alg'] === 'ML-DSA-65' &&
+              key['status'] === 'active',
           )
         })
         .map((instance) => ({ instance_id: instance['id'] }))
@@ -400,7 +401,7 @@ describe('bootstrap idempotency + gating', () => {
     expect(result.defaultOrgId).toBe(result.orgId)
     expect(result.tenantId).toBe(result.orgId)
     expect(result.issuer).toBe('https://xid.test')
-    expect(result.kid.startsWith('key_')).toBe(true)
+    expect(result.kid.startsWith('pq_')).toBe(true)
 
     // 实体落库:root org 不带席位上限,也不写任何配额行。
     expect(store['instances']).toHaveLength(1)
@@ -408,6 +409,16 @@ describe('bootstrap idempotency + gating', () => {
     expect(store['organizations']?.[0]?.['seat_limit']).toBeNull()
     expect(store['organization_quotas'] ?? []).toEqual([])
     expect(store['instance_signing_keys']).toHaveLength(1)
+    expect(store['instance_signing_keys']?.[0]).toMatchObject({
+      kid: result.kid,
+      alg: 'ML-DSA-65',
+      status: 'active',
+    })
+    expect(JSON.parse(String(store['instance_signing_keys']?.[0]?.['public_key_jwk']))).toEqual({
+      kty: 'AKP',
+      alg: 'ML-DSA-65',
+      pub: expect.any(String),
+    })
     expect(store['users']).toHaveLength(1)
     expect(store['user_emails']).toHaveLength(1)
     expect(store['memberships']).toHaveLength(1)
@@ -587,6 +598,33 @@ describe('bootstrap idempotency + gating', () => {
     expect(store['instances']).toHaveLength(1)
   })
 
+  it('runtime without native ML-DSA-65 -> 503 with no rows and no classical fallback', async () => {
+    const store: Store = {}
+    const env = makeEnv({ DB: makeStatefulD1(store), KEK: makeKekB64() })
+    const generateKey = crypto.subtle.generateKey.bind(crypto.subtle)
+    const spy = vi.spyOn(crypto.subtle, 'generateKey').mockImplementation(((
+      algorithm: AlgorithmIdentifier,
+      extractable: boolean,
+      usages: KeyUsage[],
+    ) => {
+      const name = typeof algorithm === 'string' ? algorithm : algorithm.name
+      if (name === 'ML-DSA-65') {
+        return Promise.reject(new DOMException('unsupported', 'NotSupportedError'))
+      }
+      return generateKey(algorithm as never, extractable, usages)
+    }) as typeof crypto.subtle.generateKey)
+    try {
+      const res = await callBootstrap(makeBootstrapApp(), env, { primaryDomain: 'xid.test' })
+      expect(res.status).toBe(503)
+      expect(((await res.json()) as { code: string }).code).toBe('temporarily_unavailable')
+      expect(spy.mock.calls.map(([algorithm]) => algorithm)).toEqual([{ name: 'ML-DSA-65' }])
+    } finally {
+      spy.mockRestore()
+    }
+    expect(store['instances'] ?? []).toEqual([])
+    expect(store['instance_signing_keys'] ?? []).toEqual([])
+  })
+
   it('缺失 adminEmail -> 400 validation_failed,不创建任何实体', async () => {
     const store: Store = {}
     const env = makeEnv({ DB: makeStatefulD1(store), KEK: makeKekB64() })
@@ -653,7 +691,7 @@ describe('bootstrap repair', () => {
     expect(((await wrong.json()) as { code: string }).code).toBe('unauthorized')
   })
 
-  it('只为缺失 active signing key 的 instance 补齐 key', async () => {
+  it('只为缺失 active ML-DSA-65 signing key 的 instance 补齐 key', async () => {
     const store: Store = {
       instances: [
         { id: 'inst_missing', status: 'active' },
@@ -677,9 +715,17 @@ describe('bootstrap repair', () => {
       ],
       instance_signing_keys: [
         {
+          id: 'sk_classical',
+          instance_id: 'inst_missing',
+          kid: 'key_classical',
+          alg: 'ES256',
+          status: 'active',
+        },
+        {
           id: 'sk_existing',
           instance_id: 'inst_ready',
-          kid: 'key_existing',
+          kid: 'pq_existing',
+          alg: 'ML-DSA-65',
           status: 'active',
         },
       ],
@@ -703,11 +749,14 @@ describe('bootstrap repair', () => {
     }
     expect(body.repaired).toHaveLength(1)
     expect(body.repaired[0]?.instanceId).toBe('inst_missing')
-    expect(body.repaired[0]?.kid.startsWith('key_')).toBe(true)
+    expect(body.repaired[0]?.kid.startsWith('pq_')).toBe(true)
     const missingKeys = store['instance_signing_keys']?.filter(
       (row) => row['instance_id'] === 'inst_missing',
     )
-    expect(missingKeys).toHaveLength(1)
+    expect(missingKeys?.map((row) => [row['alg'], row['status']])).toEqual([
+      ['ES256', 'active'],
+      ['ML-DSA-65', 'active'],
+    ])
     expect(
       store['instance_signing_keys']?.filter((row) => row['instance_id'] === 'inst_ready'),
     ).toHaveLength(1)
@@ -720,7 +769,8 @@ describe('bootstrap repair', () => {
         {
           id: 'sk_existing',
           instance_id: 'inst_ready',
-          kid: 'key_existing',
+          kid: 'pq_existing',
+          alg: 'ML-DSA-65',
           status: 'active',
         },
       ],
@@ -781,21 +831,21 @@ describe('signing key envelope encryption round-trip', () => {
     expect(Object.keys(keyRow)).not.toContain('private_key_pkcs8')
 
     const kekRaw = base64ToBytes(kekB64)
-    const enc: EnvelopeEncryptedKey = {
+    const enc: Omit<EnvelopeEncryptedKey, 'alg'> = {
       iv: toBytes(keyRow['private_key_iv']),
       ciphertext: toBytes(keyRow['private_key_ciphertext']),
       tag: toBytes(keyRow['private_key_tag']),
       kekVersion: Number(keyRow['kek_version']),
       kid: String(keyRow['kid']),
-      alg: 'ES256',
     }
-    // KEK 解密得到 PKCS8 明文(非空),且可载入为不可导出签名 key。
+    // KEK 解密得到 PKCS8 明文(非空),且可载入为不可导出 ML-DSA-65 签名 key。
     const pkcs8 = await envelopeDecrypt(enc, kekRaw)
     expect(pkcs8.byteLength).toBeGreaterThan(0)
-    const signingKey = await loadSigningKey(enc, kekRaw)
+    const signingKey = await loadMlDsaSigningKey(enc, kekRaw)
+    if (!signingKey.ok) throw new Error('ML-DSA-65 unsupported')
     const sig = await crypto.subtle.sign(
-      { name: 'ECDSA', hash: 'SHA-256' },
-      signingKey,
+      { name: 'ML-DSA-65' },
+      signingKey.value,
       new TextEncoder().encode('payload'),
     )
     expect(sig.byteLength).toBeGreaterThan(0)
@@ -867,8 +917,10 @@ describe('post-bootstrap tenant resolution', () => {
     expect(resolved.value.issuer).toBe('https://xid.test')
     expect(resolved.value.rpId).toBe('default.xid.test')
     const instanceKid = store['instance_signing_keys']?.[0]?.['kid']
-    expect(resolved.value.signingKeys.activeKid).toBe(instanceKid)
-    expect(resolved.value.signingKeys.keys).toHaveLength(1)
+    expect(resolved.value.signingKeys.keys).toHaveLength(0)
+    expect(resolved.value.pqSigningKeys?.map((k) => [k.kid, k.status])).toEqual([
+      [instanceKid, 'active'],
+    ])
 
     // discovery:基于解析出的 issuer 输出端点。
     const discApp = makeApp(resolved.value, registerDiscoveryRoutes)
@@ -877,15 +929,17 @@ describe('post-bootstrap tenant resolution', () => {
     const meta = (await disc.json()) as Record<string, unknown>
     expect(meta['issuer']).toBe('https://xid.test')
     expect(meta['jwks_uri']).toBe('https://xid.test/jwks')
+    expect(meta['id_token_signing_alg_values_supported']).toEqual(['ML-DSA-65'])
 
-    // jwks:输出 active kid 公钥(不含私钥参数 d)。
+    // jwks:只输出 active ML-DSA-65 AKP 公钥(不含私钥参数)。
     const jwksApp = makeApp(resolved.value, registerJwksRoutes)
     const jwksRes = await jwksApp.request(`https://${HOST}/jwks`, {}, env)
     expect(jwksRes.status).toBe(200)
     const jwks = (await jwksRes.json()) as { keys: Record<string, unknown>[] }
     expect(jwks.keys).toHaveLength(1)
-    expect(jwks.keys[0]?.['kid']).toBe(result.kid)
+    expect(jwks.keys[0]).toMatchObject({ kid: result.kid, kty: 'AKP', alg: 'ML-DSA-65' })
     expect(jwks.keys[0]?.['d']).toBeUndefined()
+    expect(jwks.keys[0]?.['priv']).toBeUndefined()
   })
 
   it('resolveTenantContext maps root domain to instance entry context, not fixed default tenant', async () => {
@@ -974,9 +1028,9 @@ describe('post-bootstrap tenant resolution', () => {
     expect(resolved.value.tenant.issuer).toBe('https://xid.test')
     expect(resolved.value.tenant.rpId).toBe('default.xid.test')
     expect(resolved.value.tenant.hostedAuthOrigin).toBe('https://xid.test')
-    expect(resolved.value.tenant.signingKeys.activeKid).toBe(
+    expect(resolved.value.tenant.pqSigningKeys?.map((k) => k.kid)).toEqual([
       store['instance_signing_keys']?.[0]?.['kid'],
-    )
+    ])
   })
 
   it('resolveInstanceLogin maps business user email to default org', async () => {
