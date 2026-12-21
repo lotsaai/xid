@@ -189,6 +189,7 @@ describe('reset link email row binding', () => {
         userId: 'user-1',
         boundEmail: { id: 'email-1', email: 'user@example.com' },
         password: { hash: '$new', pepperVersion: 1, reuseTag: 'tag-new' },
+        grantDefaultMembership: true,
       }),
     ).rejects.toMatchObject({ code: 'token_invalid' })
     expect(d1.database.prepare(`SELECT hash FROM passwords`).get()?.hash).toBe('$old')
