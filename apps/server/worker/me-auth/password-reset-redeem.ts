@@ -1,17 +1,19 @@
-// Atomic reset-token redemption: consume the token, write the new password (old hash to history)
-// and revoke old D1 credentials in one D1 batch. Every statement requires that the user is still
-// active and the recipient email bound at issuance is still attached to that user/tenant; if any of
-// this changes concurrently after the precheck, the whole batch is a no-op (token unconsumed,
-// password unchanged, credentials kept). A mid-batch failure rolls back the whole D1 transaction. A
-// password written concurrently after the precheck is also moved to history before it is replaced.
-// A successful redemption also consumes the user's other unused reset links. SessionDO revoke-all
-// runs afterwards: session reads check both D1 status and the DO, so if the DO call fails the old
-// sessions are already cut off in D1.
+// Atomic reset-token redemption: consume the token, apply the Email proof and the initial default
+// membership, write the new password (old hash to history) and revoke old D1 credentials in one D1
+// batch. Every statement requires that the user is still active and the recipient email bound at
+// issuance is still attached to that user/tenant; if any of this changes concurrently after the
+// precheck, the whole batch is a no-op (token unconsumed, password unchanged, credentials kept,
+// nothing verified or granted). A mid-batch failure rolls back the whole D1 transaction. A password
+// written concurrently after the precheck is also moved to history before it is replaced. A
+// successful redemption also consumes the user's other unused reset links. SessionDO revoke-all runs
+// afterwards and is not atomic with D1: session reads check both D1 status and the DO, so if the DO
+// call fails the old sessions are already cut off in D1 and the committed proof stays in force.
 
 import { sha256Hex } from '@xid-kit/crypto'
 import { createTenantDb, schema } from '@xid-kit/db'
 import { and, eq } from 'drizzle-orm'
 import { AppError } from '../lib/errors'
+import { createPersistedId } from '../lib/persisted-id'
 import { sessionDoRevokeAll } from '../lib/session'
 import { userCredentialRevocationStatements } from '../lib/revoke-user-credentials'
 import type { TenantVar } from '../lib/types'
@@ -46,6 +48,8 @@ export type RedeemResetInput = {
   userId: string
   boundEmail: BoundResetEmail
   password: { hash: string; pepperVersion: number; reuseTag: string }
+  // False when the continuation intentionally skips the initial default membership.
+  grantDefaultMembership: boolean
   nowMs?: number
 }
 
@@ -104,6 +108,82 @@ function consumeStatements(
         WHERE tenant_id = ? AND token_hash = ? AND user_id = ? AND ${ctx.guard.sql}`,
     ).bind(ctx.now, tenantId, input.tokenHash, input.userId, ...ctx.guard.binds),
   ]
+}
+
+// Reset delivery proves control of the bound address. Both statements run before the password
+// writes, so "no password yet" is read from the pre-redemption snapshot. Zero changed rows is a valid
+// outcome (already verified, no longer primary, existing password or membership).
+function emailProofStatements(
+  env: Env,
+  tenantId: string,
+  input: RedeemResetInput,
+  ctx: { guard: Guard; now: number },
+): D1PreparedStatement[] {
+  const { guard, now } = ctx
+  const { userId, boundEmail } = input
+  const statements = [
+    env.DB.prepare(
+      `UPDATE user_emails
+          SET verified = 1, verification_status = 'verified', verified_at = ?, updated_at = ?
+        WHERE tenant_id = ? AND id = ? AND user_id = ? AND email = ?
+          AND (verified = 0 OR verification_status != 'verified')
+          AND EXISTS (
+            SELECT 1 FROM users WHERE tenant_id = ? AND id = ? AND primary_email_id = ?
+          )
+          AND ${guard.sql}`,
+    ).bind(
+      now,
+      now,
+      tenantId,
+      boundEmail.id,
+      userId,
+      boundEmail.email,
+      tenantId,
+      userId,
+      boundEmail.id,
+      ...guard.binds,
+    ),
+  ]
+  if (!input.grantDefaultMembership) return statements
+  statements.push(
+    env.DB.prepare(
+      `INSERT INTO memberships (
+         id, tenant_id, org_id, user_id, role, membership_type, status, is_managed, joined_at,
+         created_at, updated_at
+       ) SELECT ?, ?, ?, ?, 'member', 'member', 'active', 0, ?, ?, ?
+        WHERE ${guard.sql}
+          AND EXISTS (
+            SELECT 1 FROM users
+             WHERE tenant_id = ? AND id = ? AND primary_email_id = ?
+               AND provisioned_by = 'hosted_password'
+          )
+          AND EXISTS (
+            SELECT 1 FROM user_emails
+             WHERE tenant_id = ? AND id = ? AND user_id = ?
+               AND verified = 1 AND verification_status = 'verified'
+          )
+          AND NOT EXISTS (SELECT 1 FROM passwords WHERE tenant_id = ? AND user_id = ?)
+       ON CONFLICT DO NOTHING`,
+    ).bind(
+      createPersistedId('membership'),
+      tenantId,
+      tenantId,
+      userId,
+      now,
+      now,
+      now,
+      ...guard.binds,
+      tenantId,
+      userId,
+      boundEmail.id,
+      tenantId,
+      boundEmail.id,
+      userId,
+      tenantId,
+      userId,
+    ),
+  )
+  return statements
 }
 
 function passwordStatements(
@@ -172,7 +252,9 @@ export async function redeemResetToken(
   const now = input.nowMs ?? Date.now()
   const tenantId = tenant.tenantId
   const guard = redeemablePrecondition(tenantId, input, now)
+  const proof = emailProofStatements(env, tenantId, input, { guard, now })
   const statements = [
+    ...proof,
     ...passwordStatements(env, tenantId, input, { guard, now }),
     ...userCredentialRevocationStatements(env, tenant, input.userId, { nowMs: now, guard }),
     ...consumeStatements(env, tenantId, input, { guard, now }),
@@ -180,5 +262,5 @@ export async function redeemResetToken(
   const results = await env.DB.batch(statements)
   if (changes(results[statements.length - 1]) !== 1) throw new AppError('token_invalid')
   await sessionDoRevokeAll(env, input.userId)
-  return { hadPassword: changes(results[0]) > 0 }
+  return { hadPassword: changes(results[proof.length]) > 0 }
 }

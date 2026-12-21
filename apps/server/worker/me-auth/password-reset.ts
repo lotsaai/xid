@@ -3,14 +3,14 @@
 //   重置链接自带租户 hint。续跑上下文(client_id / continue / intent)写进 token 签名 claim。
 // reset-password: verify signature -> length/HIBP/history -> user still active
 //   -> recipient email still bound and allowed by policy
-//   -> atomic batch (single-use consume + password write + revoke old D1 credentials)
-//   -> SessionDO revoke-all -> mark the proven primary email verified
+//   -> atomic D1 batch (single-use consume + Email proof + initial default membership + password
+//      write + revoke old D1 credentials) -> SessionDO revoke-all
 //   -> issue a new session and return redirectUrl from the resume context.
 
 import { sha256Hex } from '@xid-kit/crypto'
 import { createTenantDb, schema } from '@xid-kit/db'
 import { defaultLandingPathFor } from '@xid-kit/types'
-import { and, eq } from 'drizzle-orm'
+import { eq } from 'drizzle-orm'
 import type { Context } from 'hono'
 import * as v from 'valibot'
 import { resolveHostedAuthFlow } from '../../shared/hosted-auth-continuation'
@@ -33,7 +33,6 @@ import { postAuthRedirectPath, resolvePostAuthMfaGate } from '../lib/mfa-session
 import { shouldSkipDefaultMembership } from './passwordless-users'
 import { sendPasswordResetEmail, type ResetFlow } from './password-reset-token'
 import { redeemResetToken, resolveBoundResetEmail } from './password-reset-redeem'
-import type { BoundResetEmail } from './password-reset-redeem'
 
 const nullableString = v.optional(v.nullable(v.string()))
 const forgotBodySchema = v.object({
@@ -140,55 +139,6 @@ async function assertResetTokenRedeemable(
   if (row.expiresAt.getTime() <= Date.now()) throw new AppError('token_expired')
 }
 
-// 重置链接送达即证明邮箱控制权:主邮箱仍未验证时标为已验证;hosted_password 首次设密时补默认 membership,
-// 与邮箱验证仪式的结果一致,避免下次登录再被要求验证。
-async function applyEmailProof(opts: {
-  db: Db
-  tenant: TenantVar
-  userId: string
-  boundEmail: BoundResetEmail
-  hadPassword: boolean
-  flow: ResetFlow
-}): Promise<void> {
-  const { db, tenant, userId, boundEmail } = opts
-  const user = await db.users.findOne(eq(schema.users.id, userId))
-  // Only counts as proof if the row bound at redemption is still the primary email; the update is
-  // likewise conditioned on row id + user + address.
-  if (!user?.primaryEmailId || user.primaryEmailId !== boundEmail.id) return
-  const primary = await db.userEmails.findOne(
-    and(eq(schema.userEmails.id, boundEmail.id), eq(schema.userEmails.userId, userId)),
-  )
-  if (!primary || primary.email !== boundEmail.email) return
-  if (!primary.verified || primary.verificationStatus !== 'verified') {
-    await db.userEmails.update(
-      { verified: true, verificationStatus: 'verified', verifiedAt: new Date() },
-      and(
-        eq(schema.userEmails.id, boundEmail.id),
-        eq(schema.userEmails.userId, userId),
-        eq(schema.userEmails.email, boundEmail.email),
-      ),
-    )
-  }
-  const skipDefaultMembership = shouldSkipDefaultMembership({
-    redirectAfterLogin: opts.flow.continuePath,
-    intent: opts.flow.intent,
-  })
-  if (user.provisionedBy !== 'hosted_password' || opts.hadPassword || skipDefaultMembership) return
-  await db.memberships.insertManyIgnore([
-    {
-      id: createPersistedId('membership'),
-      tenantId: tenant.tenantId,
-      orgId: tenant.tenantId,
-      userId,
-      role: 'member',
-      membershipType: 'member',
-      status: 'active',
-      isManaged: false,
-      joinedAt: new Date(),
-    },
-  ])
-}
-
 function resetFlowFrom(tenant: TenantVar, context: ResetTokenContext): ResetFlow {
   const flow = resolveHostedAuthFlow({
     intent: context.intent,
@@ -257,10 +207,11 @@ export async function handleResetPassword(c: Context<XidHonoEnv>): Promise<Respo
       })
     }
     const newHash = await hashPassword(password, c.env.PEPPER)
-    // Consume the token, write the password and revoke all old sessions / access tokens / refresh
-    // families in one transaction, then SessionDO revoke-all; a reset implies old credentials may
-    // be compromised. Only then issue this session.
-    const { hadPassword } = await redeemResetToken(c.env, tenant, {
+    // Consume the token, apply the Email proof and initial membership, write the password and
+    // revoke all old sessions / access tokens / refresh families in one D1 transaction, then
+    // SessionDO revoke-all; a reset implies old credentials may be compromised. Only then issue
+    // this session.
+    await redeemResetToken(c.env, tenant, {
       tokenHash,
       userId: verified.userId,
       boundEmail,
@@ -269,14 +220,10 @@ export async function handleResetPassword(c: Context<XidHonoEnv>): Promise<Respo
         pepperVersion: newHash.pepperVersion,
         reuseTag: await passwordReuseTag(password, c.env.PEPPER),
       },
-    })
-    await applyEmailProof({
-      db,
-      tenant,
-      userId: verified.userId,
-      boundEmail,
-      hadPassword,
-      flow,
+      grantDefaultMembership: !shouldSkipDefaultMembership({
+        redirectAfterLogin: flow.continuePath,
+        intent: flow.intent,
+      }),
     })
 
     const returnPath = postAuthRedirectPath({

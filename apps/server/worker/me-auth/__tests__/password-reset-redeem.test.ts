@@ -1,7 +1,7 @@
-// redeemResetToken atomicity on SQLite D1 with the real migrated schema: consume + password write +
-// old-credential revocation commit in one transaction. Concurrent redemptions have one winner;
-// email/user changes after the precheck, a mid-batch failure, and cross-tenant attempts write
-// nothing.
+// redeemResetToken atomicity on SQLite D1 with the real migrated schema: consume + Email proof +
+// initial default membership + password write + old-credential revocation commit in one
+// transaction. Concurrent redemptions have one winner; email/user changes after the precheck, a
+// mid-batch failure, and cross-tenant attempts write nothing.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createBillingDatabase } from '../../billing/__tests__/sqlite-d1'
@@ -56,6 +56,7 @@ function input(overrides: Partial<RedeemResetInput> = {}): RedeemResetInput {
     userId: 'user-1',
     boundEmail: { id: 'email-1', email: 'user@example.com' },
     password: { hash: '$new', pepperVersion: 1, reuseTag: 'tag-new' },
+    grantDefaultMembership: true,
     nowMs: NOW,
     ...overrides,
   }
@@ -70,6 +71,45 @@ function snapshot(d1: SqliteD1) {
     history: db.prepare(`SELECT hash FROM password_history WHERE user_id = 'user-1'`).all(),
     sessionStatus: db.prepare(`SELECT status FROM sessions WHERE id = 'sess-old'`).get()?.status,
   }
+}
+
+// A hosted_password sign-up whose unverified primary Email received the first-password link.
+function seedProofCandidate(d1: SqliteD1) {
+  seed(d1, { withPassword: false })
+  d1.database
+    .prepare(
+      `UPDATE users SET primary_email_id = 'email-1', provisioned_by = 'hosted_password'
+        WHERE id = 'user-1'`,
+    )
+    .run()
+}
+
+function proofState(d1: SqliteD1) {
+  const db = d1.database
+  return {
+    email: db
+      .prepare(
+        `SELECT verified, verification_status, verified_at FROM user_emails WHERE id = 'email-1'`,
+      )
+      .get(),
+    memberships: db
+      .prepare(
+        `SELECT tenant_id, org_id, user_id, role, status FROM memberships ORDER BY tenant_id`,
+      )
+      .all(),
+  }
+}
+
+const PROVEN = {
+  email: { verified: 1, verification_status: 'verified', verified_at: NOW },
+  memberships: [
+    { tenant_id: 'org_a', org_id: 'org_a', user_id: 'user-1', role: 'member', status: 'active' },
+  ],
+}
+
+const UNPROVEN = {
+  email: { verified: 0, verification_status: 'unverified', verified_at: null },
+  memberships: [],
 }
 
 describe('redeemResetToken', () => {
@@ -261,6 +301,164 @@ describe('redeemResetToken', () => {
     expect(snapshot(d1)).toMatchObject({ consumedAt: NOW, hash: '$new', sessionStatus: 'revoked' })
     await expect(redeemResetToken(env, TENANT, input())).rejects.toMatchObject({
       code: 'token_invalid',
+    })
+  })
+
+  describe('Email proof and initial default membership', () => {
+    it('commits them with the redemption and keeps them when the SessionDO revoke fails', async () => {
+      seedProofCandidate(d1)
+      env = { ...env, SESSION_REVOCATION: sessionNs(500).ns } as Env
+
+      await expect(redeemResetToken(env, TENANT, input())).rejects.toMatchObject({
+        code: 'server_error',
+      })
+
+      expect(proofState(d1)).toEqual(PROVEN)
+      expect(snapshot(d1)).toMatchObject({
+        consumedAt: NOW,
+        hash: '$new',
+        sessionStatus: 'revoked',
+      })
+    })
+
+    it('a retry after the SessionDO failure is token_invalid and grants nothing twice', async () => {
+      seedProofCandidate(d1)
+      env = { ...env, SESSION_REVOCATION: sessionNs(500).ns } as Env
+      await expect(redeemResetToken(env, TENANT, input())).rejects.toMatchObject({
+        code: 'server_error',
+      })
+
+      await expect(redeemResetToken(env, TENANT, input({ nowMs: NOW + 1 }))).rejects.toMatchObject({
+        code: 'token_invalid',
+      })
+
+      expect(proofState(d1)).toEqual(PROVEN)
+    })
+
+    it('only the winning concurrent redemption applies them', async () => {
+      seedProofCandidate(d1)
+
+      const outcomes = await Promise.allSettled([
+        redeemResetToken(env, TENANT, input()),
+        redeemResetToken(env, TENANT, input({ nowMs: NOW + 1 })),
+      ])
+
+      expect(outcomes.map((outcome) => outcome.status)).toEqual(['fulfilled', 'rejected'])
+      expect(proofState(d1)).toEqual(PROVEN)
+    })
+
+    it('rolls them back with everything else when a later statement fails mid-batch', async () => {
+      seedProofCandidate(d1)
+      d1.failNext(/UPDATE refresh_tokens/)
+
+      await expect(redeemResetToken(env, TENANT, input())).rejects.toThrow('injected_d1_failure')
+
+      expect(proofState(d1)).toEqual(UNPROVEN)
+      expect(snapshot(d1)).toMatchObject({ consumedAt: null, hash: undefined })
+    })
+
+    it('rolls back the redemption when the membership insert itself fails', async () => {
+      seedProofCandidate(d1)
+      d1.failNext(/INSERT INTO memberships/)
+
+      await expect(redeemResetToken(env, TENANT, input())).rejects.toThrow('injected_d1_failure')
+
+      expect(proofState(d1)).toEqual(UNPROVEN)
+      expect(snapshot(d1)).toMatchObject({ consumedAt: null, hash: undefined })
+    })
+
+    it('resets the password but proves and grants nothing when the bound Email is no longer primary', async () => {
+      seedProofCandidate(d1)
+      d1.database
+        .prepare(
+          `INSERT INTO user_emails (id, tenant_id, user_id, email, created_at, updated_at)
+           VALUES ('email-2', 'org_a', 'user-1', 'other@example.com', 1000, 1000)`,
+        )
+        .run()
+      d1.database.prepare(`UPDATE users SET primary_email_id = 'email-2' WHERE id = 'user-1'`).run()
+
+      await expect(redeemResetToken(env, TENANT, input())).resolves.toEqual({ hadPassword: false })
+
+      expect(proofState(d1)).toEqual(UNPROVEN)
+      expect(snapshot(d1)).toMatchObject({ consumedAt: NOW, hash: '$new' })
+    })
+
+    it('writes nothing when the bound row address changed after issuance', async () => {
+      seedProofCandidate(d1)
+      d1.database
+        .prepare(`UPDATE user_emails SET email = 'changed@example.com' WHERE id = 'email-1'`)
+        .run()
+
+      await expect(redeemResetToken(env, TENANT, input())).rejects.toMatchObject({
+        code: 'token_invalid',
+      })
+
+      expect(proofState(d1)).toEqual(UNPROVEN)
+      expect(snapshot(d1)).toMatchObject({ consumedAt: null, hash: undefined })
+    })
+
+    it('verifies the Email but keeps the intentional membership skip', async () => {
+      seedProofCandidate(d1)
+
+      await redeemResetToken(env, TENANT, input({ grantDefaultMembership: false }))
+
+      expect(proofState(d1)).toEqual({ ...PROVEN, memberships: [] })
+    })
+
+    it('verifies the Email but grants no membership when a password already existed', async () => {
+      seedProofCandidate(d1)
+      d1.database
+        .prepare(
+          `INSERT INTO passwords (id, tenant_id, user_id, hash, pepper_version, reuse_tag, created_at, updated_at)
+           VALUES ('pw-1', 'org_a', 'user-1', '$old', 1, 'tag-old', 1000, 1000)`,
+        )
+        .run()
+
+      await expect(redeemResetToken(env, TENANT, input())).resolves.toEqual({ hadPassword: true })
+
+      expect(proofState(d1)).toEqual({ ...PROVEN, memberships: [] })
+    })
+
+    it('grants no membership to an account not provisioned by hosted password sign-up', async () => {
+      seedProofCandidate(d1)
+      d1.database.prepare(`UPDATE users SET provisioned_by = 'scim' WHERE id = 'user-1'`).run()
+
+      await redeemResetToken(env, TENANT, input())
+
+      expect(proofState(d1)).toEqual({ ...PROVEN, memberships: [] })
+    })
+
+    it('keeps an existing membership and an existing verification unchanged', async () => {
+      seedProofCandidate(d1)
+      d1.database
+        .prepare(
+          `UPDATE user_emails SET verified = 1, verification_status = 'verified', verified_at = 5
+            WHERE id = 'email-1'`,
+        )
+        .run()
+      d1.database
+        .prepare(
+          `INSERT INTO memberships (id, tenant_id, org_id, user_id, role, status, created_at, updated_at)
+           VALUES ('m-1', 'org_a', 'org_a', 'user-1', 'admin', 'active', 1000, 1000)`,
+        )
+        .run()
+
+      await expect(redeemResetToken(env, TENANT, input())).resolves.toEqual({ hadPassword: false })
+
+      expect(proofState(d1)).toEqual({
+        email: { verified: 1, verification_status: 'verified', verified_at: 5 },
+        memberships: [{ ...PROVEN.memberships[0], role: 'admin' }],
+      })
+    })
+
+    it('grants nothing in either tenant when redeemed from another tenant context', async () => {
+      seedProofCandidate(d1)
+
+      await expect(
+        redeemResetToken(env, { tenantId: 'org_b' } as TenantVar, input()),
+      ).rejects.toMatchObject({ code: 'token_invalid' })
+
+      expect(proofState(d1)).toEqual(UNPROVEN)
     })
   })
 })

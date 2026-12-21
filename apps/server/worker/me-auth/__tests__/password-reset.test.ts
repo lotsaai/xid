@@ -786,52 +786,54 @@ describe('POST /auth/reset-password', () => {
     expect(batch).not.toHaveBeenCalled()
   })
 
-  it('重置链接送达的主邮箱未验证 -> 标为已验证,hosted_password 首次设密补默认 membership', async () => {
-    vi.mocked(verifyResetToken).mockResolvedValue(validReset({ emailHash: 'hash-of-token' }))
-    const db = resetDb({
-      userId: 'user-1',
-      consumedAt: null,
-      expiresAt: new Date(Date.now() + 900000),
-    })
-    vi.mocked(db.passwords.findOne).mockResolvedValue(undefined)
-    vi.mocked(db.users.findOne).mockResolvedValue({
-      id: 'user-1',
-      status: 'active',
-      deletedAt: null,
-      primaryEmailId: 'email-1',
-      provisionedBy: 'hosted_password',
-    } as never)
-    const emailUpdate = vi.fn().mockResolvedValue([{ id: 'email-1' }])
-    const membershipInsert = vi.fn().mockResolvedValue([])
-    Object.assign(db, {
-      userEmails: {
-        findOne: vi.fn().mockResolvedValue({
-          id: 'email-1',
-          userId: 'user-1',
-          email: 'user@example.com',
-          verified: false,
-          verificationStatus: 'unverified',
-        }),
-        update: emailUpdate,
-      },
-      memberships: { ...db.memberships, insertManyIgnore: membershipInsert },
-    })
-    vi.mocked(createTenantDb).mockReturnValue(db)
+  it('Email proof and initial membership ride in the redemption batch, before the password write', async () => {
+    vi.mocked(verifyResetToken).mockResolvedValue(validReset())
+    vi.mocked(createTenantDb).mockReturnValue(
+      resetDb({ userId: 'user-1', consumedAt: null, expiresAt: new Date(Date.now() + 900000) }),
+    )
+    const { env, statements, batch } = resetEnv({}, { hadPassword: false })
     const app = makeApp(registerSessionAuthRoutes)
 
-    const res = await post(app, resetEnv({}, { hadPassword: false }).env, '/auth/reset-password', {
+    const res = await post(app, env, '/auth/reset-password', {
       token: 'valid.token',
       password: 'NewStrongPass1',
     })
 
     expect(res.status).toBe(200)
-    expect(emailUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({ verified: true, verificationStatus: 'verified' }),
-      expect.anything(),
+    expect(batch).toHaveBeenCalledOnce()
+    const sqls = statements.map((statement) => statement.sql)
+    const proof = sqls.findIndex((sql) => sql.includes('UPDATE user_emails'))
+    const membership = sqls.findIndex((sql) => sql.includes('INSERT INTO memberships'))
+    const password = sqls.findIndex((sql) => sql.includes('INSERT INTO password_history'))
+    expect(proof).toBeGreaterThanOrEqual(0)
+    expect(membership).toBeGreaterThan(proof)
+    expect(password).toBeGreaterThan(membership)
+    expect(sqls[proof]).toContain('primary_email_id = ?')
+    expect(sqls[membership]).toContain("provisioned_by = 'hosted_password'")
+    expect(statements[membership]?.binds).toEqual(
+      expect.arrayContaining(['tenant-1', 'user-1', 'email-1']),
     )
-    expect(membershipInsert).toHaveBeenCalledWith([
-      expect.objectContaining({ tenantId: 'tenant-1', orgId: 'tenant-1', userId: 'user-1' }),
-    ])
+  })
+
+  it('a continuation that skips default membership omits the membership statement', async () => {
+    vi.mocked(verifyResetToken).mockResolvedValue(
+      validReset({ continuePath: '/create-organization' }),
+    )
+    vi.mocked(createTenantDb).mockReturnValue(
+      resetDb({ userId: 'user-1', consumedAt: null, expiresAt: new Date(Date.now() + 900000) }),
+    )
+    const { env, statements } = resetEnv({}, { hadPassword: false })
+    const app = makeApp(registerSessionAuthRoutes)
+
+    const res = await post(app, env, '/auth/reset-password', {
+      token: 'valid.token',
+      password: 'NewStrongPass1',
+    })
+
+    expect(res.status).toBe(200)
+    const sqls = statements.map((statement) => statement.sql)
+    expect(sqls.some((sql) => sql.includes('UPDATE user_emails'))).toBe(true)
+    expect(sqls.some((sql) => sql.includes('INSERT INTO memberships'))).toBe(false)
   })
 
   it('Email proof continuation 为无密码用户设置首个密码并签发 session', async () => {
