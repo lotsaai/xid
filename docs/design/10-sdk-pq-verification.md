@@ -28,3 +28,23 @@ Java verifies access JWTs only. Require `at+jwt` or `application/at+jwt`, an exa
 Java keeps its existing Java 17 bytecode target. JWT verification requires a runtime provider exposing both ML-DSA-65 services; a missing provider fails closed. The offline suite needs an ML-DSA-capable JDK, such as JDK 25 or Temurin 21.0.13.1 with the backported provider. Go and Python remain pending: Voltaire's Go 1.24.2 has no standard ML-DSA-65 implementation and the SDK's pinned `golang-jwt/jwt/v5` is not cached. Python has `cryptography` 46.0.5 without the `mldsa` API; the SDK pins 50.x and its HTTP/test packages are absent. Revisit with a supported Go implementation and cached modules, or the Python SDK's pinned environment. Do not bridge through a subprocess or fall back to classical signatures.
 
 The prior TypeScript slice needs native Web Crypto ML-DSA-65 **and** RFC 9964 AKP JWK import. Node 24.24.0 is the local baseline, not a claim about the workspace's Node 22 minimum, CI's Node 24.15.0, browsers, Tauri WebViews or React Native/Hermes. PKCE support does not imply ML-DSA-65 support.
+
+## Fresh-install issuer acceptance
+
+`apps/server/tests/smoke/pq-identity.test.mjs` is the end-to-end gate for mandatory PQ identity. It runs Core on loopback in local workerd with fresh D1 and the smoke runner's synthetic secrets. The test never seeds signing keys, never signs XID tokens itself, and never substitutes a Node issuer. It passes only when all of these hold:
+
+- Bootstrap succeeds without ECC key material. Every provisioned `instance_signing_keys` row is ML-DSA-65, with exactly one active key.
+- Discovery advertises only ML-DSA-65 for issuer-signed ID tokens. The public JWKS publishes only AKP ML-DSA-65 keys.
+- A human `authorization_code` grant with PKCE S256 returns an ML-DSA-65 ID token (`JWT`) and access token (`at+jwt`). Both verify through the TypeScript SDK with keys read from the public JWKS. Nonce, issuer, audience, authorized-client and subject checks pass.
+- Refresh rotates the refresh token. The reissued ID and access tokens are ML-DSA-65 and verify the same way.
+- `client_credentials` for a resource without per-tenant, per-client or per-resource algorithm settings returns an ML-DSA-65 access token that verifies through the SDK.
+- A classical JWT that names the issuer's kid and copies valid claims is rejected by the SDK as `unsupported_alg` and by `/userinfo` with 401.
+
+The gate stays red until the issuer change lands. Do not weaken it to match current behavior.
+
+Run from the repository root with Node 24.24+ and current SDK builds:
+
+```sh
+pnpm --filter @xid-kit/core --filter @xid-kit/backend build
+node apps/server/scripts/run-l2-l3-smoke.mjs tests/smoke/pq-identity.test.mjs
+```
