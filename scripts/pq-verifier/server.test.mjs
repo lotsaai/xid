@@ -207,6 +207,8 @@ test('real API validates signature, OAuth claims, and explicit client-to-org bin
     { jti: undefined },
     { nbf: 99999999999 },
     { cnf: { jkt: 'sender-bound-key' } },
+    { cnf: { 'x5t#S256': 'client-certificate-thumbprint' } },
+    { cnf: null },
     { scope: `${scope} \n` },
   ])
     assert.equal((await call(mint(a, claims))).status, 401, JSON.stringify(claims))
@@ -242,6 +244,7 @@ test('structurally invalid tokens get 401 without issuer contact, even during an
     mint(a, { tenant_id: undefined }),
     mint(a, { exp: '99999999999' }),
     mint(a, { cnf: { jkt: 'sender-bound-key' } }),
+    mint(a, { cnf: { 'x5t#S256': 'client-certificate-thumbprint' } }),
   ]) {
     assert.equal((await call(token)).status, 401)
   }
