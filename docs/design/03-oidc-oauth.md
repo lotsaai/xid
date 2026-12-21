@@ -847,7 +847,9 @@ conditional UPDATE is a natural CAS):
   3.1 value: base64url without padding of the 32 digest bytes, decoded from the hex and never hashed
   again. A fingerprint that is not exactly 32 bytes of hex (colons allowed) fails `/token` with
   `server_error` and no token, never an unbound token. `/introspect` echoes that signed value
-  unchanged. DPoP `cnf.jkt` is unaffected.
+  unchanged; a signed `x5t#S256` that is not the canonical 43-character base64url of 32 bytes (for
+  example the hex text) is a binding this issuer never writes and reads `active: false`. DPoP
+  `cnf.jkt` is unaffected.
 - **Offline verification is not revocation**: a resource server that verifies an access token
   offline against JWKS (classical or ML-DSA-65, including the independent PQ verifier) never sees
   `access_token_revocations`. A revoked token keeps verifying offline until its `exp`; only
