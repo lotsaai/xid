@@ -1,4 +1,4 @@
-<!-- xid-translation source=docs/design/08-data-model.md source-commit=working-tree source-blob=4644b4466bc1586fbdf47db44baaf956408e8628 -->
+<!-- xid-translation source=docs/design/08-data-model.md source-commit=working-tree source-blob=0cf342287936d7442d2c20ac7eedb5e68de2abb8 -->
 
 > Translation of the current `docs/design/08-data-model.md`. The English version is authoritative.
 > 本文是 [`docs/design/08-data-model.md`](../../design/08-data-model.md) 的中文翻译,英文版为准。两版不一致时以英文版为准。
@@ -477,7 +477,7 @@ XID 表一致,无 FK;树一致性集中在 `packages/db/src/org-units.ts`。注�
 | access_token_format                 | text            | NOT NULL                                  | `'jwt'`                                         | `jwt`/`opaque`(见 03 章 3)                                                                                                        |
 | access_token_ttl_sec                | integer number  | null                                      | null                                            | 可空,NULL=继承 tenant token policy(三层链 application -> org -> instance,边界 60-86400,见 03 章 3)                                |
 | id_token_signed_alg                 | text            | NOT NULL                                  | `'ES256'`                                       | 每次写入都存 `ML-DSA-65`;DDL 默认值 `'ES256'` 不可达(见 10 章)                                                                    |
-| access_token_signing_alg            | text            | null                                      | null                                            | `NULL` = classical ES256;`ML-DSA-65` 让该 client opt-in PQ `client_credentials` token(见 00 章 7.1)                               |
+| access_token_signing_alg            | text            | null                                      | null                                            | 不再读取:所有 access token 都是 ML-DSA-65(10 章)                                                                                  |
 | first_party                         | integer boolean | NOT NULL                                  | `0`                                             | first-party 跳过 consent(见 03 章 10.5)                                                                                           |
 | require_org_context                 | integer boolean | NOT NULL                                  | `0`                                             | 强制选 org(见 02 章 4)                                                                                                            |
 | custom_claims_config                | text json       | NOT NULL                                  | `{}`                                            | client 级自定义 claims 注入声明(见 02 章 7.1,key 须显式声明)                                                                      |
@@ -1257,25 +1257,25 @@ provisioning winner,明确排除两种 SP usage)、`UNIQUE(tenant_id, usage) WHE
 
 > 决策:SAML 私钥与 OIDC 签名私钥采用**相同信封加密结构但分表存**。CertStore 把 iv / ciphertext / tag **拆三个 blob 字段**(便于按字段读取与 KEK 解密),不用单 JSON blob。InstanceSigningKey(16.3)同结构。
 
-### 16.3 instance_signing_keys(instance issuer ES256 签名密钥,见 signing-keys rule)
+### 16.3 instance_signing_keys(instance issuer ML-DSA-65 签名密钥,见 signing-keys rule)
 
 **关键决策(影响安全):私钥密文 iv / ciphertext / tag 拆三字段存,不用 JSON blob。** 理由:三字段独立读取避免 JSON 解析开销与字段顺序歧义,与 CertStore 一致(见 16.2)。
 
-| 字段                    | 类型           | 约束                         | 默认         | 说明                                                                                                                               |
-| ----------------------- | -------------- | ---------------------------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
-| id                      | text           | PK                           | `sk_`+nanoid |                                                                                                                                    |
-| instance_id             | text           | NOT NULL, FK -> instances.id | --           | instance issuer 默认签发密钥                                                                                                       |
-| kid                     | text           | NOT NULL                     | --           | JWK key id,JWKS 输出用;见 `UNIQUE(instance_id,kid)`                                                                                |
-| alg                     | text           | NOT NULL                     | `'ES256'`    | `ES256`(默认)/`RS256`/`PS256` 为 classical 通道;`ML-DSA-65` 为 opt-in PQ 通道(仅 `client_credentials`,kid 前缀 `pq_`,见 00 章 7.1) |
-| public_key_jwk          | text json      | NOT NULL                     | --           | 公钥 JWK(JWKS endpoint 直出,见 03 章 1 /jwks)                                                                                      |
-| private_key_iv          | blob buffer    | NOT NULL                     | --           | AES-256-GCM IV(12 字节)                                                                                                            |
-| private_key_ciphertext  | blob buffer    | NOT NULL                     | --           | KEK(AES-256-GCM)包裹的私钥密文;私钥明文只在 isolate 内短暂存在(见 signing-keys rule)                                               |
-| private_key_tag         | blob buffer    | NOT NULL                     | --           | GCM tag(16 字节)                                                                                                                   |
-| kek_version             | integer number | NOT NULL                     | --           | KEK 版本(KEK 存 Workers Secrets,轮换兼容)                                                                                          |
-| status                  | text           | NOT NULL                     | `'active'`   | `active`(当前签名)/`next`(已发布未签名)/`retiring`(旧公钥待删),四步轮换(见 signing-keys rule)                                      |
-| activated_at            | integer ts_ms  | null                         | null         | 切为 active 时间                                                                                                                   |
-| retire_after            | integer ts_ms  | null                         | null         | 旧 token 过期后删公钥                                                                                                              |
-| created_at / updated_at | integer ts_ms  | NOT NULL                     | 见 9.3       |                                                                                                                                    |
+| 字段                    | 类型           | 约束                         | 默认         | 说明                                                                                                                       |
+| ----------------------- | -------------- | ---------------------------- | ------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| id                      | text           | PK                           | `sk_`+nanoid |                                                                                                                            |
+| instance_id             | text           | NOT NULL, FK -> instances.id | --           | instance issuer 默认签发密钥                                                                                               |
+| kid                     | text           | NOT NULL                     | --           | JWK key id,JWKS 输出用;见 `UNIQUE(instance_id,kid)`                                                                        |
+| alg                     | text           | NOT NULL                     | `'ES256'`    | 每次写入都存 `ML-DSA-65`(kid 前缀 `pq_`);`'ES256'` DDL 默认值不可达,classical 行从不载入并由每日 cron retire(见 00 章 7.1) |
+| public_key_jwk          | text json      | NOT NULL                     | --           | 公钥 JWK(JWKS endpoint 直出,见 03 章 1 /jwks)                                                                              |
+| private_key_iv          | blob buffer    | NOT NULL                     | --           | AES-256-GCM IV(12 字节)                                                                                                    |
+| private_key_ciphertext  | blob buffer    | NOT NULL                     | --           | KEK(AES-256-GCM)包裹的私钥密文;私钥明文只在 isolate 内短暂存在(见 signing-keys rule)                                       |
+| private_key_tag         | blob buffer    | NOT NULL                     | --           | GCM tag(16 字节)                                                                                                           |
+| kek_version             | integer number | NOT NULL                     | --           | KEK 版本(KEK 存 Workers Secrets,轮换兼容)                                                                                  |
+| status                  | text           | NOT NULL                     | `'active'`   | `active`(当前签名)/`next`(已发布未签名)/`retiring`(旧公钥待删),四步轮换(见 signing-keys rule)                              |
+| activated_at            | integer ts_ms  | null                         | null         | 切为 active 时间                                                                                                           |
+| retire_after            | integer ts_ms  | null                         | null         | 旧 token 过期后删公钥                                                                                                      |
+| created_at / updated_at | integer ts_ms  | NOT NULL                     | 见 9.3       |                                                                                                                            |
 
 索引:`UNIQUE(instance_id, kid)`、`INDEX(instance_id, status)`,以及每条通道各自的部分 UNIQUE(instance_id):`instance_signing_keys_instance_next_unq`(`status = 'next' AND alg <> 'ML-DSA-65'`)、`instance_signing_keys_instance_pq_next_unq`(`status = 'next' AND alg = 'ML-DSA-65'`)和 `instance_signing_keys_instance_pq_active_unq`(`status = 'active' AND alg = 'ML-DSA-65'`)。JWKS 输出 `status IN (active,next,retiring)` 的全部未过期公钥(多 kid 并存,轮换不中断验证,见 signing-keys rule);`ML-DSA-65` 行以 RFC 9964 `AKP` 密钥输出,且永远不进入 classical 签名者集合。
 

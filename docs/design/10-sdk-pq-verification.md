@@ -72,6 +72,10 @@ Issuer metadata describes only what XID signs:
 
 Inbound algorithm lists are separate and unchanged: `request_object_signing_alg_values_supported` (verified against client JWKS), `dpop_signing_alg_values_supported` and `token_endpoint_auth_methods_supported`.
 
+## Issuer key rotation
+
+Key management is ML-DSA-65 only (chapter 00 section 7.1). `/v1/platform/signing-keys` lists, publishes and activates ML-DSA-65 keys; there is no classical management route and no `/v1/platform/pq-signing-keys`. The daily cron publishes a new ML-DSA-65 `next` key when the `active` key is older than 90 days, never a classical key, and retires classical rows left in `next`, `active` or `retiring`. A retiring key stays published and verifiable for `MAX_SIGNED_TOKEN_TTL_SEC` plus the 60-second clock tolerance plus one JWKS cache TTL, so every access, ID, session, link, logout, JARM and SET token it signed can still be verified. Discovery's KV key includes the active kid, so a newly active key is advertised without waiting for the cached metadata to expire.
+
 ## Token endpoint and `/userinfo` signing
 
 `/token` signs every XID ID and access token with the TenantContext's `active` ML-DSA-65 key. This covers `authorization_code`, refresh rotation, `client_credentials`, and every other grant the endpoint serves. There is no per-tenant, per-client or per-resource switch and no classical fallback. `applications.access_token_signing_alg`, `applications.id_token_signed_alg`, `resource_servers.signing_alg` and the tenant `mlDsaClientCredentials` policy no longer gate issuance. Scope, tenant, client, resource, audience, sender-binding, claim and authorization checks are unchanged.

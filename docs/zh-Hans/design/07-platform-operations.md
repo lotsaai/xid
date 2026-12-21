@@ -1,4 +1,4 @@
-<!-- xid-translation source=docs/design/07-platform-operations.md source-commit=working-tree source-blob=3058fd12a90da2d2b6021f03b57ca3b2f8fc659a -->
+<!-- xid-translation source=docs/design/07-platform-operations.md source-commit=working-tree source-blob=629df23d9356cb3b7ecf1b5944b1efe62f9ad803 -->
 
 > Translation of `docs/design/07-platform-operations.md` at commit `5d55b0c`. The English version is authoritative.
 > 本文是 [`docs/design/07-platform-operations.md`](../../design/07-platform-operations.md) 的中文翻译,英文版为准。两版不一致时以英文版为准。
@@ -26,9 +26,10 @@
   前缀)筛选,展开查看脱敏后的详情
 - Queue 死信运营:每个业务 Queue 的脱敏元数据和按队列计数,加密重放单条或同一源队列的最多 25
   条消息并逐条返回结果,操作记入审计
-- 签名密钥:实例设置页列出 `next`、`active`、`retiring` 密钥。把 `next` 密钥设为当前密钥(轮换
-  第 3 步)是显式操作,需要重新 step-up,且密钥发布满 JWKS 缓存时长后才允许;写入
-  `platform.signing_key.activated`
+- 签名密钥:实例设置页列出 `next`、`active`、`retiring` 的 ML-DSA-65 密钥;classical 密钥从不列出。
+  把 `next` 密钥设为当前密钥(轮换第 3 步)是显式操作,需要重新 step-up,且密钥发布满 JWKS 缓存时长
+  后才允许;写入 `platform.signing_key.activated`。每日 cron 发布 `next` 密钥(由 Instance Manager
+  发布时写入 `platform.signing_key.published`);见 00 章 7.1
 - 实例设置还只读显示机器人防护、邮件发送、自定义域名和计费适配器的部署状态(`configured`、
   `not_configured`,或只配了一半时为 `misconfigured`),不暴露任何密钥
 - 系统公告 Banner:全局发布,或定向到一个显式 tenant。tenant 目标通过

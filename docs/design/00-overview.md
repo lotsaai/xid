@@ -340,94 +340,60 @@ plaintext private key exists only briefly inside the isolate. The tenant signing
 early per-org issuer data migration and for an explicit future custom issuer; it MUST NOT act as the
 default signing source for `xid.dev`.
 
-- The algorithm is ES256 (smaller keys, faster signing, smaller JWKS payloads than RS256), while
-  RS256 remains supported externally for older clients
-- Each instance keeps multiple kids in parallel. JWKS publishes every unexpired public key, and
-  rotation is a four-step process: publish the new public key -> wait out the cache TTL -> switch
-  signing to the new kid -> delete the old public key once old tokens have expired
+- The issuer algorithm is ML-DSA-65 (FIPS 204, RFC 9964 JOSE `ML-DSA-65` with `AKP` keys). XID
+  signs every token it issues, and verifies every token it issued, only with ML-DSA-65 keys. It
+  never creates a classical issuer key, never publishes one in JWKS and never loads one into a
+  TenantContext. Keys are rows of `instance_signing_keys` with `alg = 'ML-DSA-65'` and a `pq_`
+  kid, wrapped under the KEK; there is no second signing table. Classical rows that predate this
+  rule are inert: the daily cron moves any classical `next`, `active` or `retiring` row to
+  `retired`, and no reader selects them
+- Each instance keeps multiple kids in parallel. JWKS publishes every `next`, `active` and
+  `retiring` ML-DSA-65 public key as an RFC 9964 `AKP` JWK. Rotation is four steps:
+  1. Publish a new key as `next`. The daily cron does this when the `active` key was activated more
+     than 90 days ago and no `next` key exists; an Instance Manager can also publish one with
+     `POST /v1/platform/signing-keys` (step-up required). Both generate the key with native Web
+     Crypto only; a runtime without ML-DSA-65 publishes nothing (the API returns 503, the cron logs
+     and skips). Neither path ever falls back to a classical key
+  2. Wait one JWKS cache TTL so readers fetch the new key. Activation is refused until then
+  3. Activate it with `POST /v1/platform/signing-keys/:kid/activate` (Instance Manager, step-up).
+     This step is never automatic. The previous `active` key becomes `retiring` with
+     `retire_after = now + overlap`
+  4. The daily cron retires a `retiring` key once `retire_after` has passed. A `retiring` key with no
+     `retire_after` gets `now + overlap`
+- Overlap: a retiring key must verify every token it signed until that token can no longer be
+  accepted, and readers must be able to refresh. `overlap = MAX_SIGNED_TOKEN_TTL_SEC + 60 s clock
+tolerance + one JWKS cache TTL`. `MAX_SIGNED_TOKEN_TTL_SEC` (`apps/server/worker/lib/ttl.ts`)
+  is the longest lifetime of any JWT XID signs: access and ID tokens (bounded by
+  `TOKEN_POLICY_BOUNDS.accessTokenTtlSec.max`, 24 h), session tokens, password reset, Email
+  verification, invitation claim and magic links (15 min), logout tokens, token exchange ID tokens,
+  JARM responses and Security Event Tokens. Opaque refresh tokens are not signed and do not count
+- Management: `/v1/platform/signing-keys` is the only key management API and manages only the
+  ML-DSA-65 lane. It requires an Instance Manager, and publish and activate also require a fresh
+  step-up. Responses project public metadata only. Publish writes `platform.signing_key.published`
+  and activate writes `platform.signing_key.activated`, each in the same D1 batch as the row change
+  through the conditional audit outbox. The partial UNIQUE indexes allow one PQ `next` and one PQ
+  `active` per instance, so concurrent publish or activate returns `409`
+- Metadata caches follow key state. The JWKS KV key is `jwks:v3:` plus the lowercase hex SHA-256 of
+  the UTF-8 JSON array `[issuer, pqKids]`, where `pqKids` is the published kid set sorted by UTF-16
+  code units; publishing or retiring a key changes it. A `next -> active` change keeps the same kid
+  set and the same emitted keys. Discovery advertises `id_token_signing_alg_values_supported` and
+  `authorization_signing_alg_values_supported` as `["ML-DSA-65"]` only while an `active` key
+  exists, so its KV key is `discovery:v2:` plus the SHA-256 of `[tenantId, issuer, activeKid]`:
+  activating the first key, or a new one, is never hidden behind a cached empty list
+- Online status: `/introspect` and `/revoke` verify ML-DSA-65 access tokens against the
+  TenantContext `active` or `retiring` public key with native Web Crypto and check the signed
+  issuer, Tenant, access-token type, time and `jti` (chapter 03 section 11.3). Offline JWKS
+  verification does not observe revocation
+- Plaintext PKCS8 and the decoded KEK are zeroed in `finally` blocks, including on failure
+- Runtime: Core enables the `webcrypto_modern_algorithms` compatibility flag, which exposes native
+  ML-DSA-65 in workerd (verified on workerd 1.20261001: generate, PKCS8 export and non-extractable
+  re-import, AKP JWK round trip, sign and verify). Without the flag every issuer path fails closed
+  with 503 `temporarily_unavailable`
 - If advanced compliance (FIPS 140-2 L3) becomes a requirement, an external KMS can be integrated
   over mTLS; the architecture reserves the substitution point
-- Opt-in post-quantum lane (`client_credentials` access tokens only). Its ML-DSA-65 keys are rows
-  of the same `instance_signing_keys` table with `alg = 'ML-DSA-65'` and a `pq_` kid, wrapped under
-  the same KEK; there is no second signing table. The `alg` value partitions the table into two
-  lanes with independent lifecycles: every classical query (TenantContext `signingKeys`, the
-  classical activation endpoint, the 90-day publish cron, bootstrap repair, ops attention) excludes
-  `ML-DSA-65` rows, and the partial UNIQUE indexes allow one classical `next` plus one PQ `next` and
-  one PQ `active` per instance. PQ keys are never published by the cron and never become the
-  classical active signer.
-  - Opt-in is three-way and fail closed. The lane is used only when the requested resource server
-    has `signing_alg = 'ML-DSA-65'`, the TenantContext token policy sets `mlDsaClientCredentials`,
-    and the client sets `access_token_signing_alg = 'ML-DSA-65'`. A resource server that requires
-    ML-DSA-65 never receives an ES256 `client_credentials` token: a missing opt-in returns
-    `invalid_target`; a runtime without native ML-DSA-65, or no active PQ key, returns
-    `temporarily_unavailable`. A client opt-in alone changes nothing; requests without a PQ
-    resource stay ES256. User grants, ID tokens, discovery algorithm lists and org claims are
-    unchanged. The tenant opt-in survives every token policy write: the Instance settings patch of
-    token lifetimes keeps `ml_dsa_client_credentials`, and an Organization `token_policy` override
-    that does not set the field inherits the Instance value; an explicit Organization value wins
-  - Publish before use: an Instance Manager publishes a PQ key as `next` (step-up required); JWKS
-    emits it immediately as an RFC 9964 `AKP` key, and activation is refused until one JWKS cache
-    TTL after publication. Activation moves the previous PQ active key to `retiring` with a grace
-    window covering the longest access token TTL plus one JWKS TTL; the daily cron retires it (step
-    4, shared with the classical lane)
-  - First publication is an operator checkpoint. The step-up publish `POST` is publication, not
-    activation: the new `AKP` key reaches every JWKS reader at once, while activation only changes
-    the signer. Before the first publish on an Instance whose JWKS has never listed an `AKP` key, the
-    operator must hold positive evidence for every reader version deployed against that issuer
-    (each relying party's JWKS library and version, and each intermediary that parses the set) that
-    it keeps verifying classical tokens when the set also lists an `AKP` key, in any key order, on a
-    cold fetch and on a refresh. If any reader lacks that evidence, do not publish. XID does not
-    detect, inventory or probe readers and has no API for this check, so the evidence comes from
-    the operator. Evidence for the current `@xid-kit/backend` comes from its tests; it says nothing
-    about earlier releases or other libraries
-  - JWKS KV cache key: `jwks:v2:` plus the lowercase hex SHA-256 (Web Crypto) of the UTF-8 JSON
-    array `[issuer, activeClassicalKid, pqKids]`, where `pqKids` is the published PQ kid set sorted
-    by UTF-16 code units. The JSON encoding keeps components unambiguous (a `:` or `,` inside an
-    issuer or kid cannot make two different tuples collide), the digest keeps the key at 72 bytes
-    for any issuer, kid or rotation count, and `v2` keeps it apart from earlier key forms, which
-    expire unread. `/jwks` reads and every invalidation derive the key through the one shared
-    function. Publishing or retiring a PQ key changes the key, so a stale cached JWKS is never
-    served; classical activation deletes the entry of the previous active kid with the current PQ
-    kid set; a PQ `next -> active` does not change the kid set or the emitted keys
-  - Classical verifiers keep working on the mixed JWKS. `@xid-kit/backend` imports only keys whose
-    `alg` is ES256, RS256 or PS256 with the matching `kty` (`EC` or `RSA`) and ignores other keys,
-    such as `AKP`, as RFC 7517 section 5 allows, whatever their position in the set; a token whose
-    `kid` names an ignored key fails verification. A single JWK passed explicitly is still imported
-    and validated as before
-  - Online status: `/introspect` and `/revoke` verify ML-DSA-65 access tokens against the
-    TenantContext `active` or `retiring` PQ public key with native Web Crypto and check the signed
-    issuer, Tenant, access-token type, time, machine client and `jti` (chapter 03 section 11.3).
-    Offline JWKS verification does not observe revocation
-  - Plaintext PKCS8 and the decoded KEK are zeroed in `finally` blocks, including on failure
-  - Runtime: Core enables the `webcrypto_modern_algorithms` compatibility flag, which exposes native
-    ML-DSA-65 in workerd (verified on workerd 1.20261001: generate, PKCS8 export and
-    non-extractable re-import, AKP JWK round trip, sign and verify). Without the flag the lane fails
-    closed
-  - Trade-off: one table keeps a single signing source (iron rule 4) at the cost of an `alg`
-    predicate on every classical query; the alternative second table was rejected because it adds
-    a second signing source
-  - Rollback drains before it removes anything. First pause new PQ issuance: turn the Instance
-    `ml_dsa_client_credentials` off and set every Organization `token_policy` override that enables
-    it (`mlDsaClientCredentials` or `ml_dsa_client_credentials`) to `false`, because an explicit
-    Organization value wins; clearing `access_token_signing_alg` on every PQ client also pauses it.
-    Keep each resource server's `signing_alg = 'ML-DSA-65'`: that audience then fails closed with
-    `invalid_target` and never receives ES256, while unrelated classical audiences keep working.
-    Then keep the PQ-aware Core build, the `active` PQ key (a `retiring` key keeps its own
-    `retire_after`, which already covers its tokens) and the `access_token_revocations` denylist,
-    and keep PQ resource servers on a PQ-aware verifier, through the full drain: one
-    longest access token TTL plus the 60-second clock tolerance plus one JWKS TTL after the last PQ
-    token was issued. Until then every outstanding PQ token stays verifiable offline and
-    introspectable and revocable online. While a PQ token can still be presented, do not retire PQ
-    keys early, do not downgrade a PQ resource server, and do not deploy a Core build without the
-    PQ lane. Only after the drain set PQ rows to `retired`
-    (`UPDATE ... SET status = 'retired' WHERE alg = 'ML-DSA-65'`)
-  - Prefer the PQ-aware build with PQ issuance paused over any rollback to pre-PQ code. A Core build
-    without the PQ lane stays forbidden even after the drain: it never reads the resource server
-    `signing_alg`, so it would silently issue ES256 to every audience that requires ML-DSA-65, and
-    its activation endpoint does not filter by lane. Run one only after the drain and the PQ rows
-    retired, and only while classical issuance to every PQ-required audience is blocked by a
-    control that build enforces itself. The paused PQ settings and `signing_alg = 'ML-DSA-65'` do
-    not count, because that build ignores them
+- There is no rollback to a classical issuer. XID has never been deployed with one, and a build
+  that signs with a classical key is not a supported state. To stop issuance, remove the
+  `webcrypto_modern_algorithms` flag or the active key: every issuer path then fails closed
 
 ### 7.2 Protocol-layer security (RFC 9700 / OWASP ASVS 10)
 
@@ -500,7 +466,7 @@ sub-service-organization evidence, but application-layer controls remain our res
 | 5   | Authentication           | Full multi-factor plus social plus enterprise SSO (SAML/OIDC)                                       |
 | 6   | Tenant addressing        | `{tenant}.xid.dev` subdomains plus custom domains                                                   |
 | 7   | Passkey isolation        | Per-tenant RPID; subdomains isolate naturally                                                       |
-| 8   | Signing keys             | Instance ES256 by default plus envelope encryption (KEK in Workers Secrets)                         |
+| 8   | Signing keys             | Instance ML-DSA-65 only plus envelope encryption (KEK in Workers Secrets)                           |
 | 9   | Build-vs-buy boundary    | Platform cryptography, in-house protocol and business logic, library-based SAML XML                 |
 | 10  | Usage metering           | Exact DAU/MAU deduplication; MAU is the only signal for optional usage-based billing                |
 | 11  | Hierarchy model          | Instance -> Org -> Project -> App, with one level of sub-org                                        |
