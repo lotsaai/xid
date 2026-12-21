@@ -46,7 +46,7 @@ use xid::{XidClient, XidClientConfig, AuthState};
 #[tokio::main]
 async fn main() {
     let config = XidClientConfig::new("https://xid.dev")
-        .with_audience("your-client-id");   // 可选
+        .with_audience("https://api.example"); // Required for verification.
 
     let client = Arc::new(XidClient::new(config).expect("build client"));
 
@@ -246,7 +246,7 @@ pub struct WebhookPayload {
 | 优先级 | 项目 |
 | ------ | ---- |
 | P0 | 集成测试:对接 xid.dev 验证 JWKS 拉取、token 验签全流程(L4) |
-| P1 | RS256 / PS256 端到端实测 |
+| P1 | Live issuer round-trip with trusted ML-DSA-65 JWKS |
 | P2 | JWKS 持久化缓存(跨进程重启,可选 redis/文件) |
 | P2 | webhook svix-id 持久化去重 hook(当前仅时间窗防护) |
 | P3 | ES384 / ES512 支持 |
