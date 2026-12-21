@@ -1,4 +1,4 @@
-<!-- xid-translation source=docs/design/03-oidc-oauth.md source-commit=e69a772 source-blob=569d200ccbffbec17cf03c50352354755fc16bed -->
+<!-- xid-translation source=docs/design/03-oidc-oauth.md source-commit=934d4a0 source-blob=92af92ef3b6fcf9e994a8d0b5068ae5119953c2a -->
 
 > Translation of `docs/design/03-oidc-oauth.md` at commit `5d55b0c`. The English version is authoritative.
 > 本文是 [`docs/design/03-oidc-oauth.md`](../../design/03-oidc-oauth.md) 的中文翻译,英文版为准。两版不一致时以英文版为准。
@@ -157,7 +157,7 @@ server-side session,tenant 维度隔离,含 auth_time/acr/设备信息。SSO:同
 
 被通知的 client 包括:由 `client_id` 或 id_token_hint audience 解析出的 client,以及为被登出 session 持有 refresh token 或取得仍保留的授权码的所有 client。过期授权码由 hourly 清理删除,所以从未取得 refresh token 的 RP 只在其授权码仍保留时收到通知。没有 id_token_hint 时,sid 和 sub 取自被登出的 session。
 
-logout_token 恒含 sid(另含 sub),签名用与 ID token 相同密钥。ID token 也携带 sid:授权码与 refresh 记录经 `session_id` 列关联 hosted session(08 章 15.1/15.4),sid 随 code 兑换与 refresh 轮换写入;check_session 另用独立 session_state 机制(见 1.2)。
+logout_token 恒含 sid(另含 sub),签名用与 ID token 相同的 active ML-DSA-65 密钥。id_token_hint 只有是本 Tenant 的 ML-DSA-65 ID token 时才算数;允许过期 hint(10 章 "One-time links and logout")。ID token 也携带 sid:授权码与 refresh 记录经 `session_id` 列关联 hosted session(08 章 15.1/15.4),sid 随 code 兑换与 refresh 轮换写入;check_session 另用独立 session_state 机制(见 1.2)。
 
 ## 8. OpenID Certified 路径
 
