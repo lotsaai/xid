@@ -3,6 +3,7 @@
 
 import { sha256Hex } from '@xid-kit/crypto'
 import { createTenantDb, schema } from '@xid-kit/db'
+import type { Result } from '@xid-kit/types'
 import { and, eq, isNotNull, lte, or } from 'drizzle-orm'
 import type { HostedAuthFlowResolution } from '../../shared/hosted-auth-continuation'
 import { createResetToken } from '../auth/password'
@@ -30,15 +31,20 @@ type IssueResetTokenInput = {
   email: string
 }
 
+// The recipient row vanished or moved to another user after the caller looked it up.
+type StaleRecipient = 'recipient_not_found'
+
 // Locate the recipient email row directly by tenant + user + normalized address and sign its row id
 // into the token: removing and re-adding the same address creates a new row, which invalidates old
 // links. No row, no token.
-async function resetTokenContext(input: IssueResetTokenInput): Promise<Partial<ResetTokenContext>> {
+async function resetTokenContext(
+  input: IssueResetTokenInput,
+): Promise<Partial<ResetTokenContext> | null> {
   const email = input.email.trim().toLowerCase()
   const row = await input.db.userEmails.findOne(
     and(eq(schema.userEmails.userId, input.userId), eq(schema.userEmails.email, email)),
   )
-  if (!row || row.userId !== input.userId) throw new AppError('invalid_request')
+  if (!row || row.userId !== input.userId) return null
   return {
     intent: input.flow?.intent ?? null,
     continuePath: input.flow?.continuePath ?? null,
@@ -48,15 +54,17 @@ async function resetTokenContext(input: IssueResetTokenInput): Promise<Partial<R
   }
 }
 
-export async function issuePasswordResetToken(
+async function issueResetToken(
   input: IssueResetTokenInput,
-): Promise<{ token: string; expiresAt: Date }> {
+): Promise<Result<{ token: string; expiresAt: Date }, StaleRecipient>> {
   const { env, tenant, db, userId } = input
+  const context = await resetTokenContext(input)
+  if (!context) return { ok: false, error: 'recipient_not_found' }
   const signer = await loadActiveSigner(tenant, env.KEK)
   const { token, tokenHash, expiresAt } = await createResetToken(userId, signer, {
     issuer: tenant.issuer,
     tenantId: tenant.tenantId,
-    context: await resetTokenContext(input),
+    context,
   })
   await db.passwordResetTokens.hardDelete(
     and(
@@ -77,13 +85,24 @@ export async function issuePasswordResetToken(
     expiresAt,
   })
   await recordAuthTokenIssued({ env, tenant, purpose: RESET_PURPOSE, userId, kid: signer.kid })
-  return { token, expiresAt }
+  return { ok: true, value: { token, expiresAt } }
 }
 
-export async function sendPasswordResetEmail(
+export async function issuePasswordResetToken(
+  input: IssueResetTokenInput,
+): Promise<{ token: string; expiresAt: Date }> {
+  const issued = await issueResetToken(input)
+  if (!issued.ok) throw new AppError('invalid_request')
+  return issued.value
+}
+
+// Enumeration-resistant senders (forgot-password) treat a stale recipient like an unknown Email.
+export async function queuePasswordResetEmail(
   input: IssueResetTokenInput & { locale: string },
-): Promise<void> {
-  const { token } = await issuePasswordResetToken(input)
+): Promise<Result<void, StaleRecipient>> {
+  const issued = await issueResetToken(input)
+  if (!issued.ok) return issued
+  const { token } = issued.value
   const fragment = new URLSearchParams({ token }).toString()
   await enqueueTransactionalEmail(input.env, {
     type: 'password_reset',
@@ -98,4 +117,12 @@ export async function sendPasswordResetEmail(
       expiresInMin: 15,
     },
   })
+  return { ok: true, value: undefined }
+}
+
+export async function sendPasswordResetEmail(
+  input: IssueResetTokenInput & { locale: string },
+): Promise<void> {
+  const queued = await queuePasswordResetEmail(input)
+  if (!queued.ok) throw new AppError('invalid_request')
 }

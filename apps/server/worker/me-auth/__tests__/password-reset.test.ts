@@ -544,6 +544,85 @@ describe('POST /auth/forgot-password', () => {
     )
   })
 
+  it('a recipient removed in one organization before issuance keeps the 200 and the other organization still receives its link', async () => {
+    const emailSend = vi.fn()
+    const tenantA = { ...makeTenant('tenant-a', 'https://xid.dev'), issuer: 'https://xid.dev' }
+    const tenantB = { ...makeTenant('tenant-b', 'https://xid.dev'), issuer: 'https://xid.dev' }
+    vi.mocked(resolveInstanceLogin).mockResolvedValue({
+      ok: true,
+      value: {
+        status: 'ambiguous',
+        matchedBy: 'email',
+        matches: [
+          { tenantId: 'tenant-a', slug: 'a', name: 'A', issuer: 'https://xid.dev' },
+          { tenantId: 'tenant-b', slug: 'b', name: 'B', issuer: 'https://xid.dev' },
+        ],
+      },
+    } as never)
+    vi.mocked(resolveTenantContextById).mockImplementation(
+      async (_req, _env, id) =>
+        ({
+          ok: true,
+          value: { status: 'resolved', tenant: id === 'tenant-a' ? tenantA : tenantB },
+        }) as never,
+    )
+    const tokenInsert = vi.fn().mockResolvedValue({ id: 't-1' })
+    vi.mocked(createTenantDb).mockImplementation((_d1, tenant) => {
+      const row = { id: `email-of-${tenant.tenantId}`, userId: `user-of-${tenant.tenantId}` }
+      // Tenant A: the address lookup finds the row, then it is gone at issuance.
+      const findOne =
+        tenant.tenantId === 'tenant-a'
+          ? vi.fn().mockResolvedValueOnce(row).mockResolvedValue(undefined)
+          : vi.fn().mockResolvedValue(row)
+      return {
+        userEmails: { findOne },
+        passwordResetTokens: {
+          hardDelete: vi.fn().mockResolvedValue(undefined),
+          insert: tokenInsert,
+        },
+      } as unknown as ReturnType<typeof createTenantDb>
+    })
+    const app = makeApp(registerSessionAuthRoutes, {
+      tenant: {
+        ...makeTenant('root', 'https://xid.dev'),
+        resolution: { kind: 'instance_entry', unresolvedRoot: true },
+      } as never,
+    })
+
+    const res = await post(app, makeEnv({ emailSend }), 'https://xid.dev/auth/forgot-password', {
+      email: 'multi@example.com',
+    })
+
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ ok: true })
+    expect(createResetToken).toHaveBeenCalledOnce()
+    expect(tokenInsert).toHaveBeenCalledOnce()
+    expect(tokenInsert).toHaveBeenCalledWith(expect.objectContaining({ tenantId: 'tenant-b' }))
+    expect(emailSend).toHaveBeenCalledOnce()
+    expect(emailSend).toHaveBeenCalledWith(
+      expect.objectContaining({ payload: expect.objectContaining({ tenantId: 'tenant-b' }) }),
+    )
+  })
+
+  it('a genuine failure during issuance is not hidden behind the opaque 200', async () => {
+    vi.mocked(createTenantDb).mockReturnValue({
+      userEmails: {
+        findOne: vi
+          .fn()
+          .mockResolvedValueOnce({ id: 'email-1', userId: 'user-1' })
+          .mockRejectedValue(new Error('d1_unavailable')),
+      },
+      passwordResetTokens: { hardDelete: vi.fn(), insert: vi.fn() },
+    } as unknown as ReturnType<typeof createTenantDb>)
+    const app = makeApp(registerSessionAuthRoutes)
+
+    const res = await post(app, makeEnv(), '/auth/forgot-password', { email: 'user@example.com' })
+
+    expect(res.status).toBe(500)
+    expect(JSON.stringify(await res.json())).not.toContain('d1_unavailable')
+    expect(createResetToken).not.toHaveBeenCalled()
+  })
+
   it('root 上持 A 的 session cookie 为只属于 B 的邮箱找回密码 -> B 收到重置链接', async () => {
     const emailSend = vi.fn()
     const tenantB = { ...makeTenant('tenant-b', 'https://xid.dev'), issuer: 'https://xid.dev' }

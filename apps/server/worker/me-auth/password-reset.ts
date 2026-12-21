@@ -31,7 +31,7 @@ import { assertMethodAllowed, assertEmailAllowed } from '../auth/hosted-policy'
 import { auditPolicyDeniedError } from '../auth/hosted-audit'
 import { postAuthRedirectPath, resolvePostAuthMfaGate } from '../lib/mfa-session'
 import { shouldSkipDefaultMembership } from './passwordless-users'
-import { sendPasswordResetEmail, type ResetFlow } from './password-reset-token'
+import { queuePasswordResetEmail, type ResetFlow } from './password-reset-token'
 import { redeemResetToken, resolveBoundResetEmail } from './password-reset-redeem'
 
 const nullableString = v.optional(v.nullable(v.string()))
@@ -74,7 +74,8 @@ async function sendResetForTenant(
   const db = createTenantDb(c.env.DB, tenant)
   const emailRow = await db.userEmails.findOne(eq(schema.userEmails.email, email))
   if (!emailRow) return
-  await sendPasswordResetEmail({
+  // A recipient removed or moved after this lookup sends nothing and keeps the opaque 200.
+  await queuePasswordResetEmail({
     env: c.env,
     tenant,
     db,
