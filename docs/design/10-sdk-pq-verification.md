@@ -48,3 +48,15 @@ Run from the repository root with Node 24.24+ and current SDK builds:
 pnpm --filter @xid-kit/core --filter @xid-kit/backend build
 node apps/server/scripts/run-l2-l3-smoke.mjs tests/smoke/pq-identity.test.mjs
 ```
+
+## Fresh-install storage defaults
+
+Two columns hold XID-issued signing settings per row: `applications.id_token_signed_alg` (ID tokens for one client) and `resource_servers.signing_alg` (access tokens for one audience). Every row XID writes stores `ML-DSA-65` explicitly; no row relies on the column default:
+
+- Dynamic Client Registration accepts `id_token_signed_response_alg` only as `ML-DSA-65` on create and update, and stores `ML-DSA-65` when the request omits it.
+- `POST /v1/applications` stores `ML-DSA-65`.
+- Core has no code path that creates `resource_servers` rows. Any new path must store `ML-DSA-65`.
+
+These columns do not cover settings for incoming material: client authentication (`token_endpoint_auth_method`, client `jwks`, `private_key_jwt`, mTLS), DPoP and request-object proofs, and upstream identity-provider or SAML keys. Their algorithm lists stay as they are. `instance_signing_keys.alg` and `applications.access_token_signing_alg` belong to the issuer signer: key provisioning always writes `alg`, and the signer defines what a `NULL` per-client access setting means.
+
+Schema blocker: the released `0000_init.sql` declares `DEFAULT 'ES256'` on both columns, and on `instance_signing_keys.alg`. D1 is SQLite, which cannot change a column default in place. It needs a table rebuild that drops the original table. The migration compatibility gate (`apps/server/scripts/assert-migration-compatibility.mjs`) accepts only additive statements and rejects `DROP TABLE`. Released migrations are never edited. The DDL default therefore stays `'ES256'` and is dead: a fresh migrated D1 still declares it, but no XID write reaches it. Do not remove the blocker by adding a gate exception, a rebuild migration or a trigger. Revisit when the gate gains a reviewed table-rebuild path.

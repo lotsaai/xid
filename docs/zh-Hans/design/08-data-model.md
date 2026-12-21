@@ -1,4 +1,4 @@
-<!-- xid-translation source=docs/design/08-data-model.md source-commit=working-tree source-blob=c3bfa2779109a3573e6e77ff5b7cdfa9d364a060 -->
+<!-- xid-translation source=docs/design/08-data-model.md source-commit=working-tree source-blob=4644b4466bc1586fbdf47db44baaf956408e8628 -->
 
 > Translation of the current `docs/design/08-data-model.md`. The English version is authoritative.
 > 本文是 [`docs/design/08-data-model.md`](../../design/08-data-model.md) 的中文翻译,英文版为准。两版不一致时以英文版为准。
@@ -476,7 +476,7 @@ XID 表一致,无 FK;树一致性集中在 `packages/db/src/org-units.ts`。注�
 | dpop_bound_access_tokens            | integer boolean | NOT NULL                                  | `0`                                             | 注册要求 DPoP(见 03 章 9.0 第 6 步)                                                                                               |
 | access_token_format                 | text            | NOT NULL                                  | `'jwt'`                                         | `jwt`/`opaque`(见 03 章 3)                                                                                                        |
 | access_token_ttl_sec                | integer number  | null                                      | null                                            | 可空,NULL=继承 tenant token policy(三层链 application -> org -> instance,边界 60-86400,见 03 章 3)                                |
-| id_token_signed_alg                 | text            | NOT NULL                                  | `'ES256'`                                       | 可 client 覆盖(`RS256`/`PS256`)                                                                                                   |
+| id_token_signed_alg                 | text            | NOT NULL                                  | `'ES256'`                                       | 每次写入都存 `ML-DSA-65`;DDL 默认值 `'ES256'` 不可达(见 10 章)                                                                    |
 | access_token_signing_alg            | text            | null                                      | null                                            | `NULL` = classical ES256;`ML-DSA-65` 让该 client opt-in PQ `client_credentials` token(见 00 章 7.1)                               |
 | first_party                         | integer boolean | NOT NULL                                  | `0`                                             | first-party 跳过 consent(见 03 章 10.5)                                                                                           |
 | require_org_context                 | integer boolean | NOT NULL                                  | `0`                                             | 强制选 org(见 02 章 4)                                                                                                            |
@@ -1187,7 +1187,7 @@ access token 明文不入库,只保存本 issuer 已验签 JWT 的 `jti`。`/rev
 | audience                | text          | NOT NULL                         | --           | audience URL(RFC8707 resource indicator,token 请求 `resource` 指向此) |
 | scopes                  | text json     | NOT NULL                         | `[]`         | 该 RS 注册的自定义 scope 集                                           |
 | access_token_format     | text          | NOT NULL                         | `'jwt'`      | `jwt`/`opaque`(opaque 必须 introspect,见 03 章 3)                     |
-| signing_alg             | text          | NOT NULL                         | `'ES256'`    |                                                                       |
+| signing_alg             | text          | NOT NULL                         | `'ES256'`    | 每次写入都存 `ML-DSA-65`;DDL 默认值 `'ES256'` 不可达(见 10 章)        |
 | created_at / updated_at | integer ts_ms | NOT NULL                         | 见 9.3       |                                                                       |
 
 索引:`UNIQUE(tenant_id, audience)`、`INDEX(tenant_id)`。
