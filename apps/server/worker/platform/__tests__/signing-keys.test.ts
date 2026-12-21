@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { TOKEN_POLICY_BOUNDS } from '@xid-kit/types'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { JWKS_CACHE_TTL_SEC } from '../../lib/ttl'
@@ -10,6 +11,7 @@ import {
   TEST_PEPPER,
 } from '../../me/__tests__/harness'
 import { seedOrganization, seedUser, SqliteD1 } from '../../me/__tests__/sqlite-d1'
+import { jwksCacheKey } from '../../oidc/jwks'
 import { registerPlatformSigningKeyRoutes } from '../signing-keys'
 
 vi.mock('../../lib/management-access', () => ({
@@ -256,7 +258,42 @@ describe('POST /v1/platform/signing-keys/:kid/activate', () => {
       previousKid: 'key_active',
     })
     expect(h.auditSend).toHaveBeenCalledTimes(1)
-    expect(h.cacheDelete).toHaveBeenCalledWith('jwks:https://xid.dev:key_active')
+    expect(h.cacheDelete).toHaveBeenCalledWith(
+      `jwks:v2:${createHash('sha256').update('["https://xid.dev","key_active",[]]').digest('hex')}`,
+    )
+  })
+
+  it('invalidates the same JWKS cache key /jwks derives when PQ keys are published', async () => {
+    const h = harness()
+    for (const [kid, status] of [
+      ['pq_active', 'active'],
+      ['pq_retiring', 'retiring'],
+      ['pq_retired', 'retired'],
+    ] as const) {
+      h.db.insert('instance_signing_keys', {
+        id: `sk_${kid}`,
+        instance_id: 'inst_1',
+        kid,
+        alg: 'ML-DSA-65',
+        public_key_jwk: JSON.stringify({ kty: 'AKP', alg: 'ML-DSA-65', pub: 'AA' }),
+        private_key_iv: new Uint8Array([1, 2, 3]),
+        private_key_ciphertext: new Uint8Array([4, 5, 6]),
+        private_key_tag: new Uint8Array([7, 8, 9]),
+        kek_version: 1,
+        status,
+        activated_at: status === 'retired' ? null : NOW - HOUR_MS,
+        retire_after: null,
+        created_at: NOW - 2 * HOUR_MS,
+        updated_at: NOW - 2 * HOUR_MS,
+      })
+    }
+
+    const res = await activate(h, 'key_next')
+
+    expect(res.status).toBe(200)
+    expect(h.cacheDelete).toHaveBeenCalledWith(
+      await jwksCacheKey('https://xid.dev', 'key_active', ['pq_retiring', 'pq_active']),
+    )
   })
 
   it('rejects a second activation of the same key', async () => {

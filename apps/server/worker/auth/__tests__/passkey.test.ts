@@ -121,10 +121,21 @@ function makeRateLimiter(allowed = true): DurableObjectNamespace {
   )
 }
 
+// D1 stub for the guarded passkey INSERT ... SELECT: run() reports changes, or throws like the
+// passkey limit trigger. The guard itself is covered against migrated SQLite in enrollment-cutoff.
+function makeGuardedInsertD1(run: () => Promise<{ meta: { changes: number } }>): D1Database {
+  return {
+    prepare: () => {
+      const statement = { bind: () => statement, run }
+      return statement
+    },
+  } as unknown as D1Database
+}
+
 function makeEnv(challengeHandler: (req: Request) => Promise<Response>, rlAllowed = true) {
   return {
     WEBAUTHN_CHALLENGE: makeDoNamespace(challengeHandler),
-    DB: {} as D1Database,
+    DB: makeGuardedInsertD1(async () => ({ meta: { changes: 1 } })),
     CACHE: {
       get: vi.fn().mockResolvedValue(null),
       put: vi.fn().mockResolvedValue(undefined),
@@ -962,14 +973,14 @@ describe('persistNewCredential concurrent passkey limit', () => {
           await allReadsStarted
           return PASSKEY_LIMIT - 1
         }),
-        insert: vi.fn(async () => {
-          if (activeCount >= PASSKEY_LIMIT) throw new Error('passkey_limit_exceeded')
-          activeCount += 1
-          return { id: crypto.randomUUID() }
-        }),
       },
       mfaFactors: { insert: vi.fn() },
     }
+    const d1 = makeGuardedInsertD1(async () => {
+      if (activeCount >= PASSKEY_LIMIT) throw new Error('passkey_limit_exceeded')
+      activeCount += 1
+      return { meta: { changes: 1 } }
+    })
     const verified = {
       publicKey: new Uint8Array([1]),
       coseAlg: -7,
@@ -984,8 +995,9 @@ describe('persistNewCredential concurrent passkey limit', () => {
       ['credential-a', 'credential-b', 'credential-c'].map((credentialIdBase64) =>
         persistNewCredential({
           db: db as never,
+          d1,
           tenantId: 'tenant-1',
-          userId: 'user-1',
+          session: { sessionId: 'sess-1', userId: 'user-1', status: 'active' },
           credentialIdBase64,
           verified: verified as never,
           transports: [],

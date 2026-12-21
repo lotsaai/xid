@@ -518,6 +518,7 @@ entity).
 | access_token_format                 | text            | NOT NULL                                      | `'jwt'`                                         | `jwt`/`opaque` (see chapter 03 section 3)                                                                                                              |
 | access_token_ttl_sec                | integer number  | nullable                                      | null                                            | Nullable; NULL means inherit the tenant token policy (the three-level chain application -> org -> instance, bounds 60-86400, see chapter 03 section 3) |
 | id_token_signed_alg                 | text            | NOT NULL                                      | `'ES256'`                                       | Overridable per client (`RS256`/`PS256`)                                                                                                               |
+| access_token_signing_alg            | text            | nullable                                      | null                                            | `NULL` = classical ES256; `ML-DSA-65` opts the client in to PQ `client_credentials` tokens (see 00 7.1)                                                |
 | first_party                         | integer boolean | NOT NULL                                      | `0`                                             | First-party clients skip consent (see chapter 03 section 10.5)                                                                                         |
 | require_org_context                 | integer boolean | NOT NULL                                      | `0`                                             | Force org selection (see chapter 02 section 4)                                                                                                         |
 | custom_claims_config                | text json       | NOT NULL                                      | `{}`                                            | Client-level custom claim injection declaration (see chapter 02 section 7.1; keys MUST be declared explicitly)                                         |
@@ -773,8 +774,9 @@ Indexes: `INDEX(tenant_id, user_id, created_at)`.
 Indexes: `UNIQUE(token_hash)`, `INDEX(tenant_id, user_id)`.
 
 Issuing another password-reset link preserves every unconsumed row whose `expires_at` is still in
-the future. Each row remains independently single-use. Issuance may hard-delete only consumed or
-expired rows for the same user and purpose.
+the future. Each row remains independently single-use. A successful reset consumes the redeemed
+row and every other unconsumed `password_reset` row of the user in the same D1 batch. Issuance may
+hard-delete only consumed or expired rows for the same user and purpose.
 
 ### 12.3a verification_tokens (the shared short-lived token table for magic link and OTP, = the OtpCode/MagicLinkToken entities, see chapter 01 section 4)
 
@@ -1236,8 +1238,10 @@ concurrent double-spend defense rely on the CAS of a conditional UPDATE
 
 Access token plaintext never enters the database; only the `jti` of a JWT this issuer verified is
 stored. When `/revoke` matches an access token, a row is written here, and the resource endpoints
-(`/userinfo`, `/introspect`) reject by `tenant_id + jti` until the token expires, at which point a
-Cron job can clean it up.
+(`/userinfo`, `/introspect`) reject by `tenant_id + jti`. `expires_at` is the token `exp` in
+milliseconds for every writer. The hourly Cron job deletes a row only once
+`now >= expires_at + 61000`: the 60-second clock tolerance plus the whole last second in which a
+token is still accepted (chapter 03 section 11.3).
 
 The cross-tenant defense does not depend on this table: access token claims carry `tenant_id` (see
 chapter 05 section 8.1), and `/introspect` and `/userinfo` compare that claim against the current
@@ -1252,7 +1256,7 @@ signature does not imply the token belongs to the current tenant.
 | jti        | text          | NOT NULL                         | --            | The access token `jti`                                                      |
 | client_id  | text          | NOT NULL                         | --            | The token's owning client; `/revoke` only permits the same client to revoke |
 | subject    | text          | nullable                         | null          | The token `sub`, used only for audit and cleanup targeting                  |
-| expires_at | integer ts_ms | NOT NULL                         | token exp     | The denylist row can be cleaned up once the token expires                   |
+| expires_at | integer ts_ms | NOT NULL                         | token exp     | Cleaned up only once no lane accepts the token (`expires_at + 61000`)       |
 | revoked_at | integer ts_ms | NOT NULL                         | now           | When the revoke was received                                                |
 | created_at | integer ts_ms | NOT NULL                         | See 9.3       |                                                                             |
 
@@ -1262,8 +1266,11 @@ Indexes: `UNIQUE(tenant_id, jti)`, `INDEX(tenant_id, client_id)`, `INDEX(expires
 
 Stores only the metadata of access JWTs that can be revoked in cascade by a replay; the token
 plaintext never enters the database. `authorization_code` and `refresh_family_id` locate the affected
-jti values when a family or a code is revoked, copying the unexpired jti values into the
-access_token_revocations denylist (see 15.4a).
+jti values when a family or a code is revoked, and the subject or client locates them on credential
+change, authorization revocation, erasure or SCIM deprovisioning. Every such revocation copies the
+jti values still in the acceptance window (`expires_at > now - 61000`, the cleanup cutoff of 15.4a)
+into the access_token_revocations denylist (see 15.4a). No time-based cleanup deletes these rows;
+privacy erasure deletes a subject's rows in the batch that first copies them into the denylist.
 
 | Field              | Type          | Constraints                      | Default | Notes                                                              |
 | ------------------ | ------------- | -------------------------------- | ------- | ------------------------------------------------------------------ |
@@ -1274,7 +1281,7 @@ access_token_revocations denylist (see 15.4a).
 | subject            | text          | NOT NULL                         | --      | The token `sub`                                                    |
 | authorization_code | text          | nullable                         | null    | The originating code (for code replay cascading targeting)         |
 | refresh_family_id  | text          | nullable                         | null    | The originating family (for family revocation cascading targeting) |
-| expires_at         | integer ts_ms | NOT NULL                         | --      | The token exp; the row can be cleaned up after expiry              |
+| expires_at         | integer ts_ms | NOT NULL                         | --      | The token exp; no time-based cleanup                               |
 | created_at         | integer ts_ms | NOT NULL                         | See 9.3 |                                                                    |
 
 Indexes: `UNIQUE(tenant_id, jti)`, `INDEX(tenant_id, authorization_code)`,
@@ -1395,7 +1402,7 @@ parsing overhead and field ordering ambiguity, consistent with CertStore (see 16
 | id                      | text           | PK                           | `sk_`+nanoid |                                                                                                                                                                          |
 | instance_id             | text           | NOT NULL, FK -> instances.id | --           | The instance issuer's default signing key                                                                                                                                |
 | kid                     | text           | NOT NULL                     | --           | The JWK key id used in the JWKS output; see `UNIQUE(instance_id,kid)`                                                                                                    |
-| alg                     | text           | NOT NULL                     | `'ES256'`    | `ES256` (default) / `RS256` / `PS256`                                                                                                                                    |
+| alg                     | text           | NOT NULL                     | `'ES256'`    | `ES256` (default) / `RS256` / `PS256` classical lane; `ML-DSA-65` opt-in PQ lane (`client_credentials` only, `pq_` kid, see chapter 00 section 7.1)                      |
 | public_key_jwk          | text json      | NOT NULL                     | --           | The public JWK (served directly by the JWKS endpoint, see /jwks in chapter 03 section 1)                                                                                 |
 | private_key_iv          | blob buffer    | NOT NULL                     | --           | The AES-256-GCM IV (12 bytes)                                                                                                                                            |
 | private_key_ciphertext  | blob buffer    | NOT NULL                     | --           | The private key ciphertext wrapped by the KEK (AES-256-GCM); the plaintext private key exists only briefly inside the isolate (see the signing-keys rule)                |
@@ -1406,9 +1413,22 @@ parsing overhead and field ordering ambiguity, consistent with CertStore (see 16
 | retire_after            | integer ts_ms  | nullable                     | null         | Delete the public key once old tokens have expired                                                                                                                       |
 | created_at / updated_at | integer ts_ms  | NOT NULL                     | See 9.3      |                                                                                                                                                                          |
 
-Indexes: `UNIQUE(instance_id, kid)`, `INDEX(instance_id, status)`. JWKS publishes every unexpired
-public key with `status IN (active,next,retiring)` (multiple kids coexist so rotation never interrupts
-verification, see the signing-keys rule).
+Indexes: `UNIQUE(instance_id, kid)`, `INDEX(instance_id, status)`, and partial UNIQUE(instance_id)
+per lane: `instance_signing_keys_instance_next_unq` (`status = 'next' AND alg <> 'ML-DSA-65'`),
+`instance_signing_keys_instance_pq_next_unq` (`status = 'next' AND alg = 'ML-DSA-65'`) and
+`instance_signing_keys_instance_pq_active_unq` (`status = 'active' AND alg = 'ML-DSA-65'`). JWKS
+publishes every unexpired public key with `status IN (active,next,retiring)` (multiple kids coexist
+so rotation never interrupts verification, see the signing-keys rule); `ML-DSA-65` rows are emitted
+as RFC 9964 `AKP` keys and never enter the classical signer set.
+
+Migration `0033_pq_signing_keys.sql` narrows the classical `next` index by dropping and recreating it
+under the same name; older code never writes `ML-DSA-65` rows, so it sees the same constraint. The
+migration compatibility gate (`apps/server/scripts/assert-migration-compatibility.mjs`) accepts that
+`DROP INDEX` only inside that file and only as the exact ordered block it ships: the drop, then
+`instance_signing_keys_instance_pq_next_unq`, `instance_signing_keys_instance_pq_active_unq` and the
+narrowed `instance_signing_keys_instance_next_unq`, each a `CREATE UNIQUE INDEX` with exactly those
+columns and predicates. A bare drop, a replacement with a different name, column, predicate or
+uniqueness, a partial block, a reordered block, or the drop in another file fails the gate.
 
 ### 16.5 directories (SCIM directory connections, see chapter 04 sections 6 and 10.2)
 

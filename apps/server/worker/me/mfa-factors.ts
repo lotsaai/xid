@@ -213,11 +213,14 @@ app.post('/totp/verify', async (c) => {
     d1: c.env.DB,
     replayStore: c.env.WEBAUTHN_CHALLENGE,
     kekRaw: c.env.KEK,
-    userId: session.userId,
+    session,
     factorId: body.factorId,
     code: body.code,
   })
   if (!result.ok) {
+    if (result.error.reason === 'enrollment_not_current') {
+      throw new AppError('unauthorized', { httpStatus: 401 })
+    }
     throw new AppError(result.error.reason === 'already_active' ? 'already_exists' : 'mfa_invalid')
   }
 

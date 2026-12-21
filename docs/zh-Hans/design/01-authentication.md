@@ -1,4 +1,4 @@
-<!-- xid-translation source=docs/design/01-authentication.md source-commit=working-tree source-blob=5914a2c869857fcef614423de2818da52e4ef269 -->
+<!-- xid-translation source=docs/design/01-authentication.md source-commit=ced1475 source-blob=c1fe22c25471d4eac92a7015dba3f5fbc58c7c22 -->
 
 > Translation of `docs/design/01-authentication.md` at commit `5d55b0c`. The English version is authoritative.
 > 本文是 [`docs/design/01-authentication.md`](../../design/01-authentication.md) 的中文翻译,英文版为准。两版不一致时以英文版为准。
@@ -179,8 +179,8 @@ UTF-8 解码后 `JSON.parse`,按以下顺序校验,任一失败即拒绝并返�
 - 存量 bcrypt 读取时原地迁移(验证通过后重哈希 Argon2id)
 - breach detection:注册和改密强制检查,登录异步检查不阻断,标记 pwned 后下次登录提示重置
 - 重置 token 只存哈希(SHA-256),token 本身不入 DB,防 DB 泄露后重放
-- 再次发送重置邮件不会撤销仍在 15 分钟 TTL 内且尚未消费的旧链接。每条链接仍各自单次有效;
-  后续签发会顺带清理已消费和已过期行。
+- 再次发送重置邮件不会撤销仍在 15 分钟 TTL 内且尚未消费的旧链接。每条链接仍各自单次有效,
+  直到其中一条完成重置并消费其余链接;后续签发会顺带清理已消费和已过期行。
 - 从 Organization-scoped Hosted Auth 页面进入密码找回时,两个方向都必须保留
   `organization_id` 和 locale。请求通过正常 Tenant resolver 使用该 Organization hint;
   如果丢失,枚举抗性的请求会静默落到 Instance default Tenant,导致有效的 Organization-local
@@ -194,12 +194,68 @@ UTF-8 解码后 `JSON.parse`,按以下顺序校验,任一失败即拒绝并返�
   每个匹配 Organization 各自执行限流、策略检查和重置邮件发送,响应仍是同一个 `200`。Instance
   根域上的 session cookie 已选定租户时,该邮箱实际所属的 Organization 同样收到重置邮件(以及重发的
   验证邮件),Organization A 的 cookie 不会让 Organization B 的账户收不到邮件。
-- reset token 同时携带 `email_hash`(收件 Email 的 SHA-256)。完成重置即证明控制该邮箱:
-  如果它仍是用户未验证的主邮箱,重置会把它标为已验证;`hosted_password` 账户首次设密时,
-  获得与邮箱验证相同的默认 Membership。
+- reset token 同时携带 `email_id`(签发时收件 Email 的 `user_emails` 行 id)和 `email_hash`
+  (该地址的 SHA-256)。签发按 Tenant、用户和 normalized 地址直接查找该行,行不存在或不具备
+  找回资格时不签发。只有两类行具备资格:用户当前的主邮箱(`users.primary_email_id` 指向该行;
+  无论是否已验证,因此首次设密和未验证主邮箱的证明仍可用),或已验证的非主邮箱(`verified`
+  已置位且 `verification_status = 'verified'`)。仅关联在用户上不够:未验证的非主邮箱(例如从未
+  验证就被降级的原主邮箱)按不存在的行处理。在 `POST /auth/forgot-password` 中,在地址查找与签发
+  之间消失或转移到其他用户的行按未知 Email 处理:该 Tenant 不发送,其余匹配的 Organization 照常
+  处理,响应仍是同一个 `200`;其他失败照常抛出。管理员和自助发送方对缺失的收件人仍以
+  `invalid_request` 拒绝。已认证的自助发送方 `POST /v1/me/password/setup-link` 比该规则更窄:它
+  要求权威主邮箱指针(`users.primary_email_id` 已设置,且指向同一 Tenant 内同一用户的行),且该行
+  两个字段都已验证(`verified` 已置位且 `verification_status = 'verified'`)。它绝不回退到标记为
+  primary 的行、最早的行或任何其他 Email。handler 传入它选中的行 id,签发在 verified-primary 条件
+  下只查找该行;handler 读取之后主邮箱发生变化或失去验证时不签发,并返回 `invalid_request`。注册
+  后的首次设密,以及发往已验证非主邮箱的 `POST /auth/forgot-password`,仍按通用规则。
+  `POST /v1/users/:id/password-reset` 通过限定 Tenant 和用户的直接查找确定收件人:
+  `primary_email_id` 指向的行,否则为标记为 primary 的行,绝不对用户的 Email 做有界列举。兑换时按
+  id、用户和 Tenant 精确加载该行(不列举用户的 Email),并要求其地址的哈希等于 `email_hash`。删除
+  该 Email 后重新登记同一地址会创建新行,因此为旧行签发的链接以 `token_invalid` 失败。查找不是最终
+  判定:签名是异步的,所以 token 行由一条条件 `INSERT ... SELECT ... WHERE EXISTS` 持久化,在同一
+  语句内重新断言 Tenant、用户、已签名的行 id、normalized 地址和发送方的资格规则(通用规则;setup
+  link 则为两个字段都已验证的权威主邮箱)。必须恰好插入一行,才会审计本次签发、清理旧 token 行或
+  把邮件入队。收件人在查找与插入之间被删除、替换、降级或失去验证时,不持久化、不审计、不入队,
+  发送方按上文的失效收件人处理(forgot-password 返回 `200`,其他返回 `invalid_request`)。该守卫
+  止于插入:入队和投递是异步的,不与插入原子提交;插入之后的变化由下文的兑换守卫拦截。`email_id`
+  出现之前签发的链接没有行绑定,同样以 `token_invalid` fail closed;用户需重新申请链接。完成重置
+  即证明控制该邮箱:如果它仍是用户未验证的主邮箱,重置会把它标为已验证;`hosted_password` 账户
+  首次设密时,获得与邮箱验证相同的默认 Membership。
 - 重置成功后,在签发新 session 之前撤销该用户的全部既有凭据:SessionDO 条目、状态为
   `active`、`pending_mfa`、`pending_mfa_setup` 的 D1 sessions、通过 denylist 撤销未过期的
-  access token,以及全部 refresh-token family。修改密码执行相同撤销,但保留当前 session。
+  access token、全部 refresh-token family,以及该用户其他所有未消费的重置链接。修改密码执行相同
+  撤销(重置链接除外),但保留当前 session。
+- 重置兑换在写入时重新校验资格,而不只在预检中校验:token 行属于 token 的 Tenant、绑定同一用户、
+  未消费且未过期;用户仍为 `active` 且未删除;收件 Email 仍是 `email_id` 指向的 `user_emails`
+  行,地址与 `email_hash` 一致,属于该 Tenant 内的该用户,且该行仍满足签发规则(当前主邮箱,或
+  非主邮箱时已验证)。token 消费、Email 证明、初始默认 Membership、密码写入(旧哈希归档到历史)
+  和 D1 凭据切断在同一个 D1 batch 中提交。每条语句都重新断言这些条件,因此任一条件不满足或并发
+  兑换落败都不留下任何写入,并返回 `token_invalid`。batch 期间的 D1 存储错误则不同:整个 batch
+  回滚,不留下任何写入且 token 保持未消费,请求返回 HTTP 500 `server_error`;同一链接可以重试。
+  预检之后由其他路径写入的密码,会像任何当前密码一样归档到历史并被替换。
+- 在该 batch 中,只有当绑定行仍是用户当前主邮箱(`users.primary_email_id = email_id`)时,
+  Email 证明才把它标为已验证。只有在同一快照中绑定行是当前主邮箱且已验证、用户为
+  `hosted_password`、本次兑换前没有密码行、且续跑没有有意跳过默认 Membership 时,才插入初始
+  默认 Membership。因此已验证的非主邮箱收件人可以重置密码,但永远不会获得该证明或初始
+  Membership。这些语句可能改动零行(已验证、已验证但不再是主邮箱、已有密码、已有 Membership);
+  只有最后对被兑换 token 的单次消费决定成败。
+- SessionDO revoke-all 在该提交之后运行;D1 和 SessionDO 是两个独立存储,不会原子提交。读取
+  session 同时要求 D1 状态和 SessionDO,所以已提交的 D1 切断已经拒绝旧 session。SessionDO 失败时
+  请求以 `server_error` fail closed,不签发新 session;token 保持已消费,新密码、Email 证明和初始
+  Membership 保持生效,用户用新密码登录。重试同一链接返回 `token_invalid`。
+- 完成第二因素(`/mfa` 挑战、passkey 挑战,或强制的 TOTP 或 passkey 设置)时,用一条条件 D1
+  更新提升 session:匹配 session id、用户和 Tenant,以及读取 session 时的确切状态
+  (`pending_mfa`、`pending_mfa_setup`,或重新验证时的 `active`)。该更新必须恰好改动一行;否则
+  请求以 `unauthorized` 失败,不记录 session 激活,也不签发 step-up。读取之后把 session 设为
+  `revoked` 的凭据切断因此总会胜出,即使其 SessionDO revoke-all 失败,因为 revoked 行永远不会
+  匹配。
+- 登记因素(注册 passkey,或激活 pending 状态的 TOTP 因素)不只在请求认证时检查授权 session,
+  还在 D1 写入本身中再次检查。passkey 插入和 TOTP `pending` -> `active` 更新各自带一个针对
+  session 行的条件:相同的 Tenant、用户和 session id,读取时的确切状态(`active`,或强制设置时
+  的 `pending_mfa_setup`),且 `expires_at` 仍在未来。TOTP 更新还要求该因素是该用户自己的、仍处于
+  `pending` 的 `totp` 因素。写入必须恰好改动一行,请求才会报告成功、激活 session 或签发
+  step-up;否则以 `unauthorized` 失败,不留下任何凭据。读取之后撤销该 session 的凭据切断因此也会
+  阻止新因素落地。切断之前已登记的凭据不受影响。
 - 设置新密码(重置、首次设密、修改)按同一顺序校验:长度 12-128(`validation_failed`)、
   HIBP(`password_breached`)、最近历史(`password_reused`)。每种失败都带密码字段的
   `meta.paramName`。
@@ -357,8 +413,8 @@ turnstileToken }`,形状与 forgot-password 相同:格式错误、未知邮箱�
   错误状态,不得向浏览器展示 API JSON。只有 `POST /auth/magic-link/verify` 可以消费 token 并签发
   session。
 - 重发 magic link 不会撤销仍在 15 分钟 TTL 内且尚未消费的其他链接,每条签发链接各自单次有效。
-  Email verification 和 password reset 使用相同的并行有效规则;OTP 则有意只保留每个 user/channel
-  最新签发的 code。
+  Email verification 和 password reset 使用相同的并行有效规则(完成一次重置会消费该用户的其他
+  重置链接);OTP 则有意只保留每个 user/channel 最新签发的 code。
 - OTP 存 SHA-256 哈希,验证成功后立即标为 consumed
 - OTP send 和 verify 通过同一个函数解析租户,使用相同的渠道、identifier、Organization hint、
   intent 和 application client,验证码总在签发它的租户内校验

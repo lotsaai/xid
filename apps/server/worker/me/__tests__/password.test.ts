@@ -373,6 +373,7 @@ describe('POST /v1/me/password/setup-link', () => {
       user_id: 'u_1',
       email: 'ada@example.com',
       verified: 1,
+      verification_status: 'verified',
       is_primary: 1,
       created_at: now,
       updated_at: now,
@@ -395,10 +396,19 @@ describe('POST /v1/me/password/setup-link', () => {
   }
 
   it('sends a password_reset setup email when the primary email is verified', async () => {
-    const db = makeFakeD1({
+    const fake = makeFakeD1({
       users: [userRow()],
       user_emails: [emailRow()],
       password_reset_tokens: [],
+    })
+    // The fake D1 cannot evaluate the conditional token insert, so it reports one inserted row
+    // here; password-setup-link.test.ts covers that insert's eligibility on real SQLite.
+    const db = asUnknown<D1Database>({
+      ...fake,
+      prepare: (sql: string) =>
+        sql.includes('INSERT INTO password_reset_tokens')
+          ? { bind: () => ({ run: async () => ({ meta: { changes: 1 } }) }) }
+          : fake.prepare(sql),
     })
     const { env, emailSend } = makeSetupEnv(db)
     const app = buildApp({

@@ -1593,6 +1593,33 @@ describe('platform-console happy path:instance_manager 放行 + 契约响应形�
     })
   })
 
+  it('keeps the ML-DSA-65 opt-in when PATCH /v1/platform/settings changes token lifetimes', async () => {
+    const instanceRow = makeSettingsInstanceRow({
+      token_policy: '{"access_token_ttl_sec":600,"ml_dsa_client_credentials":true}',
+    })
+    const { env, cookie } = await instanceManagerEnv({ instances: [instanceRow] })
+    const app = buildApp()
+
+    const res = await doPatch({
+      app,
+      env,
+      path: '/v1/platform/settings',
+      body: { tokenPolicy: { accessTokenTtlSec: 300 } },
+      cookie,
+    })
+
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as Record<string, unknown>
+    expect(body['tokenPolicy']).toMatchObject({
+      accessTokenTtlSec: 300,
+      mlDsaClientCredentials: true,
+    })
+    expect(JSON.parse(String(instanceRow['token_policy']))).toMatchObject({
+      access_token_ttl_sec: 300,
+      ml_dsa_client_credentials: true,
+    })
+  })
+
   it('PATCH /v1/platform/settings tokenPolicy 越界 -> 422', async () => {
     const instanceRow = makeSettingsInstanceRow()
     const { env, cookie } = await instanceManagerEnv({ instances: [instanceRow] })

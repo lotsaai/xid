@@ -20,7 +20,7 @@ import { readJsonBody, validateBody } from '../lib/validate'
 import { enforceVerifyRateLimit, resetVerifyAccountRateLimit } from '../lib/verify-rate-limit'
 import { sendPasswordResetEmail } from '../me-auth/password-reset-token'
 import { enforceSendRateLimit, requestIp } from '../me-auth/shared'
-import { loadPrimaryEmail, requireSession, toIso } from './shared'
+import { requireSession, toIso } from './shared'
 
 // 已有密码时必须带旧密码;没有密码时省略 currentPassword,在 step-up 窗口内直接设置。
 // newPassword 只要求 string,长度/HIBP/历史重用留业务层。
@@ -187,8 +187,16 @@ app.post('/setup-link', async (c) => {
   )
   if (!user) throw new AppError('unauthorized', { httpStatus: 401 })
 
-  const primary = await loadPrimaryEmail(c, user.id, user.primaryEmailId)
-  if (!primary?.verified) throw new AppError('invalid_request', { httpStatus: 400 })
+  // Only the authoritative primary pointer, verified on both fields; never the is_primary or
+  // oldest-row fallback of loadPrimaryEmail. Issuance re-asserts this against drift.
+  const primary = user.primaryEmailId
+    ? await db.userEmails.findOne(
+        and(eq(schema.userEmails.id, user.primaryEmailId), eq(schema.userEmails.userId, user.id)),
+      )
+    : undefined
+  if (!primary?.verified || primary.verificationStatus !== 'verified') {
+    throw new AppError('invalid_request', { httpStatus: 400 })
+  }
 
   await enforceSendRateLimit(c.env, `pwreset:${tenant.tenantId}`, primary.email)
   await sendPasswordResetEmail({
@@ -198,6 +206,8 @@ app.post('/setup-link', async (c) => {
     userId: user.id,
     email: primary.email,
     locale: c.get('locale'),
+    recipient: 'verified_primary',
+    emailId: primary.id,
   })
 
   return c.json({ ok: true })

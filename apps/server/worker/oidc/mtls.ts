@@ -1,5 +1,6 @@
 // RFC 8705 mTLS 客户端认证:读 CF `cf.tlsClientAuth`,匹配已注册 subject DN。
 
+import { base64UrlEncode } from '@xid-kit/crypto'
 import type { Context } from 'hono'
 import type { XidHonoEnv } from '../lib/types'
 import { isDevOrTestEnvironment } from '../test-harness/dev-gate'
@@ -124,6 +125,15 @@ export function verifyTlsClientAuth(client: ClientRow, tls: TlsClientAuthMetadat
 
 export function mtlsCertThumbprint(tls: TlsClientAuthMetadata): string {
   return tls.certFingerprintSHA256.replace(/:/g, '').toLowerCase()
+}
+
+// RFC 8705 3.1: x5t#S256 is base64url of the 32 SHA-256 digest bytes, not of the hex text.
+// null: not exactly 32 bytes of lowercase hex, so no confirmation value can be signed.
+export function x5tS256FromThumbprint(thumbprint: string): string | null {
+  if (!/^[0-9a-f]{64}$/.test(thumbprint)) return null
+  const digest = new Uint8Array(32)
+  for (let i = 0; i < 32; i++) digest[i] = Number.parseInt(thumbprint.slice(i * 2, i * 2 + 2), 16)
+  return base64UrlEncode(digest)
 }
 
 export function readMtlsBinding(c: Context<XidHonoEnv>, client: ClientRow): MtlsBinding | null {

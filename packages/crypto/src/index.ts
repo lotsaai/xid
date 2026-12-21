@@ -37,3 +37,11 @@ export { p1363ToDer, derToP1363 } from './ecdsa-sig'
 
 export type { PublicJwk, Jwks } from './jwks'
 export { exportPublicJwk, buildJwks, importJwkForVerify } from './jwks'
+
+export type { MlDsaPublicJwk, MlDsaUnsupported } from './ml-dsa'
+export {
+  generateMlDsaSigningKey,
+  loadMlDsaSigningKey,
+  mlDsaPublicJwk,
+  signMlDsaJwt,
+} from './ml-dsa'

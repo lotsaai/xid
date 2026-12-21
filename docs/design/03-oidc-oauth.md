@@ -7,20 +7,20 @@ YES; advanced items carry a priority.
 
 ## 1. Endpoints
 
-| Endpoint                                | Specification        | Must | Decision                                                                                                                                                                                                                                                                                                                |
-| --------------------------------------- | -------------------- | ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| /.well-known/openid-configuration       | OIDC Discovery       | YES  | All fields; the issuer is the instance domain                                                                                                                                                                                                                                                                           |
-| /.well-known/oauth-authorization-server | RFC 8414             | YES  | Emitted from the same source as the OIDC discovery document, so the two metadata documents cannot drift apart                                                                                                                                                                                                           |
-| /authorize                              | OIDC Core / RFC 6749 | YES  | Supports response_mode=query/fragment/form_post                                                                                                                                                                                                                                                                         |
-| /token                                  | RFC 6749             | YES  | Strict TLS, `Cache-Control: no-store`                                                                                                                                                                                                                                                                                   |
-| /userinfo                               | OIDC Core            | YES  | HTTPS only; both JWT and JSON responses (negotiated through Accept); with scope=phone it emits phone_number and phone_number_verified (from the user_phones table); CORS preflight plus a public-client origin allowlist (same pattern as /token, sharing a helper); successful responses also carry `Pragma: no-cache` |
-| /jwks                                   | OIDC Discovery       | YES  | Multiple kids in parallel, so key rotation never interrupts verification                                                                                                                                                                                                                                                |
-| /introspect                             | RFC 7662             | YES  | Confidential clients or trusted resource servers only; DPoP-aware (when cnf.jkt is present it returns token_type=DPoP and echoes cnf, otherwise the original Bearer/refresh_token semantics); successful responses also carry `Pragma: no-cache`                                                                        |
-| /revoke                                 | RFC 7009             | YES  | Both access and refresh token types; 200 responses carry `Cache-Control: no-store` plus `Pragma: no-cache`                                                                                                                                                                                                              |
-| /end_session                            | OIDC RP-Init Logout  | YES  | Accepts id_token_hint and post_logout_redirect_uri                                                                                                                                                                                                                                                                      |
-| /device_authorization                   | RFC 8628             | YES  | Includes interval and expires_in, with polling rate limits; verification_uri carries client_id so `/activate` and its API resolve the client's tenant                                                                                                                                                                   |
-| /par                                    | RFC 9126             | YES  | Returns a request_uri valid for 60 seconds and usable once; successful responses also carry `Pragma: no-cache`                                                                                                                                                                                                          |
-| /register                               | RFC 7591 / RFC 7592  | YES  | Dynamic registration plus management endpoints (read/update/delete); an initial access token or software_statement is rejected until a trust root is configured; persists backchannel_logout_session_required across create, read, and update because every logout_token carries sid                                    |
+| Endpoint                                | Specification        | Must | Decision                                                                                                                                                                                                                                                                                                                                    |
+| --------------------------------------- | -------------------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| /.well-known/openid-configuration       | OIDC Discovery       | YES  | All fields; the issuer is the instance domain                                                                                                                                                                                                                                                                                               |
+| /.well-known/oauth-authorization-server | RFC 8414             | YES  | Emitted from the same source as the OIDC discovery document, so the two metadata documents cannot drift apart                                                                                                                                                                                                                               |
+| /authorize                              | OIDC Core / RFC 6749 | YES  | Supports response_mode=query/fragment/form_post                                                                                                                                                                                                                                                                                             |
+| /token                                  | RFC 6749             | YES  | Strict TLS, `Cache-Control: no-store`                                                                                                                                                                                                                                                                                                       |
+| /userinfo                               | OIDC Core            | YES  | HTTPS only; both JWT and JSON responses (negotiated through Accept); with scope=phone it emits phone_number and phone_number_verified (from the user_phones table); CORS preflight plus a public-client origin allowlist (same pattern as /token, sharing a helper); successful responses also carry `Pragma: no-cache`                     |
+| /jwks                                   | OIDC Discovery       | YES  | Multiple kids in parallel, so key rotation never interrupts verification                                                                                                                                                                                                                                                                    |
+| /introspect                             | RFC 7662             | YES  | Confidential clients or trusted resource servers only; echoes the verified sender constraint (cnf.jkt: token_type=DPoP; mTLS cnf.x5t#S256: token_type=Bearer; an access token whose cnf is not exactly one of these is inactive; otherwise the original Bearer/refresh_token semantics); successful responses also carry `Pragma: no-cache` |
+| /revoke                                 | RFC 7009             | YES  | Both access and refresh token types; 200 responses carry `Cache-Control: no-store` plus `Pragma: no-cache`                                                                                                                                                                                                                                  |
+| /end_session                            | OIDC RP-Init Logout  | YES  | Accepts id_token_hint and post_logout_redirect_uri                                                                                                                                                                                                                                                                                          |
+| /device_authorization                   | RFC 8628             | YES  | Includes interval and expires_in, with polling rate limits; verification_uri carries client_id so `/activate` and its API resolve the client's tenant                                                                                                                                                                                       |
+| /par                                    | RFC 9126             | YES  | Returns a request_uri valid for 60 seconds and usable once; successful responses also carry `Pragma: no-cache`                                                                                                                                                                                                                              |
+| /register                               | RFC 7591 / RFC 7592  | YES  | Dynamic registration plus management endpoints (read/update/delete); an initial access token or software_statement is rejected until a trust root is configured; persists backchannel_logout_session_required across create, read, and update because every logout_token carries sid                                                        |
 
 Multi-tenancy follows Zitadel's instance issuer model. Hosted production defaults to
 `issuer = https://xid.dev`. An Organization is the boundary for policy, membership, RBAC, data
@@ -794,7 +794,75 @@ conditional UPDATE is a natural CAS):
 - **Revocation propagation**: revoking a family also writes that family's access tokens into
   `access_token_revocations`. An explicit `/revoke` of an access token writes the `jti` of the JWT
   this issuer verified into `access_token_revocations`. `/userinfo` and `/introspect` reject by
-  `tenant_id + jti`, and the cleanup job reclaims the row after `expires_at`.
+  `tenant_id + jti`. Every writer stores the row's `expires_at` as the token `exp` in
+  milliseconds, the value `access_token_issuances` already records. Both lanes compare whole
+  seconds and keep accepting a token while `floor(now / 1000) <= exp + 60`, through the last
+  millisecond of second `exp + 60`. The hourly cleanup therefore deletes a row only once
+  `now >= expires_at + 61000` (the 60-second tolerance plus that whole last accepted second), so a
+  revoked token never reads as active again while any lane would still accept it. Retention never
+  changes which tokens verify. Every bulk revocation that copies rows from `access_token_issuances`
+  (family and code replay, credential change, application authorization revocation, privacy
+  erasure, SCIM deprovisioning) selects with the same acceptance window, `expires_at > now - 61000`,
+  so a token past `exp` but still accepted within the tolerance is revoked too. Nothing deletes an
+  `access_token_issuances` row by time; only privacy erasure deletes them, in the batch that first
+  copies them into the denylist. Concurrent `/revoke` calls for the same token by its owner write
+  with `ON CONFLICT (tenant_id, jti) DO NOTHING`: one row is stored and every caller gets the same
+  `200`; any other storage failure is still `server_error`.
+- **ML-DSA-65 access tokens online**: `/introspect` and `/revoke` also accept the optional ML-DSA-65
+  `client_credentials` access token (chapter 00 section 7.1). The protected header only selects a
+  lane: `alg = 'ML-DSA-65'` selects the PQ lane, and its header may carry only `alg`, `kid` and an
+  access-token `typ` (`at+jwt` or `application/at+jwt`). The `kid` must name a TenantContext PQ key
+  that is exactly `active` or `retiring`; a `next` key, a retired key, or a classical kid is not
+  accepted, and a classical header never reaches PQ keys. Verification imports only the public AKP
+  key into native Web Crypto ML-DSA-65; it fetches no key over the network and loads no private
+  key. After the signature verifies, the PQ lane requires the signed `iss` to equal the Tenant
+  issuer, `tenant_id` to equal the Tenant (no legacy exemption), finite numeric `exp`, `iat` and
+  `nbf` within the 60-second tolerance, a string `client_id` equal to `sub` (a machine token), and a
+  string `jti`. Any failure is the same `active: false` (introspection) or empty `200`
+  (revocation) as an unknown token, with no fallback to the other lane. Verification does not
+  consult the issuance opt-ins, so pausing issuance (tenant, client or resource server) does not
+  stop introspection or revocation of tokens already issued. The classical lane is unchanged:
+  `/introspect` still accepts a classical token without `tenant_id` and rejects an explicit
+  foreign `tenant_id`; `/revoke` now also ignores an explicit foreign `tenant_id`. Introspection
+  stays limited to trusted first-party clients and revocation to the client named by the token's
+  `client_id`. When the PQ verifier or the denylist store is unavailable, `/revoke` fails with
+  `server_error` instead of reporting a revocation that did not happen.
+- **Introspection outages are not inactive**: `/introspect` authenticates the caller first. After
+  that, when either lane's verification key or native verifier fails, or the denylist read fails, it
+  answers the generic `server_error` and does not try the token as a refresh token. Only a token
+  that is malformed, fails its signature or claims, is expired, is revoked, or carries an
+  unrecognized `cnf` is `active: false`, and only those continue to the refresh-token lookup under
+  the default hint order. The refresh-token lane, its hint order and its own failure handling are
+  unchanged.
+- **Introspection echoes the verified binding**: for an active access token on either lane,
+  `/introspect` returns the signed `cnf` exactly as verified. `cnf.jkt` (DPoP, RFC 9449) reports
+  `token_type: DPoP`; `cnf["x5t#S256"]` (mTLS certificate binding, RFC 8705) reports
+  `token_type: Bearer` with that `cnf`. A token without `cnf` is unbound `Bearer`. A token whose
+  `cnf` is not an object holding exactly one of those members as a non-empty string is
+  `active: false`, so a binding the issuer did not write is never reported as an unbound token.
+- **mTLS confirmation encoding**: Cloudflare reports the verified client certificate as
+  `certFingerprintSHA256`, the SHA-256 digest in hex. Client authentication and the
+  `tls_client_auth_cert_thumbprints` allowlist keep comparing that lowercase hex form. Only the
+  signed access token's `cnf["x5t#S256"]`, on both the ES256 and ML-DSA-65 lanes, carries the RFC 8705
+  3.1 value: base64url without padding of the 32 digest bytes, decoded from the hex and never hashed
+  again. A fingerprint that is not exactly 32 bytes of hex (colons allowed) fails `/token` with
+  `server_error` and no token, never an unbound token. `/introspect` echoes that signed value
+  unchanged; a signed `x5t#S256` that is not the canonical 43-character base64url of 32 bytes (for
+  example the hex text) is a binding this issuer never writes and reads `active: false`. DPoP
+  `cnf.jkt` is unaffected.
+- **`/userinfo` enforces the certificate binding**: an access token whose signed `cnf` carries
+  `x5t#S256` is accepted at `/userinfo` only when the request presents a client certificate that
+  Cloudflare reports as verified (`certVerified: SUCCESS`) and whose `certFingerprintSHA256`, encoded
+  as above, equals the signed value exactly. A missing or unverified certificate, a different
+  certificate, a fingerprint that is not exactly 32 bytes of hex, or a signed value other than that
+  canonical encoding answers 401 `invalid_token` with the generic verification-failure description
+  and no claims. The check runs after the signature, `typ`, tenant, audience and revocation checks.
+  DPoP `cnf.jkt` and unbound Bearer tokens are unchanged.
+- **Offline verification is not revocation**: a resource server that verifies an access token
+  offline against JWKS (classical or ML-DSA-65, including the independent PQ verifier) never sees
+  `access_token_revocations`. A revoked token keeps verifying offline until its `exp`; only
+  `/introspect` reflects a revocation immediately. A resource server that needs immediate
+  revocation must introspect, or keep access token lifetimes short.
 
 ### 11.4 Idle / absolute timeout update policy
 

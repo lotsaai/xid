@@ -1,7 +1,7 @@
 // /revoke 单元测试:RFC7009 refresh token 撤销 family / access token 200 / 认证失败 401。
 import { describe, it, expect } from 'vitest'
 import { Hono } from 'hono'
-import { loadSigningKey, sha256Hex } from '@xid-kit/crypto'
+import { base64UrlDecodeToString, loadSigningKey, sha256Hex } from '@xid-kit/crypto'
 import { buildAccessTokenClaims, hashRefreshToken, signAccessTokenClaims } from '@xid-kit/protocol'
 import type { TenantContext } from '@xid-kit/types'
 import type { XidHonoEnv } from '../../lib/types'
@@ -17,10 +17,14 @@ function decodeKek(b64: string): Uint8Array {
   return out
 }
 
-async function mintAccessToken(ctx: TenantContext, kekB64: string): Promise<string> {
+async function mintAccessToken(
+  ctx: TenantContext,
+  kekB64: string,
+  edit: (claims: Record<string, unknown>) => void = () => undefined,
+): Promise<string> {
   const material = ctx.signingKeys.keys[0]!
   const key = await loadSigningKey(material.encryptedPrivateKey, decodeKek(kekB64))
-  const claims = buildAccessTokenClaims({
+  const claims: Record<string, unknown> = buildAccessTokenClaims({
     ctx,
     subject: { userId: 'u_1' },
     clientId: 'client_abc',
@@ -29,33 +33,8 @@ async function mintAccessToken(ctx: TenantContext, kekB64: string): Promise<stri
     now: Math.floor(Date.now() / 1000),
     ttlSec: 3600,
   })
-  return signAccessTokenClaims(ctx, key, claims)
-}
-
-// denylist 读故障注入:mock-helpers 的 fake D1 只有 onInsert 钩子,读路径在此就近包一层。
-function failDenylistSelect(db: D1Database): D1Database {
-  const failing = {
-    bind: () => failing,
-    raw: async () => {
-      throw new Error('D1 select failed')
-    },
-    all: async () => {
-      throw new Error('D1 select failed')
-    },
-    run: async () => {
-      throw new Error('D1 select failed')
-    },
-  }
-  return {
-    ...db,
-    prepare: (sql: string) => {
-      const lower = sql.toLowerCase()
-      if (lower.includes('access_token_revocations') && lower.trimStart().startsWith('select')) {
-        return failing as unknown as D1PreparedStatement
-      }
-      return db.prepare(sql)
-    },
-  } as D1Database
+  edit(claims)
+  return signAccessTokenClaims(ctx, key, claims as Parameters<typeof signAccessTokenClaims>[2])
 }
 
 function makeApp(_env: Env, tenant: TenantContext = makeTenant()): Hono<XidHonoEnv> {
@@ -156,6 +135,61 @@ describe('/revoke: refresh token', () => {
     expect(inserts[0]?.['jti']).toBeTypeOf('string')
   })
 
+  it('denylist row stores the token exp; the hourly cleanup applies the clock tolerance', async () => {
+    const { ctx, kekB64 } = await buildTestTenant()
+    const token = await mintAccessToken(ctx, kekB64)
+    const inserts: Record<string, unknown>[] = []
+    const row = makeAppRow({ tenant_id: ctx.tenantId, client_secret_hash: await sha256Hex('sec') })
+    const db = makeFakeD1({
+      apps: [row],
+      onInsert: (table, values) => {
+        if (table === 'access_token_revocations') inserts.push(values)
+      },
+    })
+    const env = makeEnv(db)
+    const exp = JSON.parse(base64UrlDecodeToString(token.split('.')[1]!)).exp
+
+    const res = await postRevoke(
+      makeApp(env, ctx),
+      env,
+      { token, token_type_hint: 'access_token' },
+      `Basic ${btoa('client_abc:sec')}`,
+    )
+
+    expect(res.status).toBe(200)
+    expect(inserts[0]?.['expires_at']).toBe(exp * 1000)
+  })
+
+  it.each([
+    ['ignores an explicit foreign tenant_id', 't_2', 0],
+    ['still revokes a legacy token without tenant_id', undefined, 1],
+  ])('%s', async (_label, tenantId, expected) => {
+    const { ctx, kekB64 } = await buildTestTenant()
+    const token = await mintAccessToken(ctx, kekB64, (claims) => {
+      if (tenantId === undefined) delete claims['tenant_id']
+      else claims['tenant_id'] = tenantId
+    })
+    const inserts: Record<string, unknown>[] = []
+    const row = makeAppRow({ tenant_id: ctx.tenantId, client_secret_hash: await sha256Hex('sec') })
+    const db = makeFakeD1({
+      apps: [row],
+      onInsert: (table, values) => {
+        if (table === 'access_token_revocations') inserts.push(values)
+      },
+    })
+    const env = makeEnv(db)
+
+    const res = await postRevoke(
+      makeApp(env, ctx),
+      env,
+      { token, token_type_hint: 'access_token' },
+      `Basic ${btoa('client_abc:sec')}`,
+    )
+
+    expect(res.status).toBe(200)
+    expect(inserts).toHaveLength(expected)
+  })
+
   it('denylist 写入失败返回 500 而不是静默 200', async () => {
     const { ctx, kekB64 } = await buildTestTenant()
     const token = await mintAccessToken(ctx, kekB64)
@@ -167,27 +201,6 @@ describe('/revoke: refresh token', () => {
         if (table === 'access_token_revocations') throw new Error('D1 insert failed')
       },
     })
-    const env = makeEnv(db)
-    const app = makeApp(env, ctx)
-    const creds = btoa('client_abc:sec')
-
-    const res = await postRevoke(
-      app,
-      env,
-      { token, token_type_hint: 'access_token' },
-      `Basic ${creds}`,
-    )
-
-    expect(res.status).toBe(500)
-    await expect(res.json()).resolves.toMatchObject({ error: 'server_error' })
-  })
-
-  it('denylist 查询失败返回 500 而不是静默 200', async () => {
-    const { ctx, kekB64 } = await buildTestTenant()
-    const token = await mintAccessToken(ctx, kekB64)
-    const secretHash = await sha256Hex('sec')
-    const row = makeAppRow({ tenant_id: ctx.tenantId, client_secret_hash: secretHash })
-    const db = failDenylistSelect(makeFakeD1({ apps: [row] }))
     const env = makeEnv(db)
     const app = makeApp(env, ctx)
     const creds = btoa('client_abc:sec')

@@ -110,9 +110,17 @@ export const instanceSigningKeys = sqliteTable(
   },
   (t) => [
     uniqueIndex('instance_signing_keys_instance_kid_unq').on(t.instanceId, t.kid),
+    // alg splits this table into independent classical and ML-DSA-65 rotation lanes; each lane
+    // allows only one next key.
     uniqueIndex('instance_signing_keys_instance_next_unq')
       .on(t.instanceId)
-      .where(sql`${t.status} = 'next'`),
+      .where(sql`${t.status} = 'next' AND ${t.alg} <> 'ML-DSA-65'`),
+    uniqueIndex('instance_signing_keys_instance_pq_next_unq')
+      .on(t.instanceId)
+      .where(sql`${t.status} = 'next' AND ${t.alg} = 'ML-DSA-65'`),
+    uniqueIndex('instance_signing_keys_instance_pq_active_unq')
+      .on(t.instanceId)
+      .where(sql`${t.status} = 'active' AND ${t.alg} = 'ML-DSA-65'`),
     index('instance_signing_keys_instance_status_idx').on(t.instanceId, t.status),
   ],
 )

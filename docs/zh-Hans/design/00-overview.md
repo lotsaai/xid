@@ -1,4 +1,4 @@
-<!-- xid-translation source=docs/design/00-overview.md source-commit=working-tree source-blob=1504f6b4c530388f86beafae24b191e2824ff8fc -->
+<!-- xid-translation source=docs/design/00-overview.md source-commit=working-tree source-blob=4ac706e766487c3fcec4791580d46f67e2cb4e99 -->
 
 > Translation of `docs/design/00-overview.md` at commit `5d55b0c`. The English version is authoritative.
 > 本文是 [`docs/design/00-overview.md`](../../design/00-overview.md) 的中文翻译,英文版为准。两版不一致时以英文版为准。
@@ -260,6 +260,18 @@ POST /v1/organizations/:orgId/custom-hostnames
 - 算法 ES256(密钥小、签名快、JWKS 体积小,优于 RS256;但对外仍支持 RS256 兼容老客户端)
 - 每个 instance 多 kid 并存,JWKS 输出所有未过期公钥,四步轮换(加新公钥 -> 等缓存 TTL -> 切签名 -> 旧 token 过期后删旧公钥)
 - 进阶合规(FIPS 140-2 L3)需求出现时接外部 KMS(mTLS 调用),架构预留替换点
+- 可选后量子通道(仅 `client_credentials` access token)。其 ML-DSA-65 密钥是同一张 `instance_signing_keys` 表中 `alg = 'ML-DSA-65'`、kid 前缀 `pq_` 的行,用同一 KEK 包裹;不存在第二张签名表。`alg` 值把该表划分为生命周期互相独立的两条通道:每个 classical 查询(TenantContext `signingKeys`、classical 激活端点、90 天发布 cron、bootstrap 修复、ops attention)都排除 `ML-DSA-65` 行,部分 UNIQUE 索引允许每个 instance 有一个 classical `next`,外加一个 PQ `next` 和一个 PQ `active`。PQ 密钥从不由 cron 发布,也从不成为 classical active 签名者。
+  - opt-in 三方同时满足且 fail closed。只有所请求 resource server 的 `signing_alg = 'ML-DSA-65'`、TenantContext token policy 设置 `mlDsaClientCredentials`、client 设置 `access_token_signing_alg = 'ML-DSA-65'` 时才使用该通道。要求 ML-DSA-65 的 resource server 绝不会拿到 ES256 `client_credentials` token:缺少 opt-in 返回 `invalid_target`;运行时没有原生 ML-DSA-65 或没有 active PQ 密钥时返回 `temporarily_unavailable`。仅有 client opt-in 不改变任何行为;不请求 PQ resource 的请求仍为 ES256。用户 grant、ID Token、discovery 算法列表和 org claims 不变。租户 opt-in 在每次 token policy 写入后保留:Instance settings 对 token 生命周期的 patch 保留 `ml_dsa_client_credentials`,未设置该字段的 Organization `token_policy` override 继承 Instance 值;Organization 的显式值优先
+  - 先发布后使用:Instance Manager 把 PQ 密钥发布为 `next`(需要 step-up);JWKS 立即以 RFC 9964 `AKP` 密钥输出它,发布后一个 JWKS 缓存 TTL 内拒绝激活。激活把上一个 PQ active 密钥转为 `retiring`,宽限期覆盖最长 access token TTL 加一个 JWKS TTL;每日 cron 将其 retire(第 4 步,与 classical 通道共用)
+  - 首次发布是运维检查点。step-up 发布 `POST` 是发布而不是激活:新的 `AKP` 密钥会同时到达每个 JWKS 读取方,而激活只改变签名者。在一个 JWKS 从未列出过 `AKP` 密钥的 Instance 上首次发布之前,运维方必须对该 issuer 下部署的每个读取方版本(每个 relying party 的 JWKS 库及其版本,以及每个解析该集合的中间层)持有正面证据,证明当集合同时列出 `AKP` 密钥时,无论密钥顺序如何、冷启动拉取还是刷新,它都能继续验证 classical token。任何读取方缺少该证据时,不要发布。XID 不检测、不盘点、不探测读取方,也没有用于此项检查的 API,因此证据来自运维方。当前 `@xid-kit/backend` 的证据来自其测试;这不说明更早的版本或其他库的情况
+  - JWKS KV 缓存键:`jwks:v2:` 加上 UTF-8 JSON 数组 `[issuer, activeClassicalKid, pqKids]` 的小写十六进制 SHA-256(Web Crypto),其中 `pqKids` 是已发布 PQ kid 集合按 UTF-16 code unit 排序的结果。JSON 编码保证各分量无歧义(issuer 或 kid 内的 `:` 或 `,` 不会让两个不同元组碰撞),摘要使键长对任何 issuer、kid 或轮换次数都保持 72 字节,`v2` 让它与更早的键形式分开,旧键不再被读取并自然过期。`/jwks` 的读取和每次失效都通过同一个共享函数推导该键。发布或 retire PQ 密钥会改变该键,因此不会返回过期的缓存 JWKS;classical 激活会删除上一个 active kid 与当前 PQ kid 集合对应的条目;PQ `next -> active` 不改变 kid 集合,也不改变输出的密钥
+  - classical 验证方在混合 JWKS 上继续工作。`@xid-kit/backend` 只导入 `alg` 为 ES256、RS256 或 PS256 且 `kty` 匹配(`EC` 或 `RSA`)的密钥,并按 RFC 7517 第 5 节的允许忽略其他密钥(例如 `AKP`),无论其在集合中的位置;`kid` 指向被忽略密钥的 token 验证失败。显式传入的单个 JWK 仍像以前一样被导入和校验
+  - 在线状态:`/introspect` 和 `/revoke` 用原生 Web Crypto,以 TenantContext 中 `active` 或 `retiring` 的 PQ 公钥验证 ML-DSA-65 access token,并校验已签名的 issuer、Tenant、access token 类型、时间、machine client 和 `jti`(见 03 章 11.3)。离线 JWKS 验证观察不到撤销
+  - 明文 PKCS8 和解码后的 KEK 在 `finally` 块中清零,失败时也是如此
+  - 运行时:Core 启用 `webcrypto_modern_algorithms` 兼容性标志,它在 workerd 中提供原生 ML-DSA-65(已在 workerd 1.20261001 上验证:生成、PKCS8 导出与不可导出重新导入、AKP JWK 往返、签名与验证)。未启用该标志时通道 fail closed
+  - 取舍:单表保持单一签名源(铁律 4),代价是每个 classical 查询都要带 `alg` 谓词;另建第二张表的方案被否决,因为它会引入第二个签名源
+  - 回滚先排空再删除任何东西。第一步暂停新的 PQ 签发:关闭 Instance 的 `ml_dsa_client_credentials`,并把每个启用它(`mlDsaClientCredentials` 或 `ml_dsa_client_credentials`)的 Organization `token_policy` override 设为 `false`,因为 Organization 的显式值优先;清除每个 PQ client 的 `access_token_signing_alg` 同样会暂停签发。保留每个 resource server 的 `signing_alg = 'ML-DSA-65'`:该 audience 随后以 `invalid_target` fail closed,绝不会拿到 ES256,而无关的 classical audience 照常工作。随后在整个排空期内保留支持 PQ 的 Core 构建、`active` PQ 密钥(`retiring` 密钥保留自己的 `retire_after`,它已覆盖其 token)和 `access_token_revocations` denylist,并让 PQ resource server 继续使用支持 PQ 的验证方;排空期为最后一个 PQ token 签发后的最长 access token TTL 加 60 秒时钟容差再加一个 JWKS TTL。在此之前,每个未过期的 PQ token 都保持可离线验证、可在线内省和撤销。只要 PQ token 仍可能被出示,就不要提前 retire PQ 密钥、不要降级 PQ resource server,也不要部署不含 PQ 通道的 Core 构建。只有排空之后才把 PQ 行设为 `retired`(`UPDATE ... SET status = 'retired' WHERE alg = 'ML-DSA-65'`)
+  - 与其回滚到 pre-PQ 代码,优先保留支持 PQ 的构建并暂停 PQ 签发。不含 PQ 通道的 Core 构建即使在排空之后也仍然禁止:它从不读取 resource server 的 `signing_alg`,因此会悄悄向每个要求 ML-DSA-65 的 audience 签发 ES256,而且其激活端点不按通道过滤。只有在排空完成、PQ 行已 retire 之后,并且只在该构建自身执行的某个控制阻止了对每个要求 PQ 的 audience 的 classical 签发时,才能运行这样的构建。暂停的 PQ 设置和 `signing_alg = 'ML-DSA-65'` 不算数,因为该构建会忽略它们
 
 ### 7.2 协议层安全(RFC 9700 / OWASP ASVS 10)
 

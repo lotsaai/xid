@@ -273,8 +273,9 @@ detail goes to the audit log):
 - Reset tokens are stored as SHA-256 hashes only; the token itself never enters the database, so a
   database leak cannot be replayed
 - Issuing another reset email does not revoke an unconsumed reset link that is still within its
-  15-minute lifetime. Each link remains independently single-use; consumed and expired rows are
-  removed opportunistically during later issuance.
+  15-minute lifetime. Each link remains independently single-use until one of them completes a
+  reset, which consumes the rest; consumed and expired rows are removed opportunistically during
+  later issuance.
 - Entering password recovery from an Organization-scoped Hosted Auth page preserves the
   `organization_id` and locale in both directions. The request sends that Organization hint through
   the normal Tenant resolver; dropping it would silently run the enumeration-resistant request
@@ -290,14 +291,96 @@ detail goes to the audit log):
   reset delivery, and the response stays the same `200`. When a session cookie at the Instance root
   already selected a Tenant, the Organizations that the Email resolves to also receive the reset
   (and the verification resend), so a cookie for Organization A never hides Organization B's account.
-- The reset token also carries `email_hash`, the SHA-256 of the recipient Email. Completing the
+- The reset token also carries `email_id`, the `user_emails` row id of the recipient Email at
+  issuance, and `email_hash`, the SHA-256 of that address. Issuance resolves the row by direct
+  lookup scoped to the Tenant, the user and the normalized address, and issues nothing when the row
+  is missing or not eligible for recovery. Only two rows are eligible: the user's current primary
+  Email (`users.primary_email_id` names the row; verified or not, so first-password setup and the
+  proof of an unverified primary keep working), or a non-primary Email that is verified (`verified`
+  set and `verification_status = 'verified'`). Attachment alone is not enough: an unverified
+  non-primary Email, such as a former primary demoted before it was ever verified, is treated like a
+  missing row. In `POST /auth/forgot-password` a row that disappeared or moved to another user
+  between the address lookup and issuance is treated like an unknown Email: that Tenant sends
+  nothing, the other matching Organizations are still processed, and the response stays the same
+  `200`; any other failure still propagates. Administrator and self-service senders keep rejecting
+  a missing recipient with `invalid_request`. The authenticated self-service sender
+  `POST /v1/me/password/setup-link` is narrower than that rule: it requires the authoritative
+  primary pointer (`users.primary_email_id` set, naming a row of the same user in the same Tenant)
+  and that row verified on both fields (`verified` set and `verification_status = 'verified'`). It
+  never falls back to the row flagged primary, the oldest row, or any other Email. The handler
+  passes the id of the row it selected, issuance looks up exactly that row under the
+  verified-primary condition, and a primary that changed or lost verification after the handler
+  read it issues nothing and returns `invalid_request`. The
+  initial first-password setup after sign-up and `POST /auth/forgot-password` to a verified
+  non-primary Email keep the general rule. `POST /v1/users/:id/password-reset` resolves the
+  recipient by a direct lookup scoped to the Tenant and the user: the row named by
+  `primary_email_id`, otherwise the row flagged primary, never a bounded listing of the user's
+  Emails. Redemption loads exactly that row by id, user and Tenant (no listing of the user's
+  Emails) and requires its address to hash to `email_hash`. Removing the Email and enrolling the
+  same address again creates a new row, so links issued for the old row fail with
+  `token_invalid`. The lookup is not the decision: signing is asynchronous, so the token row is
+  persisted by one conditional `INSERT ... SELECT ... WHERE EXISTS` that re-asserts, in the same
+  statement, the Tenant, the user, the signed row id, the normalized address and the sender's
+  eligibility rule (the general rule, or for the setup link the authoritative primary verified on
+  both fields). Exactly one inserted row is required before the issuance is audited, old token
+  rows are cleaned up, or the email is queued. When the recipient was removed, replaced, demoted
+  or lost verification between the lookup and the insert, nothing is persisted, audited or queued,
+  and the sender handles it like the stale recipient above (`200` for forgot-password,
+  `invalid_request` otherwise). The guard ends at the insert: queueing and delivery are
+  asynchronous and not atomic with it, and a change after the insert is caught by the redemption
+  guard below. Links issued before `email_id` existed carry no row binding and also fail closed
+  with `token_invalid`; the user requests a new link. Completing the
   reset proves control of that address: if it is still the user's unverified primary Email, the
   reset marks it verified, and a `hosted_password` account setting its first password receives the
   same default Membership that Email verification grants.
 - A successful reset revokes every existing credential of the user before the new session is
   issued: SessionDO entries, D1 sessions in `active`, `pending_mfa`, or `pending_mfa_setup`,
-  outstanding access tokens through the denylist, and every refresh-token family. A password change
-  performs the same revocation but keeps the current session.
+  outstanding access tokens through the denylist, every refresh-token family, and every other
+  unconsumed reset link of the user. A password change performs the same revocation (except reset
+  links) but keeps the current session.
+- Reset redemption re-checks eligibility at the moment it writes, not only in the precheck: the
+  token row is in the token's Tenant, bound to the same user, unconsumed and unexpired; the user is
+  still `active` and not deleted; and the recipient Email is still the `user_emails` row named by
+  `email_id`, with the address matching `email_hash`, on that user in that Tenant, and that row is
+  still eligible under the issuance rule (current primary, or verified when not primary). Token
+  consumption, the Email proof, the initial default Membership, the password write (old hash
+  archived to history), and the D1 credential cutoff commit in one D1 batch. Every statement
+  re-asserts those conditions, so a failed condition or a lost concurrent redemption leaves zero
+  writes and returns `token_invalid`. A D1 storage error during the batch is different: the batch
+  rolls back, leaves zero writes with the token unconsumed, and the request returns HTTP 500
+  `server_error`; the same link can be retried. A password written by another path after the
+  precheck is archived to history and replaced like any current password.
+- Within that batch the Email proof marks the bound row verified only while it is still the user's
+  current primary Email (`users.primary_email_id = email_id`). The initial default Membership is
+  inserted only when, in the same snapshot, the bound row is the current primary and verified, the
+  user is `hosted_password`, no password row existed before this redemption, and the continuation
+  does not intentionally skip default Membership. A verified non-primary recipient therefore resets
+  the password but never receives the proof or the initial Membership. These statements may change
+  zero rows (already verified, verified but no longer primary, existing password, existing
+  Membership); only the final single-use consume of the redeemed token decides success.
+- SessionDO revoke-all runs after that commit; D1 and SessionDO are separate stores and are not
+  committed atomically. Session reads require both the D1 status and SessionDO, so the committed D1
+  cutoff already rejects old sessions. If SessionDO fails the request fails closed with
+  `server_error` and issues no new session; the token stays consumed and the new password, the
+  Email proof, and the initial Membership stay in force, so the user signs in with the new password.
+  Retrying the same link returns `token_invalid`.
+- Completing a second factor (the `/mfa` challenge, a passkey challenge, or mandatory TOTP or
+  passkey setup) promotes the session with one conditional D1 update: it matches the session id,
+  user and Tenant and the exact status the session was read with (`pending_mfa`,
+  `pending_mfa_setup`, or `active` for re-verification). The update must change exactly one row;
+  otherwise the request fails with `unauthorized`, records no session activation and issues no
+  step-up. A credential cutoff that set the session to `revoked` after it was read therefore wins
+  even when its SessionDO revoke-all failed, because a revoked row never matches.
+- Enrolling a factor (passkey registration, or activating a pending TOTP factor) re-checks the
+  authorizing session inside the D1 write itself, not only when the request was authenticated. The
+  passkey insert and the TOTP `pending` -> `active` update each carry one condition on the session
+  row: same Tenant, user and session id, the exact status it was read with (`active`, or
+  `pending_mfa_setup` for mandatory setup), and `expires_at` still in the future. The TOTP update
+  also requires the factor to be the user's own `totp` factor still in `pending`. The write must
+  change exactly one row before the request reports success, activates the session, or issues
+  step-up; otherwise it fails with `unauthorized` and leaves no credential behind. A credential
+  cutoff that revoked the session after it was read therefore also prevents the new factor from
+  landing. Credentials enrolled before the cutoff are unaffected.
 - Setting a new password (reset, first password, or change) applies one gate in order: length
   12-128 (`validation_failed`), HIBP (`password_breached`), recent history (`password_reused`).
   Every failure carries `meta.paramName` for the password field.
@@ -573,8 +656,9 @@ audited as `connection.unlinked`. Step-up for this deletion is not implemented.
   the token and issue a session.
 - Resending a magic link does not revoke another unconsumed magic link that is still within its
   15-minute lifetime. Every issued link remains independently single-use. The same parallel-validity
-  rule applies to Email verification and password-reset links; OTP deliberately keeps only the most
-  recently issued code per user and channel.
+  rule applies to Email verification and password-reset links (a completed reset consumes the
+  user's other reset links); OTP deliberately keeps only the most recently issued code per user and
+  channel.
 - OTPs are stored as SHA-256 hashes and marked consumed immediately after successful verification
 - OTP send and verify resolve the Tenant through one shared function with the same channel,
   identifier, Organization hint, intent, and application client, so a code is always verified in the

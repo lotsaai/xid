@@ -405,6 +405,28 @@ function isSafeScimLiveUniquenessIndexDrop(statement) {
   ].includes(normalized)
 }
 
+// 0033 recreates this index under the same name, narrowed to the classical lane
+// (alg <> 'ML-DSA-65'); older code never writes ML-DSA-65 rows, so it sees the same constraint. The
+// drop is safe only as this exact ordered block in that file: a bare drop, or one followed by a
+// different, partial or reordered replacement, would leave older code without its constraint.
+const SIGNING_KEY_LANE_MIGRATION = '0033_pq_signing_keys.sql'
+const SIGNING_KEY_LANE_BLOCK = [
+  'DROP INDEX IF EXISTS `instance_signing_keys_instance_next_unq`',
+  'CREATE UNIQUE INDEX `instance_signing_keys_instance_pq_next_unq` ON `instance_signing_keys` (`instance_id`) WHERE "instance_signing_keys"."status" = \'next\' AND "instance_signing_keys"."alg" = \'ML-DSA-65\'',
+  'CREATE UNIQUE INDEX `instance_signing_keys_instance_pq_active_unq` ON `instance_signing_keys` (`instance_id`) WHERE "instance_signing_keys"."status" = \'active\' AND "instance_signing_keys"."alg" = \'ML-DSA-65\'',
+  'CREATE UNIQUE INDEX `instance_signing_keys_instance_next_unq` ON `instance_signing_keys` (`instance_id`) WHERE "instance_signing_keys"."status" = \'next\' AND "instance_signing_keys"."alg" <> \'ML-DSA-65\'',
+]
+
+// Returns the statement indexes of the approved block, or none when the file or block differs.
+function signingKeyLaneBlockIndexes(file, statements) {
+  if (file !== SIGNING_KEY_LANE_MIGRATION) return new Set()
+  const normalized = statements.map((statement) => statement.replace(/\s+/gu, ' ').trim())
+  const start = normalized.indexOf(SIGNING_KEY_LANE_BLOCK[0])
+  if (start === -1) return new Set()
+  const matches = SIGNING_KEY_LANE_BLOCK.every((expected, i) => normalized[start + i] === expected)
+  return matches ? new Set(SIGNING_KEY_LANE_BLOCK.map((_, i) => start + i)) : new Set()
+}
+
 // Earlier presets stored idpId values that were never applied; removing exactly those keeps the
 // NameID binding existing connections have always used.
 function isSafePresetIdpIdCleanup(statement) {
@@ -547,8 +569,11 @@ function incompatibleStatements({ file, sql }, schemaTableNames, approvedTableDr
   const statements = splitStatements(sql)
   const targets = statements.map((statement) => approvedDropTarget(statement, approvedTableDrops))
   if (targets.every((target) => target === undefined)) {
+    const laneBlock = signingKeyLaneBlockIndexes(file, statements)
     return statements
-      .filter((statement) => !isApprovedAdditiveStatement(statement))
+      .filter(
+        (statement, index) => !laneBlock.has(index) && !isApprovedAdditiveStatement(statement),
+      )
       .map((statement) => `${file}: ${statement.replace(/\s+/gu, ' ').slice(0, 120)}`)
   }
   return dropMigrationViolations(file, statements, targets, schemaTableNames)

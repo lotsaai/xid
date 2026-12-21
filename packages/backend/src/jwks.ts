@@ -2,6 +2,7 @@
 
 import type { Jwks, PublicJwk, VerifyKeySet } from '@xid-kit/crypto'
 import { importJwkForVerify } from '@xid-kit/crypto'
+import { SIGNING_ALGS, type SigningAlg } from '@xid-kit/types'
 
 import { AppError } from './errors'
 
@@ -18,12 +19,31 @@ function isImportedKey(key: JwtKey): key is { alg: PublicJwk['alg']; publicKey: 
   return 'publicKey' in key
 }
 
+const CLASSICAL_KTY: Readonly<Record<SigningAlg, string>> = {
+  ES256: 'EC',
+  RS256: 'RSA',
+  PS256: 'RSA',
+}
+
+// A JWKS may also publish keys this SDK does not support (e.g. ML-DSA-65 AKP): ignore them per
+// RFC 7517 section 5 and import only classical keys whose alg/kty match; a token pointing at an
+// ignored kid still fails verification. A single explicitly passed JWK is not filtered and is
+// imported and validated as is.
+function isClassicalJwk(jwk: { alg?: unknown; kty?: unknown }): jwk is PublicJwk {
+  return (
+    (SIGNING_ALGS as readonly unknown[]).includes(jwk.alg) &&
+    CLASSICAL_KTY[jwk.alg as SigningAlg] === jwk.kty
+  )
+}
+
 // 单 CryptoKey 无 kid 时用占位空 kid,verifyJwt 对单钥集忽略 kid;多 kid 轮换须传 JWKS。
 export async function toVerifyKeySet(key: JwtKey): Promise<VerifyKeySet> {
   if (isImportedKey(key)) {
     return { keys: [{ kid: '', alg: key.alg, publicKey: key.publicKey }] }
   }
-  const jwks: readonly PublicJwk[] = isJwks(key) ? key.keys : [key as PublicJwk]
+  const jwks: readonly PublicJwk[] = isJwks(key)
+    ? key.keys.filter(isClassicalJwk)
+    : [key as PublicJwk]
   const keys = await Promise.all(
     jwks.map(async (jwk) => ({
       kid: jwk.kid,

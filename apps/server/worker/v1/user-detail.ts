@@ -202,12 +202,19 @@ app.get('/:id/audit-events', async (c) => {
   })
 })
 
-function primaryEmailOf(
-  user: UserRow,
-  emails: readonly (typeof schema.userEmails.$inferSelect)[],
-): string | null {
+// Direct lookup scoped to the tenant and the user: the row named by primary_email_id, otherwise the
+// row flagged primary. Never a bounded listing of the user's emails.
+async function primaryEmailOf(db: TenantDb, user: UserRow): Promise<string | null> {
+  const byId = user.primaryEmailId
+    ? await db.userEmails.findOne(
+        and(eq(schema.userEmails.id, user.primaryEmailId), eq(schema.userEmails.userId, user.id)),
+      )
+    : undefined
   const primary =
-    emails.find((row) => row.id === user.primaryEmailId) ?? emails.find((row) => row.isPrimary)
+    byId ??
+    (await db.userEmails.findOne(
+      and(eq(schema.userEmails.userId, user.id), eq(schema.userEmails.isPrimary, true)),
+    ))
   return primary?.email ?? null
 }
 
@@ -217,8 +224,7 @@ app.post('/:id/password-reset', async (c) => {
   const tenant = c.get('tenant')
   const db = createTenantDb(c.env.DB, tenant)
   const user = await findTenantUser(db, c.req.param('id'), { includeDeleted: false })
-  const emails = await db.userEmails.findMany(eq(schema.userEmails.userId, user.id), { limit: 100 })
-  const email = primaryEmailOf(user, emails)
+  const email = await primaryEmailOf(db, user)
   if (!email) {
     throw new AppError('validation_failed', { httpStatus: 422, meta: { paramName: 'email' } })
   }

@@ -1,4 +1,4 @@
-<!-- xid-translation source=docs/design/08-data-model.md source-commit=working-tree source-blob=2ea15888aec2f0ce0ab6717de9527b1c6763b3fd -->
+<!-- xid-translation source=docs/design/08-data-model.md source-commit=working-tree source-blob=c3bfa2779109a3573e6e77ff5b7cdfa9d364a060 -->
 
 > Translation of the current `docs/design/08-data-model.md`. The English version is authoritative.
 > 本文是 [`docs/design/08-data-model.md`](../../design/08-data-model.md) 的中文翻译,英文版为准。两版不一致时以英文版为准。
@@ -477,6 +477,7 @@ XID 表一致,无 FK;树一致性集中在 `packages/db/src/org-units.ts`。注�
 | access_token_format                 | text            | NOT NULL                                  | `'jwt'`                                         | `jwt`/`opaque`(见 03 章 3)                                                                                                        |
 | access_token_ttl_sec                | integer number  | null                                      | null                                            | 可空,NULL=继承 tenant token policy(三层链 application -> org -> instance,边界 60-86400,见 03 章 3)                                |
 | id_token_signed_alg                 | text            | NOT NULL                                  | `'ES256'`                                       | 可 client 覆盖(`RS256`/`PS256`)                                                                                                   |
+| access_token_signing_alg            | text            | null                                      | null                                            | `NULL` = classical ES256;`ML-DSA-65` 让该 client opt-in PQ `client_credentials` token(见 00 章 7.1)                               |
 | first_party                         | integer boolean | NOT NULL                                  | `0`                                             | first-party 跳过 consent(见 03 章 10.5)                                                                                           |
 | require_org_context                 | integer boolean | NOT NULL                                  | `0`                                             | 强制选 org(见 02 章 4)                                                                                                            |
 | custom_claims_config                | text json       | NOT NULL                                  | `{}`                                            | client 级自定义 claims 注入声明(见 02 章 7.1,key 须显式声明)                                                                      |
@@ -709,6 +710,7 @@ gdpr_consents:
 索引:`UNIQUE(token_hash)`、`INDEX(tenant_id, user_id)`。
 
 再次签发 password-reset link 时保留所有 `expires_at` 仍在未来且未消费的行,每行各自单次有效。
+重置成功时,在同一个 D1 batch 中消费被兑换的行以及该用户其他所有未消费的 `password_reset` 行。
 签发时只允许 hard-delete 同一 user/purpose 下已消费或已过期的行。
 
 ### 12.3a verification_tokens(magic link / OTP 共用短期 token 表,= 实体清单 OtpCode/MagicLinkToken,见 01 章 4)
@@ -1127,26 +1129,26 @@ DO key = request*uri opaque(`par*`前缀)。逻辑字段:全部 authorization �
 
 ### 15.4a access_token_revocations(JWT access token revoke denylist,见 03 章 11.5)
 
-access token 明文不入库,只保存本 issuer 已验签 JWT 的 `jti`。`/revoke` 命中 access token 时写入本表;资源端(`/userinfo`、`/introspect`)按 `tenant_id + jti` 拒绝,直到 token 过期后可由 Cron 清理。
+access token 明文不入库,只保存本 issuer 已验签 JWT 的 `jti`。`/revoke` 命中 access token 时写入本表;资源端(`/userinfo`、`/introspect`)按 `tenant_id + jti` 拒绝。每个写入方的 `expires_at` 都是 token 的 `exp`(毫秒)。每小时 Cron 只在 `now >= expires_at + 61000` 时删除该行:60 秒时钟容差,加上 token 仍被接受的最后一整秒(见 03 章 11.3)。
 
 跨租户防线不依赖本表:access token claims 带 `tenant_id`(见 05 章 8.1),`/introspect`、`/userinfo` 先比对 claim 与当前 TenantContext,不匹配即 inactive / 401 invalid_token,同租户 token 才查本 denylist。instance 签名密钥全租户共享,验签通过不代表属于当前租户。
 
-| 字段       | 类型          | 约束                             | 默认          | 说明                                             |
-| ---------- | ------------- | -------------------------------- | ------------- | ------------------------------------------------ |
-| id         | text          | PK                               | `atr_`+nanoid |                                                  |
-| tenant_id  | text          | NOT NULL, FK -> organizations.id | --            | 强制租户过滤                                     |
-| jti        | text          | NOT NULL                         | --            | access token `jti`                               |
-| client_id  | text          | NOT NULL                         | --            | token 归属 client,`/revoke` 只允许同 client 撤销 |
-| subject    | text          | null                             | null          | token `sub`,仅用于审计和清理定位                 |
-| expires_at | integer ts_ms | NOT NULL                         | token exp     | token 到期后 denylist 记录可清理                 |
-| revoked_at | integer ts_ms | NOT NULL                         | now           | revoke 接收时间                                  |
-| created_at | integer ts_ms | NOT NULL                         | 见 9.3        |                                                  |
+| 字段       | 类型          | 约束                             | 默认          | 说明                                                    |
+| ---------- | ------------- | -------------------------------- | ------------- | ------------------------------------------------------- |
+| id         | text          | PK                               | `atr_`+nanoid |                                                         |
+| tenant_id  | text          | NOT NULL, FK -> organizations.id | --            | 强制租户过滤                                            |
+| jti        | text          | NOT NULL                         | --            | access token `jti`                                      |
+| client_id  | text          | NOT NULL                         | --            | token 归属 client,`/revoke` 只允许同 client 撤销        |
+| subject    | text          | null                             | null          | token `sub`,仅用于审计和清理定位                        |
+| expires_at | integer ts_ms | NOT NULL                         | token exp     | 只在没有通道再接受该 token 时清理(`expires_at + 61000`) |
+| revoked_at | integer ts_ms | NOT NULL                         | now           | revoke 接收时间                                         |
+| created_at | integer ts_ms | NOT NULL                         | 见 9.3        |                                                         |
 
 索引:`UNIQUE(tenant_id, jti)`、`INDEX(tenant_id, client_id)`、`INDEX(expires_at)`。
 
 ### 15.4b access_token_issuances(已发 access JWT 元数据,连锁撤销定位用)
 
-只保存可被 replay 连锁撤销的 access JWT 元数据,token 明文不入库;`authorization_code` / `refresh_family_id` 用于 family 或 code 吊销时定位受影响 jti,把未过期 jti 拷入 access_token_revocations denylist(见 15.4a)。
+只保存可被 replay 连锁撤销的 access JWT 元数据,token 明文不入库;`authorization_code` / `refresh_family_id` 用于 family 或 code 吊销时定位受影响 jti,subject 或 client 用于凭据变更、授权撤销、擦除或 SCIM 停用时定位。每种撤销都把仍在接受窗口内的 jti(`expires_at > now - 61000`,即 15.4a 的清理截止点)拷入 access_token_revocations denylist(见 15.4a)。没有按时间的清理会删除这些行;隐私擦除在先把某个 subject 的行拷入 denylist 的同一个 batch 中删除它们。
 
 | 字段               | 类型          | 约束                             | 默认   | 说明                                 |
 | ------------------ | ------------- | -------------------------------- | ------ | ------------------------------------ |
@@ -1157,7 +1159,7 @@ access token 明文不入库,只保存本 issuer 已验签 JWT 的 `jti`。`/rev
 | subject            | text          | NOT NULL                         | --     | token `sub`                          |
 | authorization_code | text          | null                             | null   | 签发来源 code(code 重放连锁定位)     |
 | refresh_family_id  | text          | null                             | null   | 签发来源 family(family 撤销连锁定位) |
-| expires_at         | integer ts_ms | NOT NULL                         | --     | token exp,过期后记录可清理           |
+| expires_at         | integer ts_ms | NOT NULL                         | --     | token exp;无按时间的清理             |
 | created_at         | integer ts_ms | NOT NULL                         | 见 9.3 |                                      |
 
 索引:`UNIQUE(tenant_id, jti)`、`INDEX(tenant_id, authorization_code)`、`INDEX(tenant_id, refresh_family_id)`、`INDEX(expires_at)`。
@@ -1259,23 +1261,25 @@ provisioning winner,明确排除两种 SP usage)、`UNIQUE(tenant_id, usage) WHE
 
 **关键决策(影响安全):私钥密文 iv / ciphertext / tag 拆三字段存,不用 JSON blob。** 理由:三字段独立读取避免 JSON 解析开销与字段顺序歧义,与 CertStore 一致(见 16.2)。
 
-| 字段                    | 类型           | 约束                         | 默认         | 说明                                                                                          |
-| ----------------------- | -------------- | ---------------------------- | ------------ | --------------------------------------------------------------------------------------------- |
-| id                      | text           | PK                           | `sk_`+nanoid |                                                                                               |
-| instance_id             | text           | NOT NULL, FK -> instances.id | --           | instance issuer 默认签发密钥                                                                  |
-| kid                     | text           | NOT NULL                     | --           | JWK key id,JWKS 输出用;见 `UNIQUE(instance_id,kid)`                                           |
-| alg                     | text           | NOT NULL                     | `'ES256'`    | `ES256`(默认)/`RS256`/`PS256`                                                                 |
-| public_key_jwk          | text json      | NOT NULL                     | --           | 公钥 JWK(JWKS endpoint 直出,见 03 章 1 /jwks)                                                 |
-| private_key_iv          | blob buffer    | NOT NULL                     | --           | AES-256-GCM IV(12 字节)                                                                       |
-| private_key_ciphertext  | blob buffer    | NOT NULL                     | --           | KEK(AES-256-GCM)包裹的私钥密文;私钥明文只在 isolate 内短暂存在(见 signing-keys rule)          |
-| private_key_tag         | blob buffer    | NOT NULL                     | --           | GCM tag(16 字节)                                                                              |
-| kek_version             | integer number | NOT NULL                     | --           | KEK 版本(KEK 存 Workers Secrets,轮换兼容)                                                     |
-| status                  | text           | NOT NULL                     | `'active'`   | `active`(当前签名)/`next`(已发布未签名)/`retiring`(旧公钥待删),四步轮换(见 signing-keys rule) |
-| activated_at            | integer ts_ms  | null                         | null         | 切为 active 时间                                                                              |
-| retire_after            | integer ts_ms  | null                         | null         | 旧 token 过期后删公钥                                                                         |
-| created_at / updated_at | integer ts_ms  | NOT NULL                     | 见 9.3       |                                                                                               |
+| 字段                    | 类型           | 约束                         | 默认         | 说明                                                                                                                               |
+| ----------------------- | -------------- | ---------------------------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| id                      | text           | PK                           | `sk_`+nanoid |                                                                                                                                    |
+| instance_id             | text           | NOT NULL, FK -> instances.id | --           | instance issuer 默认签发密钥                                                                                                       |
+| kid                     | text           | NOT NULL                     | --           | JWK key id,JWKS 输出用;见 `UNIQUE(instance_id,kid)`                                                                                |
+| alg                     | text           | NOT NULL                     | `'ES256'`    | `ES256`(默认)/`RS256`/`PS256` 为 classical 通道;`ML-DSA-65` 为 opt-in PQ 通道(仅 `client_credentials`,kid 前缀 `pq_`,见 00 章 7.1) |
+| public_key_jwk          | text json      | NOT NULL                     | --           | 公钥 JWK(JWKS endpoint 直出,见 03 章 1 /jwks)                                                                                      |
+| private_key_iv          | blob buffer    | NOT NULL                     | --           | AES-256-GCM IV(12 字节)                                                                                                            |
+| private_key_ciphertext  | blob buffer    | NOT NULL                     | --           | KEK(AES-256-GCM)包裹的私钥密文;私钥明文只在 isolate 内短暂存在(见 signing-keys rule)                                               |
+| private_key_tag         | blob buffer    | NOT NULL                     | --           | GCM tag(16 字节)                                                                                                                   |
+| kek_version             | integer number | NOT NULL                     | --           | KEK 版本(KEK 存 Workers Secrets,轮换兼容)                                                                                          |
+| status                  | text           | NOT NULL                     | `'active'`   | `active`(当前签名)/`next`(已发布未签名)/`retiring`(旧公钥待删),四步轮换(见 signing-keys rule)                                      |
+| activated_at            | integer ts_ms  | null                         | null         | 切为 active 时间                                                                                                                   |
+| retire_after            | integer ts_ms  | null                         | null         | 旧 token 过期后删公钥                                                                                                              |
+| created_at / updated_at | integer ts_ms  | NOT NULL                     | 见 9.3       |                                                                                                                                    |
 
-索引:`UNIQUE(instance_id, kid)`、`INDEX(instance_id, status)`。JWKS 输出 `status IN (active,next,retiring)` 的全部未过期公钥(多 kid 并存,轮换不中断验证,见 signing-keys rule)。
+索引:`UNIQUE(instance_id, kid)`、`INDEX(instance_id, status)`,以及每条通道各自的部分 UNIQUE(instance_id):`instance_signing_keys_instance_next_unq`(`status = 'next' AND alg <> 'ML-DSA-65'`)、`instance_signing_keys_instance_pq_next_unq`(`status = 'next' AND alg = 'ML-DSA-65'`)和 `instance_signing_keys_instance_pq_active_unq`(`status = 'active' AND alg = 'ML-DSA-65'`)。JWKS 输出 `status IN (active,next,retiring)` 的全部未过期公钥(多 kid 并存,轮换不中断验证,见 signing-keys rule);`ML-DSA-65` 行以 RFC 9964 `AKP` 密钥输出,且永远不进入 classical 签名者集合。
+
+迁移 `0033_pq_signing_keys.sql` 通过删除并以同名重建的方式收窄 classical `next` 索引;更早的代码从不写入 `ML-DSA-65` 行,因此它看到的约束不变。迁移兼容性门禁(`apps/server/scripts/assert-migration-compatibility.mjs`)只在该文件内、且只按其发布的确切有序块接受该 `DROP INDEX`:先删除,再依次是 `instance_signing_keys_instance_pq_next_unq`、`instance_signing_keys_instance_pq_active_unq` 和收窄后的 `instance_signing_keys_instance_next_unq`,每个都是列与谓词完全一致的 `CREATE UNIQUE INDEX`。单独的删除、名称、列、谓词或唯一性不同的替换、不完整的块、顺序改变的块,或在其他文件中的删除,都会使门禁失败。
 
 ### 16.5 directories(SCIM 目录连接,见 04 章 6、04 章 10.2)
 

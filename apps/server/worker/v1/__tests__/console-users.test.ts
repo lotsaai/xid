@@ -402,6 +402,75 @@ describe('管理员动作', () => {
     expect(crossTenant.status).toBe(404)
   })
 
+  it('password-reset finds the primary email by direct lookup beyond 100 email rows', async () => {
+    const { d1, token } = await seedDirectory()
+    await seedUser(d1, { id: 'user_many' })
+    const db = tenantDb(d1)
+    for (let i = 0; i < 120; i++) {
+      await db.userEmails.insert({
+        id: `email_many_${String(i).padStart(3, '0')}`,
+        tenantId: 't_a',
+        userId: 'user_many',
+        email: `alias${i}@northwind.com`,
+      })
+    }
+    await db.userEmails.insert({
+      id: 'email_many_primary',
+      tenantId: 't_a',
+      userId: 'user_many',
+      email: 'many.primary@northwind.com',
+      verified: true,
+      verificationStatus: 'verified',
+      isPrimary: true,
+    })
+    await db.users.update(
+      { primaryEmailId: 'email_many_primary' },
+      eq(schema.users.id, 'user_many'),
+    )
+
+    const res = await buildApp(registerUsersRoutes).request(
+      `${BASE}/users/user_many/password-reset`,
+      { method: 'POST', headers: { Authorization: `Bearer ${token}` } },
+      envOf(d1),
+    )
+
+    expect(res.status).toBe(202)
+    expect(sendPasswordResetEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'user_many', email: 'many.primary@northwind.com' }),
+    )
+  })
+
+  it('password-reset ignores a primary_email_id that names another user or tenant row', async () => {
+    const { d1, token } = await seedDirectory()
+    await seedUser(d1, { id: 'user_foreign_b', tenant: TENANT_B, email: 'b.only@other.co' })
+    await seedUser(d1, { id: 'user_dangling' })
+    const db = tenantDb(d1)
+    const post = () =>
+      buildApp(registerUsersRoutes).request(
+        `${BASE}/users/user_dangling/password-reset`,
+        { method: 'POST', headers: { Authorization: `Bearer ${token}` } },
+        envOf(d1),
+      )
+
+    for (const foreign of ['email_user_ravi', 'email_user_foreign_b']) {
+      await db.users.update({ primaryEmailId: foreign }, eq(schema.users.id, 'user_dangling'))
+      expect((await post()).status).toBe(422)
+    }
+    await db.userEmails.insert({
+      id: 'email_dangling_flagged',
+      tenantId: 't_a',
+      userId: 'user_dangling',
+      email: 'flagged@northwind.com',
+      isPrimary: true,
+    })
+    expect((await post()).status).toBe(202)
+
+    expect(sendPasswordResetEmail).toHaveBeenCalledOnce()
+    expect(sendPasswordResetEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'user_dangling', email: 'flagged@northwind.com' }),
+    )
+  })
+
   it('mfa/reset:删除验证器、短信与备用码,保留 passkey,并撤销会话', async () => {
     const { d1, token } = await seedDirectory()
     const db = tenantDb(d1)

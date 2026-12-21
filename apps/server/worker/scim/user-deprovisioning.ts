@@ -6,6 +6,7 @@ import type { TenantContext } from '@xid-kit/types'
 import { and, eq } from 'drizzle-orm'
 import type { Context } from 'hono'
 import type { XidHonoEnv } from '../lib/types'
+import { accessTokenAcceptanceCutoffMs } from '../oauth/lib/pq-access-token-verify'
 import { scheduleUserScimTargetSyncs } from './outbound-enqueue'
 import { emitAuditAsync, revokeAllUserSessions } from './shared'
 import { ensureDirectoryMembership, suspendDirectoryMembership } from './user-provisioning'
@@ -30,7 +31,7 @@ async function revokeUserOAuthTokens(env: Env, tenantId: string, userId: string)
              SELECT family_id FROM refresh_tokens WHERE tenant_id = ? AND user_id = ?
            )
          )`,
-    ).bind(now, now, tenantId, now, userId, tenantId, userId),
+    ).bind(now, now, tenantId, accessTokenAcceptanceCutoffMs(now), userId, tenantId, userId),
     env.DB.prepare(
       `UPDATE refresh_tokens
          SET revoked_at = COALESCE(revoked_at, ?), family_revoked_at = ?

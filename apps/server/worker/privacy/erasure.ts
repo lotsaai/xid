@@ -3,6 +3,7 @@ import {
   preparePlatformAuditOutboxInsert,
 } from '../platform/audit-outbox'
 import { sessionDoRevoke, sessionDoRevokeAll } from '../lib/session'
+import { accessTokenAcceptanceCutoffMs } from '../oauth/lib/pq-access-token-verify'
 import { PRIVACY_PAGE_SIZE } from './constants'
 import {
   preparePrivacyErasureAtomicGuard,
@@ -141,7 +142,7 @@ export async function completePrivacyErasure(
        SELECT lower(hex(randomblob(16))), tenant_id, jti, client_id, subject, expires_at, ?, ?
          FROM access_token_issuances
         WHERE tenant_id = ? AND subject = ? AND expires_at > ?`,
-    ).bind(now, now, input.tenantId, input.userId, now),
+    ).bind(now, now, input.tenantId, input.userId, accessTokenAcceptanceCutoffMs(now)),
     env.DB.prepare(
       `DELETE FROM directory_group_members
         WHERE tenant_id = ?

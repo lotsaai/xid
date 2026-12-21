@@ -2,8 +2,8 @@
 // 第 1、4 步由每日 Cron 执行;第 3 步只能由 Instance Manager 显式触发,并要求 step-up。
 
 import { instanceIssuerFor, schema } from '@xid-kit/db'
-import { TOKEN_POLICY_BOUNDS } from '@xid-kit/types'
-import { and, eq, inArray } from 'drizzle-orm'
+import { PQ_SIGNING_ALG, TOKEN_POLICY_BOUNDS } from '@xid-kit/types'
+import { and, eq, inArray, ne } from 'drizzle-orm'
 import { Hono } from 'hono'
 import * as v from 'valibot'
 import { AppError } from '../lib/errors'
@@ -69,6 +69,8 @@ function toResponse(row: SigningKeyRow & { status: VisibleStatus }): PlatformSig
 }
 
 // 只投影公钥元数据列;私钥密文三元组绝不进入这个模块的查询结果。
+// Classical lane only: ML-DSA-65 rows are managed by /v1/platform/pq-signing-keys and are neither
+// visible nor activatable here.
 async function loadVisibleKeys(env: Env, instanceId: string): Promise<PlatformSigningKey[]> {
   const rows: SigningKeyRow[] = await managementDb(env)
     .select({
@@ -84,6 +86,7 @@ async function loadVisibleKeys(env: Env, instanceId: string): Promise<PlatformSi
       and(
         eq(schema.instanceSigningKeys.instanceId, instanceId),
         inArray(schema.instanceSigningKeys.status, [...VISIBLE_STATUSES]),
+        ne(schema.instanceSigningKeys.alg, PQ_SIGNING_ALG),
       ),
     )
   return rows
@@ -135,6 +138,7 @@ app.post('/:kid/activate', async (c) => {
       sql: `EXISTS (
         SELECT 1 FROM instance_signing_keys
          WHERE instance_id = ? AND kid = ? AND status = 'next' AND created_at <= ?
+           AND alg <> 'ML-DSA-65'
       )`,
       bindings: [instance.id, kid, now - JWKS_CACHE_TTL_MS],
     },
@@ -145,7 +149,8 @@ app.post('/:kid/activate', async (c) => {
     c.env.DB.prepare(
       `UPDATE instance_signing_keys
           SET status = 'retiring', retire_after = ?, updated_at = ?
-        WHERE instance_id = ? AND status = 'active' AND kid <> ? AND ${audit.mutationGate.sql}`,
+        WHERE instance_id = ? AND status = 'active' AND kid <> ? AND alg <> 'ML-DSA-65'
+          AND ${audit.mutationGate.sql}`,
     ).bind(now + RETIRING_GRACE_MS, now, instance.id, kid, ...audit.mutationGate.bindings),
     c.env.DB.prepare(
       `UPDATE instance_signing_keys
@@ -159,9 +164,33 @@ app.post('/:kid/activate', async (c) => {
   if (!activated) throw new AppError('conflict', { httpStatus: 409 })
 
   await enqueuePersistedPlatformAudit(c.env, audit)
-  if (previous) await c.env.CACHE.delete(jwksCacheKey(instanceIssuerFor(instance), previous.kid))
+  if (previous) {
+    // Same derivation as /jwks: previous active kid + currently published PQ kid set.
+    const key = await jwksCacheKey(
+      instanceIssuerFor(instance),
+      previous.kid,
+      await loadPublishedPqKids(c.env, instance.id),
+    )
+    await c.env.CACHE.delete(key)
+  }
   return c.json({ data: await loadVisibleKeys(c.env, instance.id) })
 })
+
+// Same visible statuses as TenantContext pqSigningKeys: /jwks derives its cache key from exactly
+// these kids.
+async function loadPublishedPqKids(env: Env, instanceId: string): Promise<string[]> {
+  const rows = await managementDb(env)
+    .select({ kid: schema.instanceSigningKeys.kid })
+    .from(schema.instanceSigningKeys)
+    .where(
+      and(
+        eq(schema.instanceSigningKeys.instanceId, instanceId),
+        eq(schema.instanceSigningKeys.alg, PQ_SIGNING_ALG),
+        inArray(schema.instanceSigningKeys.status, [...VISIBLE_STATUSES]),
+      ),
+    )
+  return rows.map((row) => row.kid)
+}
 
 export function registerPlatformSigningKeyRoutes(honoApp: Hono<XidHonoEnv>): void {
   honoApp.route('/v1/platform/signing-keys', app)

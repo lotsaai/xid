@@ -141,6 +141,30 @@ describe('buildPolicy token chain', () => {
     })
   })
 
+  it('inherits the instance ML-DSA-65 opt-in when an org lifetime override omits it', () => {
+    const instance = instanceRow({ tokenPolicy: { ml_dsa_client_credentials: true } })
+    const policy = orgPolicyRow({ tokenPolicy: { access_token_ttl_sec: 120 } })
+
+    const result = buildPolicy(instance, orgRow(), policy)
+
+    expect(result.token).toMatchObject({ accessTokenTtlSec: 120, mlDsaClientCredentials: true })
+  })
+
+  it('lets an explicit org ML-DSA-65 value override the instance opt-in', () => {
+    const instance = instanceRow({ tokenPolicy: { ml_dsa_client_credentials: true } })
+    const policy = orgPolicyRow({
+      tokenPolicy: { access_token_ttl_sec: 120, ml_dsa_client_credentials: false },
+    })
+
+    expect(buildPolicy(instance, orgRow(), policy).token?.mlDsaClientCredentials).toBeUndefined()
+  })
+
+  it('keeps an org ML-DSA-65 opt-in without an instance opt-in', () => {
+    const policy = orgPolicyRow({ tokenPolicy: { mlDsaClientCredentials: true } })
+
+    expect(buildPolicy(instanceRow(), orgRow(), policy).token?.mlDsaClientCredentials).toBe(true)
+  })
+
   it('falls back to instance token_policy when org token_policy is unset', () => {
     const instance = instanceRow({
       tokenPolicy: {

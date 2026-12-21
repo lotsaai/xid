@@ -15,11 +15,13 @@ import { and, eq, gt, isNull, or } from 'drizzle-orm'
 import type { ActClaim, AmrValue, AuthorizationDetails, Result, XidError } from '@xid-kit/types'
 import type { Context } from 'hono'
 import { normalizeIssuedAcr } from '../lib/auth-context'
+import { AppError } from '../lib/errors'
 import { createPersistedId } from '../lib/persisted-id'
 import type { XidHonoEnv } from '../lib/types'
 import { logWorkerError } from '../lib/safe-log'
 import { buildRbacClaims } from '../rbac'
 import type { GrantContext } from '../rbac'
+import { x5tS256FromThumbprint } from './mtls'
 import { isGrantEffective, refreshTtlSecOf, resolveAccessTtlSec } from './shared'
 import type { ActiveSigner, ClientRow } from './shared'
 
@@ -84,16 +86,27 @@ export async function assertActiveTokenUser(
 // audience(RFC8707 resource)白名单校验:resource 必须是已注册 ResourceServer.audience。
 // 未带 resource -> null(调用方用 aud=client_id);带但未注册 -> invalid_target。
 // 返回 Result:ok.value 为校验后的 audience(string)或 null。
-export async function resolveResource(
+export type ResourceServerRow = typeof schema.resourceServers.$inferSelect
+
+export async function findResourceServer(
   tc: TokenContext,
   resource: string | null,
-): Promise<Result<string | null, XidError>> {
+): Promise<Result<ResourceServerRow | null, XidError>> {
   if (resource === null || resource === '') return { ok: true, value: null }
   const ctx = tc.c.get('tenant')
   const db = createTenantDb(tc.c.env.DB, ctx)
   const row = await db.resourceServers.findOne(eq(schema.resourceServers.audience, resource))
   if (!row) return fail('invalid_target', 'resource is not a registered audience')
-  return { ok: true, value: resource }
+  return { ok: true, value: row }
+}
+
+export async function resolveResource(
+  tc: TokenContext,
+  resource: string | null,
+): Promise<Result<string | null, XidError>> {
+  const found = await findResourceServer(tc, resource)
+  if (!found.ok) return found
+  return { ok: true, value: found.value?.audience ?? null }
 }
 
 // access token claims options:DPoP cnf.jkt + sid(若有)+ RBAC/hook extra claims(若有)。
@@ -106,7 +119,12 @@ export function accessOptions(input: {
 }): AccessTokenOptions {
   const opts: AccessTokenOptions = {}
   if (input.tc.dpopJkt) opts.cnf = { jkt: input.tc.dpopJkt }
-  else if (input.tc.mtlsCertThumbprint) opts.cnf = { 'x5t#S256': input.tc.mtlsCertThumbprint }
+  else if (input.tc.mtlsCertThumbprint) {
+    const x5t = x5tS256FromThumbprint(input.tc.mtlsCertThumbprint)
+    // A malformed verified fingerprint must fail issuance, never fall back to an unbound token.
+    if (!x5t) throw new AppError('server_error')
+    opts.cnf = { 'x5t#S256': x5t }
+  }
   if (input.sid) opts.sid = input.sid
   if (input.authContext) {
     const acr = normalizeIssuedAcr(input.authContext.acr)

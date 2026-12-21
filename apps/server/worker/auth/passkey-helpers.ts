@@ -6,6 +6,7 @@ import type { AuthenticatorTransport, CoseAlg, StoredCredential } from '@xid-kit
 import { verifyRegistration } from '@xid-kit/webauthn'
 import { and, eq, isNull, lte } from 'drizzle-orm'
 import type { Context } from 'hono'
+import { AUTHORIZING_SESSION_SQL, authorizingSessionBinds, type EnrollmentSession } from './mfa'
 import { AppError } from '../lib/errors'
 import { createPersistedId } from '../lib/persisted-id'
 import { logWorkerError } from '../lib/safe-log'
@@ -198,16 +199,21 @@ export async function persistSignCount(opts: {
 }
 
 // 注册成功后持久化新凭证:唯一性 + 上限校验 + 插入 PasskeyCredential(01 章 step 7-9)。
+// Raw statement: the scoped accessor cannot express an atomic conditional INSERT. The insert lands
+// only while the authorizing session row is still current (AUTHORIZING_SESSION_SQL); exactly one
+// inserted row is required, otherwise a credential cutoff won and nothing is persisted.
 export async function persistNewCredential(opts: {
   db: ReturnType<typeof createTenantDb>
+  d1: D1Database
   tenantId: string
-  userId: string
+  session: EnrollmentSession
   credentialIdBase64: string
   verified: VerifiedRegistration
   transports: string[]
   deviceName: string | null
 }): Promise<void> {
-  const { db, tenantId, userId, credentialIdBase64, verified, transports, deviceName } = opts
+  const { db, d1, tenantId, session, credentialIdBase64, verified, transports, deviceName } = opts
+  const { userId } = session
   const existing = await db.passkeyCredentials.findOne(
     eq(schema.passkeyCredentials.credentialId, credentialIdBase64),
   )
@@ -221,27 +227,43 @@ export async function persistNewCredential(opts: {
   const validTransports = transports.filter((t): t is AuthenticatorTransport =>
     VALID_TRANSPORTS.includes(t),
   )
+  const nowMs = Date.now()
+  let inserted: D1Result
   try {
-    await db.passkeyCredentials.insert({
-      id: createPersistedId('passkeyCredential'),
-      tenantId,
-      userId,
-      credentialId: credentialIdBase64,
-      rpId: verified.rpId,
-      publicKey: Buffer.from(verified.publicKey),
-      coseAlg: verified.coseAlg,
-      aaguid: Buffer.from(verified.aaguid),
-      signCount: verified.signCount,
-      transports: validTransports,
-      credentialDeviceType: verified.credentialDeviceType,
-      backedUp: verified.credentialBackedUp,
-      deviceName,
-      attestationFmt: verified.attestationFmt ?? 'none',
-      enterpriseAttestationVerified: verified.enterpriseAttestationVerified ?? false,
-      lastUsedAt: new Date(),
-    })
+    inserted = await d1
+      .prepare(
+        `INSERT INTO passkey_credentials (
+           id, tenant_id, user_id, credential_id, rp_id, public_key, cose_alg, aaguid, sign_count,
+           transports, credential_device_type, backed_up, device_name, attestation_fmt,
+           enterprise_attestation_verified, last_used_at, created_at, updated_at
+         ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            WHERE ${AUTHORIZING_SESSION_SQL}`,
+      )
+      .bind(
+        createPersistedId('passkeyCredential'),
+        tenantId,
+        userId,
+        credentialIdBase64,
+        verified.rpId,
+        Buffer.from(verified.publicKey),
+        verified.coseAlg,
+        Buffer.from(verified.aaguid),
+        verified.signCount,
+        JSON.stringify(validTransports),
+        verified.credentialDeviceType,
+        verified.credentialBackedUp ? 1 : 0,
+        deviceName,
+        verified.attestationFmt ?? 'none',
+        verified.enterpriseAttestationVerified ? 1 : 0,
+        nowMs,
+        nowMs,
+        nowMs,
+        ...authorizingSessionBinds(tenantId, session, nowMs),
+      )
+      .run()
   } catch (error) {
     if (isPasskeyLimitError(error)) throw new AppError('passkey_limit_reached')
     throw error
   }
+  if (inserted.meta.changes !== 1) throw new AppError('unauthorized', { httpStatus: 401 })
 }

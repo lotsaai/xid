@@ -24,3 +24,15 @@ export type SigningKeyMaterial = {
   publicKeyJwk: JsonWebKey
   encryptedPrivateKey: EnvelopeEncryptedKey
 }
+
+// Optional post-quantum client_credentials signing: ML-DSA-65 instance keys (RFC 9964 AKP JWK),
+// separate from the classical kid set.
+export const PQ_SIGNING_ALG = 'ML-DSA-65' as const
+export type PqSigningAlg = typeof PQ_SIGNING_ALG
+
+export type PqSigningKeyMaterial = {
+  kid: string
+  status: SigningKeyStatus
+  publicKeyJwk: JsonWebKey
+  encryptedPrivateKey: Omit<EnvelopeEncryptedKey, 'alg'>
+}

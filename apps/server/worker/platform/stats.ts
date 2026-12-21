@@ -4,6 +4,7 @@
 // Analytics Engine 在 Workers 运行时无读 API(writeDataPoint 仅写),统计读 D1 计量与审计表。
 
 import { schema } from '@xid-kit/db'
+import { PQ_SIGNING_ALG } from '@xid-kit/types'
 import type { PlatformStats } from '@xid-kit/types'
 import { and, asc, count, desc, eq, isNull, like, lt, lte, ne, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
@@ -198,6 +199,7 @@ async function signingKeyAttention(db: Db, now: Date): Promise<PlatformAttention
     .where(
       and(
         eq(schema.instanceSigningKeys.status, 'next'),
+        ne(schema.instanceSigningKeys.alg, PQ_SIGNING_ALG),
         lte(schema.instanceSigningKeys.createdAt, readyBefore),
       ),
     )

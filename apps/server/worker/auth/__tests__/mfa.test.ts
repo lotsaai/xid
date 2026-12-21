@@ -72,7 +72,11 @@ function makeFakeD1(table: AnyRow[], capture?: { inserted: unknown[][] }): D1Dat
       },
       raw: async () => matchRows(sql, bound).map((r) => Object.values(r)),
       all: async () => ({ results: matchRows(sql, bound), success: true, meta: {} }),
-      run: async () => ({ results: [], success: true, meta: {} }),
+      run: async () => {
+        if (!sql.toLowerCase().startsWith('update')) return { results: [], success: true, meta: {} }
+        for (const r of table) r['status'] = 'active'
+        return { results: [], success: true, meta: { changes: table.length } }
+      },
     }
     return stmt
   }
@@ -464,7 +468,7 @@ describe('activateTotp', () => {
       d1: db,
       replayStore,
       kekRaw: KEK_RAW,
-      userId: 'u_1',
+      session: { sessionId: 's_1', userId: 'u_1', status: 'active' },
       factorId: 'f_pending',
       code,
     })

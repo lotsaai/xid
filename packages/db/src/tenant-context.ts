@@ -7,6 +7,7 @@ import type {
   XidError,
   Result,
   SigningAlg,
+  PqSigningKeyMaterial,
   SigningKeyMaterial,
   SigningKeyStatus,
   TenantContext,
@@ -21,6 +22,7 @@ import {
   normalizeSessionPolicy,
   normalizeSocialProviders,
   normalizeTokenPolicy,
+  PQ_SIGNING_ALG,
 } from '@xid-kit/types'
 import { and, eq, gt, inArray, isNull } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/d1'
@@ -176,6 +178,17 @@ export function buildPolicy(
     rememberMeDefault: instanceSession.rememberMeDefault,
   })
   result.token = normalizeTokenPolicy(policy?.tokenPolicy ?? instance.tokenPolicy)
+  // When the org token_policy omits the ML-DSA-65 opt-in, inherit the instance value; an explicit
+  // org value wins.
+  const orgToken = isRecord(policy?.tokenPolicy) ? policy.tokenPolicy : null
+  if (
+    orgToken &&
+    orgToken['mlDsaClientCredentials'] === undefined &&
+    orgToken['ml_dsa_client_credentials'] === undefined &&
+    normalizeTokenPolicy(instance.tokenPolicy).mlDsaClientCredentials
+  ) {
+    result.token = { ...result.token, mlDsaClientCredentials: true }
+  }
   const metadata = isRecord(org.privateMetadata) ? org.privateMetadata : {}
   result.hostedAuth = applyOrgLoginColumns(
     normalizeHostedAuthPolicy(metadata['hostedAuth']),
@@ -217,6 +230,26 @@ function buildSigningKeySet(rows: InstanceSigningKeyRow[]): ActiveSigningKeySet 
     defaultAlg: active?.alg ?? 'ES256',
     keys,
   }
+}
+
+// One instance_signing_keys table, split into lanes by alg: ML-DSA-65 rows go only into
+// pqSigningKeys, and the SIGNING_ALGS filter in buildSigningKeySet keeps them out of the classical
+// kid set and signer.
+function buildPqSigningKeys(rows: InstanceSigningKeyRow[]): PqSigningKeyMaterial[] {
+  return rows
+    .filter((r) => r.alg === PQ_SIGNING_ALG && SIGNING_STATUSES.has(r.status as SigningKeyStatus))
+    .map((r) => ({
+      kid: r.kid,
+      status: r.status as SigningKeyStatus,
+      publicKeyJwk: r.publicKeyJwk as unknown as JsonWebKey,
+      encryptedPrivateKey: {
+        iv: new Uint8Array(r.privateKeyIv),
+        ciphertext: new Uint8Array(r.privateKeyCiphertext),
+        tag: new Uint8Array(r.privateKeyTag),
+        kekVersion: r.kekVersion,
+        kid: r.kid,
+      },
+    }))
 }
 
 async function loadOrgPolicy(
@@ -262,6 +295,7 @@ async function buildContext(
     loadOrgPolicy(db, org.tenantId, org.id),
     loadInstanceSigningKeys(db, instance.id),
   ])
+  const pqSigningKeys = buildPqSigningKeys(signingRows)
   return {
     tenantId: org.tenantId,
     instanceId: instance.id,
@@ -273,6 +307,7 @@ async function buildContext(
       : { hostedAuthOrigin: options.hostedAuthOrigin }),
     defaultLocale: instance.defaultLocale,
     signingKeys: buildSigningKeySet(signingRows),
+    ...(pqSigningKeys.length > 0 ? { pqSigningKeys } : {}),
     policy: buildPolicy(instance, org, policy),
   }
 }

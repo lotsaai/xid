@@ -4,6 +4,7 @@
 // 带 clientId 时只撤销该应用拿到的 access / refresh token,浏览器会话不受影响(撤销应用授权)。
 
 import type { TenantContext } from '@xid-kit/types'
+import { accessTokenAcceptanceCutoffMs } from '../oauth/lib/pq-access-token-verify'
 import { sessionDoRevokeAll, sessionDoRevokeAllExcept } from './session'
 
 export async function revokeUserCredentials(
@@ -20,31 +21,54 @@ export async function revokeUserCredentials(
   if (keepSessionId) await sessionDoRevokeAllExcept(env, userId, keepSessionId)
   else await sessionDoRevokeAll(env, userId)
 
-  const now = Date.now()
-  await env.DB.batch([
+  await env.DB.batch(
+    userCredentialRevocationStatements(env, tenant, userId, {
+      nowMs: Date.now(),
+      ...(keepSessionId ? { keepSessionId } : {}),
+    }),
+  )
+}
+
+// Optional guard: callers that batch revocation with other writes revoke only while the guard holds
+// (for example, while the reset token being redeemed is still unconsumed).
+export type RevocationGuard = { sql: string; binds: readonly unknown[] }
+
+// The three D1 revocation statements (sessions, access-token denylist, refresh families); excludes
+// SessionDO. For callers that must commit "write new credential + revoke old credentials"
+// atomically in their own batch.
+export function userCredentialRevocationStatements(
+  env: Env,
+  tenant: TenantContext,
+  userId: string,
+  options: { nowMs: number; keepSessionId?: string; guard?: RevocationGuard },
+): D1PreparedStatement[] {
+  const { nowMs: now, keepSessionId, guard } = options
+  const guardSql = guard ? ` AND ${guard.sql}` : ''
+  const guardBinds = guard?.binds ?? []
+  return [
     env.DB.prepare(
       `UPDATE sessions
           SET status = 'revoked'
         WHERE tenant_id = ?
           AND user_id = ?
           AND status IN ('active', 'pending_mfa', 'pending_mfa_setup')
-          AND id != ?`,
-    ).bind(tenant.tenantId, userId, keepSessionId ?? ''),
+          AND id != ?${guardSql}`,
+    ).bind(tenant.tenantId, userId, keepSessionId ?? '', ...guardBinds),
     env.DB.prepare(
       `INSERT OR IGNORE INTO access_token_revocations (
          id, tenant_id, jti, client_id, subject, expires_at, revoked_at, created_at
        ) SELECT lower(hex(randomblob(16))), tenant_id, jti, client_id, subject, expires_at, ?, ?
            FROM access_token_issuances
-          WHERE tenant_id = ? AND subject = ? AND expires_at > ?`,
-    ).bind(now, now, tenant.tenantId, userId, now),
+          WHERE tenant_id = ? AND subject = ? AND expires_at > ?${guardSql}`,
+    ).bind(now, now, tenant.tenantId, userId, accessTokenAcceptanceCutoffMs(now), ...guardBinds),
     env.DB.prepare(
       `UPDATE refresh_tokens
           SET revoked_at = COALESCE(revoked_at, ?), family_revoked_at = ?
         WHERE tenant_id = ?
           AND user_id = ?
-          AND family_revoked_at IS NULL`,
-    ).bind(now, now, tenant.tenantId, userId),
-  ])
+          AND family_revoked_at IS NULL${guardSql}`,
+    ).bind(now, now, tenant.tenantId, userId, ...guardBinds),
+  ]
 }
 
 async function revokeClientTokens(
@@ -60,7 +84,14 @@ async function revokeClientTokens(
        ) SELECT lower(hex(randomblob(16))), tenant_id, jti, client_id, subject, expires_at, ?, ?
            FROM access_token_issuances
           WHERE tenant_id = ? AND subject = ? AND client_id = ? AND expires_at > ?`,
-    ).bind(now, now, tenant.tenantId, input.userId, input.clientId, now),
+    ).bind(
+      now,
+      now,
+      tenant.tenantId,
+      input.userId,
+      input.clientId,
+      accessTokenAcceptanceCutoffMs(now),
+    ),
     env.DB.prepare(
       `UPDATE refresh_tokens
           SET revoked_at = COALESCE(revoked_at, ?), family_revoked_at = ?

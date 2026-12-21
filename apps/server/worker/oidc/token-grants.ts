@@ -23,13 +23,16 @@ import {
   issueRefreshIfAllowed,
   issueUserAccessTokenWithMetadata,
   assertActiveTokenUser,
+  findResourceServer,
   persistAccessTokenIssuance,
   resolveResource,
   resolveTokenGrantContext,
   tokenResponseBody,
 } from './token-issue'
-import type { TokenContext } from './token-issue'
+import type { ResourceServerRow, TokenContext } from './token-issue'
+import { issueMlDsaClientCredentialsToken, pqDecisionFor } from './pq-access-token'
 import { normalizeIssuedAcr } from '../lib/auth-context'
+import { accessTokenAcceptanceCutoffMs } from '../oauth/lib/pq-access-token-verify'
 import { createPersistedId } from '../lib/persisted-id'
 import { refreshTtlSecOf } from './shared'
 
@@ -245,17 +248,41 @@ export async function grantClientCredentials(tc: TokenContext): Promise<GrantRes
   }
   const scope = scopes.join(' ')
   // resource(RFC8707)白名单:带 resource 时必须是已注册 audience,否则 invalid_target。
-  const resource = await resolveResource(tc, tc.form['resource'] ?? null)
+  const resource = await findResourceServer(tc, tc.form['resource'] ?? null)
   if (!resource.ok) return resource
+  const accessToken = await issueClientCredentialsAccessToken(tc, scope, resource.value)
+  if (!accessToken.ok) return accessToken
+  return {
+    ok: true,
+    value: tokenResponseBody({
+      accessToken: accessToken.value,
+      jkt: tc.dpopJkt,
+      ttlSec: accessTtl(tc),
+      scope,
+    }),
+  }
+}
+
+// When the resource server requires ML-DSA-65, issue via PQ (or reject); otherwise keep the
+// classical TenantContext active signer.
+async function issueClientCredentialsAccessToken(
+  tc: TokenContext,
+  scope: string,
+  resource: ResourceServerRow | null,
+): Promise<Result<string, XidError>> {
+  const decision = pqDecisionFor(tc.c.get('tenant'), tc.client, resource)
+  if (decision === 'denied') {
+    return fail('invalid_target', 'resource requires ML-DSA-65 access tokens for this client')
+  }
+  if (decision === 'ml_dsa' && resource) {
+    return issueMlDsaClientCredentialsToken(tc, { scope, audience: resource.audience })
+  }
   const accessToken = await issueAccessToken(tc, {
     userId: tc.clientId,
     scope,
-    audience: resource.value ?? tc.clientId,
+    audience: resource?.audience ?? tc.clientId,
   })
-  return {
-    ok: true,
-    value: tokenResponseBody({ accessToken, jkt: tc.dpopJkt, ttlSec: accessTtl(tc), scope }),
-  }
+  return { ok: true, value: accessToken }
 }
 
 // ---- grant=refresh_token(9.3,轮换 + family)----
@@ -505,9 +532,10 @@ function accessRevocationStatement(
          WHERE tenant_id = ? AND authorization_code = ?
        )`
     : `${input.column} = ?`
+  const cutoff = accessTokenAcceptanceCutoffMs(input.now)
   const values = input.familyFromCode
-    ? [input.now, input.now, ctx.tenantId, ctx.tenantId, input.identifier, input.now]
-    : [input.now, input.now, ctx.tenantId, input.identifier, input.now]
+    ? [input.now, input.now, ctx.tenantId, ctx.tenantId, input.identifier, cutoff]
+    : [input.now, input.now, ctx.tenantId, input.identifier, cutoff]
   return tc.c.env.DB.prepare(
     `INSERT OR IGNORE INTO access_token_revocations (
          id, tenant_id, jti, client_id, subject, expires_at, revoked_at, created_at
