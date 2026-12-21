@@ -1,4 +1,4 @@
-<!-- xid-translation source=docs/design/00-overview.md source-commit=working-tree source-blob=4ac706e766487c3fcec4791580d46f67e2cb4e99 -->
+<!-- xid-translation source=docs/design/00-overview.md source-commit=working-tree source-blob=1453ffa0406d121eb9acd22bd4b2149f3088e32c -->
 
 > Translation of `docs/design/00-overview.md` at commit `5d55b0c`. The English version is authoritative.
 > 本文是 [`docs/design/00-overview.md`](../../design/00-overview.md) 的中文翻译,英文版为准。两版不一致时以英文版为准。
