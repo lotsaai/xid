@@ -378,6 +378,10 @@ default signing source for `xid.dev`.
     `alg` is ES256, RS256 or PS256 with the matching `kty` (`EC` or `RSA`) and ignores other keys,
     such as `AKP`, as RFC 7517 section 5 allows; a token whose `kid` names an ignored key fails
     verification. A single JWK passed explicitly is still imported and validated as before
+  - Online status: `/introspect` and `/revoke` verify ML-DSA-65 access tokens against the
+    TenantContext `active` or `retiring` PQ public key with native Web Crypto and check the signed
+    issuer, Tenant, access-token type, time, machine client and `jti` (chapter 03 section 11.3).
+    Offline JWKS verification does not observe revocation
   - Plaintext PKCS8 and the decoded KEK are zeroed in `finally` blocks, including on failure
   - Runtime: Core enables the `webcrypto_modern_algorithms` compatibility flag, which exposes native
     ML-DSA-65 in workerd (verified on workerd 1.20261001: generate, PKCS8 export and
