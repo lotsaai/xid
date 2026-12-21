@@ -18,6 +18,13 @@ import { AppError } from '../../lib/errors'
 // Clock tolerance shared by both lanes; denylist rows must outlive exp by at least this much.
 export const ACCESS_TOKEN_CLOCK_TOLERANCE_SEC = 60
 
+// Both lanes accept a token while floor(now / 1000) <= exp + tolerance, so until (exp + 61) * 1000.
+// A row whose expires_at is the token exp in ms still matters while expires_at > this cutoff: bulk
+// revocation copies exactly those rows and the hourly denylist cleanup deletes only the rest.
+export function accessTokenAcceptanceCutoffMs(nowMs: number): number {
+  return nowMs - (ACCESS_TOKEN_CLOCK_TOLERANCE_SEC + 1) * 1000
+}
+
 const ML_DSA = { name: PQ_SIGNING_ALG } as const
 const HEADER_MEMBERS = new Set(['alg', 'kid', 'typ'])
 const ACCESS_TOKEN_TYPS = new Set(['at+jwt', 'application/at+jwt'])

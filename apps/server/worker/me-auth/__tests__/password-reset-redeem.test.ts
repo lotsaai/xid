@@ -371,6 +371,35 @@ describe('redeemResetToken', () => {
     })
   })
 
+  // A token whose exp is NOW - 61 s is accepted through NOW - 1 ms and invalid from NOW on.
+  it.each([
+    ['final accepted', NOW - 1, ['user-1-at']],
+    ['first invalid', NOW, []],
+  ])('at the %s millisecond revokes only the user tokens of its tenant', async (_, at, jtis) => {
+    seed(d1)
+    for (const [tenantId, subject, jti] of [
+      ['org_a', 'user-1', 'user-1-at'],
+      ['org_a', 'user-2', 'user-2-at'],
+      ['org_b', 'user-1', 'other-tenant-at'],
+    ]) {
+      d1.database
+        .prepare(
+          `INSERT INTO access_token_issuances (id, tenant_id, jti, client_id, subject, expires_at, created_at)
+           VALUES (?, ?, ?, 'cli_a', ?, ?, 1000)`,
+        )
+        .run(`iss-${jti}`, tenantId, jti, subject, NOW - 61_000)
+    }
+
+    await redeemResetToken(env, TENANT, input({ nowMs: at }))
+
+    expect(snapshot(d1)).toMatchObject({ consumedAt: at, hash: '$new', sessionStatus: 'revoked' })
+    expect(
+      d1.database
+        .prepare(`SELECT jti, expires_at, revoked_at FROM access_token_revocations ORDER BY jti`)
+        .all(),
+    ).toEqual(jtis.map((jti) => ({ jti, expires_at: NOW - 61_000, revoked_at: at })))
+  })
+
   describe('Email proof and initial default membership', () => {
     it('commits them with the redemption and keeps them when the SessionDO revoke fails', async () => {
       seedProofCandidate(d1)

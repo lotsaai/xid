@@ -32,6 +32,7 @@ import {
 import type { ResourceServerRow, TokenContext } from './token-issue'
 import { issueMlDsaClientCredentialsToken, pqDecisionFor } from './pq-access-token'
 import { normalizeIssuedAcr } from '../lib/auth-context'
+import { accessTokenAcceptanceCutoffMs } from '../oauth/lib/pq-access-token-verify'
 import { createPersistedId } from '../lib/persisted-id'
 import { refreshTtlSecOf } from './shared'
 
@@ -531,9 +532,10 @@ function accessRevocationStatement(
          WHERE tenant_id = ? AND authorization_code = ?
        )`
     : `${input.column} = ?`
+  const cutoff = accessTokenAcceptanceCutoffMs(input.now)
   const values = input.familyFromCode
-    ? [input.now, input.now, ctx.tenantId, ctx.tenantId, input.identifier, input.now]
-    : [input.now, input.now, ctx.tenantId, input.identifier, input.now]
+    ? [input.now, input.now, ctx.tenantId, ctx.tenantId, input.identifier, cutoff]
+    : [input.now, input.now, ctx.tenantId, input.identifier, cutoff]
   return tc.c.env.DB.prepare(
     `INSERT OR IGNORE INTO access_token_revocations (
          id, tenant_id, jti, client_id, subject, expires_at, revoked_at, created_at

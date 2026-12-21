@@ -4,6 +4,7 @@
 // 带 clientId 时只撤销该应用拿到的 access / refresh token,浏览器会话不受影响(撤销应用授权)。
 
 import type { TenantContext } from '@xid-kit/types'
+import { accessTokenAcceptanceCutoffMs } from '../oauth/lib/pq-access-token-verify'
 import { sessionDoRevokeAll, sessionDoRevokeAllExcept } from './session'
 
 export async function revokeUserCredentials(
@@ -59,7 +60,7 @@ export function userCredentialRevocationStatements(
        ) SELECT lower(hex(randomblob(16))), tenant_id, jti, client_id, subject, expires_at, ?, ?
            FROM access_token_issuances
           WHERE tenant_id = ? AND subject = ? AND expires_at > ?${guardSql}`,
-    ).bind(now, now, tenant.tenantId, userId, now, ...guardBinds),
+    ).bind(now, now, tenant.tenantId, userId, accessTokenAcceptanceCutoffMs(now), ...guardBinds),
     env.DB.prepare(
       `UPDATE refresh_tokens
           SET revoked_at = COALESCE(revoked_at, ?), family_revoked_at = ?
@@ -83,7 +84,14 @@ async function revokeClientTokens(
        ) SELECT lower(hex(randomblob(16))), tenant_id, jti, client_id, subject, expires_at, ?, ?
            FROM access_token_issuances
           WHERE tenant_id = ? AND subject = ? AND client_id = ? AND expires_at > ?`,
-    ).bind(now, now, tenant.tenantId, input.userId, input.clientId, now),
+    ).bind(
+      now,
+      now,
+      tenant.tenantId,
+      input.userId,
+      input.clientId,
+      accessTokenAcceptanceCutoffMs(now),
+    ),
     env.DB.prepare(
       `UPDATE refresh_tokens
           SET revoked_at = COALESCE(revoked_at, ?), family_revoked_at = ?
