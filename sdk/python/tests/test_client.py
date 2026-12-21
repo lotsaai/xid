@@ -12,7 +12,6 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA65PrivateKey
 
 from tests.pq_helpers import jwk, sign
-
 from xid.client import XidClient
 from xid.exceptions import SessionTokenExchangeError, TokenVerificationError
 from xid.jwks import JwksCache
@@ -251,7 +250,9 @@ class TestLoggerHook:
             cache = JwksCache("https://xid.dev/jwks", preset_jwks=jwks, logger=logger)
             await cache.get_key("preset-kid")
 
-        assert any("Skipping unparsable ML-DSA-65 JWK" in record.message for record in caplog.records)
+        assert any(
+            "Skipping unparsable ML-DSA-65 JWK" in record.message for record in caplog.records
+        )
 
 
 class TestJtiStoreOnClient:

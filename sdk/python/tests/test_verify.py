@@ -39,22 +39,21 @@ import time
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
+import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ec import SECP256R1, SECP384R1, generate_private_key
 from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA65PrivateKey
 from cryptography.hazmat.primitives.asymmetric.rsa import generate_private_key as rsa_generate
-import jwt
 
 from tests.pq_helpers import jwk, sign
 from xid.exceptions import TokenVerificationError, WebhookVerificationError
 from xid.jwks import JwksCache
-from xid.models import TokenClaims
 from xid.verify import verify_token, verify_webhook
-
 
 # ------------------------------------------------------------------
 # Test fixtures
 # ------------------------------------------------------------------
+
 
 @pytest.fixture(scope="module")
 def pq_keypair():
@@ -125,7 +124,9 @@ class TestVerifyTokenMLDSA65:
         token = _make_token(priv, "ML-DSA-65")
         cache = _mock_cache(pub, "ML-DSA-65")
 
-        claims = await verify_token(token, jwks_cache=cache, issuer="https://xid.dev", audience="myapp")
+        claims = await verify_token(
+            token, jwks_cache=cache, issuer="https://xid.dev", audience="myapp"
+        )
 
         assert claims.sub == "usr_abc123"
         assert claims.iss == "https://xid.dev"
@@ -134,10 +135,14 @@ class TestVerifyTokenMLDSA65:
 
     async def test_extra_claims_in_extra_dict(self, pq_keypair):
         priv, pub = pq_keypair
-        token = _make_token(priv, "ML-DSA-65", extra_claims={"org_id": "org_xyz", "roles": ["admin"]})
+        token = _make_token(
+            priv, "ML-DSA-65", extra_claims={"org_id": "org_xyz", "roles": ["admin"]}
+        )
         cache = _mock_cache(pub, "ML-DSA-65")
 
-        claims = await verify_token(token, jwks_cache=cache, issuer="https://xid.dev", audience="myapp")
+        claims = await verify_token(
+            token, jwks_cache=cache, issuer="https://xid.dev", audience="myapp"
+        )
 
         assert claims.extra["org_id"] == "org_xyz"
         assert claims.extra["roles"] == ["admin"]
@@ -191,7 +196,9 @@ class TestVerifyTokenMLDSA65:
         cache = _mock_cache(pub, "ML-DSA-65")
 
         with pytest.raises(TokenVerificationError, match="signature"):
-            await verify_token(tampered, jwks_cache=cache, issuer="https://xid.dev", audience="myapp")
+            await verify_token(
+                tampered, jwks_cache=cache, issuer="https://xid.dev", audience="myapp"
+            )
 
     async def test_missing_kid_raises(self, pq_keypair):
         priv, pub = pq_keypair
@@ -205,14 +212,28 @@ class TestVerifyTokenMLDSA65:
         _priv, pub = pq_keypair
         # Craft token with alg=none in header
         now = int(time.time())
-        header_b64 = base64.urlsafe_b64encode(
-            b'{"alg":"none","kid":"kid-1","typ":"at+jwt"}'
-        ).rstrip(b"=").decode()
+        header_b64 = (
+            base64.urlsafe_b64encode(b'{"alg":"none","kid":"kid-1","typ":"at+jwt"}')
+            .rstrip(b"=")
+            .decode()
+        )
         import json
-        payload_b64 = base64.urlsafe_b64encode(
-            json.dumps({"sub": "x", "iss": "https://xid.dev", "aud": "myapp",
-                        "exp": now + 300, "iat": now}).encode()
-        ).rstrip(b"=").decode()
+
+        payload_b64 = (
+            base64.urlsafe_b64encode(
+                json.dumps(
+                    {
+                        "sub": "x",
+                        "iss": "https://xid.dev",
+                        "aud": "myapp",
+                        "exp": now + 300,
+                        "iat": now,
+                    }
+                ).encode()
+            )
+            .rstrip(b"=")
+            .decode()
+        )
         token = f"{header_b64}.{payload_b64}."
         cache = _mock_cache(pub, "ML-DSA-65")
 
@@ -223,8 +244,13 @@ class TestVerifyTokenMLDSA65:
         _priv, pub = pq_keypair
         # HS256 is not in whitelist
         token = jwt.encode(
-            {"sub": "x", "iss": "https://xid.dev", "aud": "myapp",
-             "exp": int(time.time()) + 300, "iat": int(time.time())},
+            {
+                "sub": "x",
+                "iss": "https://xid.dev",
+                "aud": "myapp",
+                "exp": int(time.time()) + 300,
+                "iat": int(time.time()),
+            },
             "synthetic-test-secret-at-least-32-bytes",
             algorithm="HS256",
             headers={"kid": "kid-1", "typ": "at+jwt"},
@@ -343,7 +369,9 @@ class TestGuestClaim:
         token = _make_token(priv, "ML-DSA-65", extra_claims={"amr": ["guest"]})
         cache = _mock_cache(pub, "ML-DSA-65")
 
-        claims = await verify_token(token, jwks_cache=cache, issuer="https://xid.dev", audience="myapp")
+        claims = await verify_token(
+            token, jwks_cache=cache, issuer="https://xid.dev", audience="myapp"
+        )
 
         assert claims.amr == ["guest"]
         assert claims.is_guest is True
@@ -353,7 +381,9 @@ class TestGuestClaim:
         token = _make_token(priv, "ML-DSA-65", extra_claims={"amr": ["pwd"]})
         cache = _mock_cache(pub, "ML-DSA-65")
 
-        claims = await verify_token(token, jwks_cache=cache, issuer="https://xid.dev", audience="myapp")
+        claims = await verify_token(
+            token, jwks_cache=cache, issuer="https://xid.dev", audience="myapp"
+        )
 
         assert claims.amr == ["pwd"]
         assert claims.is_guest is False
@@ -363,7 +393,9 @@ class TestGuestClaim:
         token = _make_token(priv, "ML-DSA-65")
         cache = _mock_cache(pub, "ML-DSA-65")
 
-        claims = await verify_token(token, jwks_cache=cache, issuer="https://xid.dev", audience="myapp")
+        claims = await verify_token(
+            token, jwks_cache=cache, issuer="https://xid.dev", audience="myapp"
+        )
 
         assert claims.amr == []
         assert claims.is_guest is False
@@ -382,7 +414,9 @@ async def test_classical_signature_rejected(alg, pq_keypair, rsa_keypair):
     public.update({"alg": alg, "kid": "classical"})
     token = _make_token(private, alg, kid="classical")
     assert jwt.decode(token, private.public_key(), algorithms=[alg], audience="myapp")
-    cache = JwksCache("https://xid.dev/jwks", preset_jwks={"keys": [public, jwk(pq_keypair[1], "kid-1")]})
+    cache = JwksCache(
+        "https://xid.dev/jwks", preset_jwks={"keys": [public, jwk(pq_keypair[1], "kid-1")]}
+    )
     with pytest.raises(TokenVerificationError, match="Unsupported algorithm"):
         await verify_token(token, jwks_cache=cache, issuer="https://xid.dev", audience="myapp")
 
@@ -405,7 +439,7 @@ def _make_svix_headers(
     if ts is None:
         ts = int(time.time())
 
-    raw_secret = base64.b64decode(secret[len(_SECRET_PREFIX):] + "==")
+    raw_secret = base64.b64decode(secret[len(_SECRET_PREFIX) :] + "==")
     signed = f"{svix_id}.{ts}.".encode() + payload
     mac = hmac.new(raw_secret, signed, hashlib.sha256).digest()
     sig = "v1," + base64.b64encode(mac).decode()
@@ -505,7 +539,7 @@ class TestVerifyWebhook:
     def test_multiple_signatures_first_invalid_second_valid(self) -> None:
         payload = b'{"event":"test.multi"}'
         ts = int(time.time())
-        raw_secret = base64.b64decode(_SECRET[len(_SECRET_PREFIX):] + "==")
+        raw_secret = base64.b64decode(_SECRET[len(_SECRET_PREFIX) :] + "==")
         signed = f"msg_009.{ts}.".encode() + payload
         mac = hmac.new(raw_secret, signed, hashlib.sha256).digest()
         valid_sig = "v1," + base64.b64encode(mac).decode()
@@ -524,7 +558,7 @@ class TestVerifyWebhook:
         fixed_now = 1_700_000_000
         payload = b'{"event":"test.fixed"}'
         ts = fixed_now - 10
-        raw_secret = base64.b64decode(_SECRET[len(_SECRET_PREFIX):] + "==")
+        raw_secret = base64.b64decode(_SECRET[len(_SECRET_PREFIX) :] + "==")
         signed = f"msg_010.{ts}.".encode() + payload
         mac = hmac.new(raw_secret, signed, hashlib.sha256).digest()
         headers = {
@@ -560,4 +594,6 @@ class TestVerifyWebhook:
             raise AssertionError("message_id_store should not run on invalid signature")
 
         with pytest.raises(WebhookVerificationError, match="signature verification failed"):
-            verify_webhook(b'{"tampered":true}', headers, _SECRET, message_id_store=message_id_store)
+            verify_webhook(
+                b'{"tampered":true}', headers, _SECRET, message_id_store=message_id_store
+            )

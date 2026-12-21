@@ -1,16 +1,22 @@
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
 from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA65PrivateKey
 
-from tests.pq_helpers import jwk
+from tests.pq_helpers import jwk, sign
 from xid.client import XidClient
 from xid.exceptions import JwksError, TokenVerificationError
 from xid.jwks import JwksCache
 
 VECTORS = json.loads((Path(__file__).resolve().parents[2] / "testdata/pq/vectors.json").read_text())
+
+
+@pytest.fixture(autouse=True)
+def fixed_token_clock(monkeypatch):
+    monkeypatch.setattr("xid.verify.time", SimpleNamespace(time=lambda: 1_800_000_000))
 
 
 async def test_shared_vectors():
@@ -36,6 +42,33 @@ async def test_signed_wrong_tenant_rejected():
     ) as client:
         with pytest.raises(TokenVerificationError, match="tenant_id"):
             await client.verify_token(VECTORS["tokens"]["ML-DSA-65-access"])
+
+
+@pytest.mark.parametrize("cnf", [{"jkt": "synthetic"}, {"x5t#S256": "synthetic"}])
+async def test_sender_constrained_access_token_not_accepted_as_bearer(cnf):
+    key = MLDSA65PrivateKey.generate()
+    token = sign(
+        key,
+        {
+            "iss": VECTORS["issuer"],
+            "sub": "user-vector",
+            "aud": VECTORS["audience"],
+            "tenant_id": VECTORS["tenant"],
+            "iat": 1_800_000_000,
+            "nbf": 1_800_000_000,
+            "exp": 1_800_000_060,
+            "cnf": cnf,
+        },
+        {"alg": "ML-DSA-65", "kid": "bound-vector", "typ": "at+jwt"},
+    )
+    async with XidClient(
+        VECTORS["issuer"],
+        audience=VECTORS["audience"],
+        tenant_id=VECTORS["tenant"],
+        preset_jwks={"keys": [jwk(key.public_key(), "bound-vector")]},
+    ) as client:
+        with pytest.raises(TokenVerificationError, match="require proof of possession"):
+            await client.verify_token(token)
 
 
 async def test_trusted_jwks_rotation_and_miss_limit():
