@@ -228,6 +228,20 @@ async function signPayloadText(key: PqSigningKeyMaterial, payloadText: string): 
   return `${signingInput}.${Buffer.from(signature).toString('base64url')}`
 }
 
+async function issueClassical(): Promise<string> {
+  const res = await post(ACTIVE_A, '/token', {
+    grant_type: 'client_credentials',
+    scope: 'api.read',
+    client_id: 'cli_other',
+  })
+  expect(res.status).toBe(200)
+  const token = ((await res.json()) as { access_token: string }).access_token
+  expect(JSON.parse(base64UrlDecodeToString(token.split('.')[0] ?? ''))).toMatchObject({
+    alg: 'ES256',
+  })
+  return token
+}
+
 describe('ML-DSA-65 access token introspection and revocation', () => {
   it('introspects active, owner revokes, then inactive; repeating the revoke changes nothing', async () => {
     db = await seed()
@@ -255,7 +269,7 @@ describe('ML-DSA-65 access token introspection and revocation', () => {
         jti: claims.jti,
         client_id: 'cli_pq',
         subject: 'cli_pq',
-        expires_at: ((claims.exp ?? 0) + 60) * 1000,
+        expires_at: (claims.exp ?? 0) * 1000,
       },
     ])
   })
@@ -444,5 +458,52 @@ describe('ML-DSA-65 access token introspection and revocation', () => {
     await cleanupExpiredAccessTokenRevocations(env(), Date.now())
     expect(revocations()).toHaveLength(1)
     await expect(introspect(ACTIVE_A, token)).resolves.toEqual({ active: false })
+  })
+})
+
+// Both lanes accept a token while floor(now / 1000) <= exp + 60, through the last millisecond of
+// that second. The hourly cleanup must keep a revoked token's row for that whole window and may
+// delete it only once no lane accepts the token; an unrevoked twin shows validity is unchanged.
+describe.each([
+  ['ML-DSA-65', () => issue()],
+  ['classical', () => issueClassical()],
+])('%s revocation retention at the tolerance boundary', (lane, issueToken) => {
+  it('keeps the row before, at and within the last accepted second and drops it after', async () => {
+    db = await seed()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(Math.floor(NOW / 1000) * 1000)
+    const revoked = await issueToken()
+    const twin = await issueToken()
+    const exp = claimsOf(revoked).exp ?? 0
+    expect(claimsOf(twin).exp).toBe(exp)
+    expect(
+      (await revoke(ACTIVE_A, revoked, lane === 'classical' ? 'cli_other' : 'cli_pq')).status,
+    ).toBe(200)
+    expect(revocations()).toMatchObject([{ expires_at: exp * 1000 }])
+
+    const lastAccepted = (exp + 61) * 1000 - 1
+    const kept = [
+      exp * 1000,
+      (exp + 60) * 1000 - 1,
+      (exp + 60) * 1000,
+      (exp + 60) * 1000 + 1,
+      (exp + 60) * 1000 + 500,
+      lastAccepted,
+    ]
+    for (const at of kept) {
+      vi.setSystemTime(at)
+      await cleanupExpiredAccessTokenRevocations(env(), at)
+      expect([at, revocations().length]).toEqual([at, 1])
+      expect([at, await introspect(ACTIVE_A, revoked)]).toEqual([at, { active: false }])
+      expect([at, (await introspect(ACTIVE_A, twin))['active']]).toEqual([at, true])
+    }
+
+    for (const at of [lastAccepted + 1, lastAccepted + 2, (exp + 3600) * 1000]) {
+      vi.setSystemTime(at)
+      await cleanupExpiredAccessTokenRevocations(env(), at)
+      expect([at, revocations().length]).toEqual([at, 0])
+      expect([at, await introspect(ACTIVE_A, revoked)]).toEqual([at, { active: false }])
+      expect([at, await introspect(ACTIVE_A, twin)]).toEqual([at, { active: false }])
+    }
   })
 })

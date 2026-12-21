@@ -4,6 +4,7 @@
 
 // 物理删除只用于过期 session 行的保留期清理。活跃或 revoked 状态语义仍由 sessions.status 表达。
 import { logWorkerError, logWorkerWarning } from '../lib/safe-log'
+import { ACCESS_TOKEN_CLOCK_TOLERANCE_SEC } from '../oauth/lib/pq-access-token-verify'
 import { redeliverPendingPlatformAudits } from '../platform/audit-outbox'
 import { recoverStaleDeadLetterReplays } from '../queues/dead-letter'
 import { redeliverPendingNotificationOutbox } from '../queues/notification-delivery-state'
@@ -24,14 +25,19 @@ function isMissingAccessTokenRevocationsTable(err: unknown): boolean {
   return err instanceof Error && err.message.includes('no such table: access_token_revocations')
 }
 
+// Verifiers accept a token while floor(now / 1000) <= exp + tolerance, through the last millisecond
+// of that second. A row's expires_at is the token exp in ms, so it may go only after both.
+const REVOCATION_RETENTION_MS = (ACCESS_TOKEN_CLOCK_TOLERANCE_SEC + 1) * 1000
+
 // 清理已过期 access token revoke denylist 记录。token 已过期后无继续保留撤销记录的安全收益。
+// "Expired" here means no lane accepts the token any more, not merely past exp.
 export async function cleanupExpiredAccessTokenRevocations(
   env: Env,
   now: number = Date.now(),
 ): Promise<void> {
   try {
-    await env.DB.prepare(`DELETE FROM access_token_revocations WHERE expires_at < ?`)
-      .bind(now)
+    await env.DB.prepare(`DELETE FROM access_token_revocations WHERE expires_at <= ?`)
+      .bind(now - REVOCATION_RETENTION_MS)
       .run()
   } catch (err) {
     // 部署先于 D1 migration 时避免整点 cron 失败;迁移落地后自动恢复清理。

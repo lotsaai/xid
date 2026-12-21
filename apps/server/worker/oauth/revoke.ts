@@ -144,8 +144,8 @@ async function revokeAccessToken(
       jti: payload.jti,
       clientId,
       subject: typeof payload.sub === 'string' ? payload.sub : null,
-      // 内省接受 exp 后的时钟容差;denylist 行须活过同一窗口,否则清理后被撤销的 token 重新 active。
-      expiresAt: new Date((payload.exp + ACCESS_TOKEN_CLOCK_TOLERANCE_SEC) * 1000),
+      // The token exp; the hourly cleanup keeps the row through the clock tolerance after it.
+      expiresAt: new Date(payload.exp * 1000),
       revokedAt: new Date(),
     })
   } catch (err) {

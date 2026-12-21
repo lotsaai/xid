@@ -431,8 +431,9 @@ describe('session retention cleanup', () => {
     const db = new FakeD1()
     await cleanupExpiredAccessTokenRevocations({ DB: db } as unknown as Env, 123456)
     expect(db.runs).toHaveLength(1)
-    expect(db.runs[0]?.sql).toContain('DELETE FROM access_token_revocations WHERE expires_at < ?')
-    expect(db.runs[0]?.args).toEqual([123456])
+    expect(db.runs[0]?.sql).toContain('DELETE FROM access_token_revocations WHERE expires_at <= ?')
+    // The 60-second clock tolerance plus the whole last accepted second.
+    expect(db.runs[0]?.args).toEqual([123456 - 61_000])
   })
 
   it('cleanupExpiredAccessTokenRevocations 在表未迁移时跳过而不抛错', async () => {

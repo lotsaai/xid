@@ -161,7 +161,7 @@ describe('/revoke: refresh token', () => {
     expect(inserts[0]?.['jti']).toBeTypeOf('string')
   })
 
-  it('denylist row outlives exp by the 60-second clock tolerance', async () => {
+  it('denylist row stores the token exp; the hourly cleanup applies the clock tolerance', async () => {
     const { ctx, kekB64 } = await buildTestTenant()
     const token = await mintAccessToken(ctx, kekB64)
     const inserts: Record<string, unknown>[] = []
@@ -183,7 +183,7 @@ describe('/revoke: refresh token', () => {
     )
 
     expect(res.status).toBe(200)
-    expect(inserts[0]?.['expires_at']).toBe((exp + 60) * 1000)
+    expect(inserts[0]?.['expires_at']).toBe(exp * 1000)
   })
 
   it.each([
