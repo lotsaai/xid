@@ -1,4 +1,4 @@
-<!-- xid-translation source=docs/design/01-authentication.md source-commit=934d4a0 source-blob=d025b76a646f17ba0b1e8e17a05dcbbbd427cbdb -->
+<!-- xid-translation source=docs/design/01-authentication.md source-commit=934d4a0 source-blob=5124d401455f818b390dc723cc9dc3c9bc409ab1 -->
 
 > Translation of `docs/design/01-authentication.md` at commit `5d55b0c`. The English version is authoritative.
 > 本文是 [`docs/design/01-authentication.md`](../../design/01-authentication.md) 的中文翻译,英文版为准。两版不一致时以英文版为准。
@@ -201,7 +201,11 @@ UTF-8 解码后 `JSON.parse`,按以下顺序校验,任一失败即拒绝并返�
   已置位且 `verification_status = 'verified'`)。仅关联在用户上不够:未验证的非主邮箱(例如从未
   验证就被降级的原主邮箱)按不存在的行处理。在 `POST /auth/forgot-password` 中,在地址查找与签发
   之间消失或转移到其他用户的行按未知 Email 处理:该 Tenant 不发送,其余匹配的 Organization 照常
-  处理,响应仍是同一个 `200`;其他失败照常抛出。管理员和自助发送方对缺失的收件人仍以
+  处理,响应仍是同一个 `200`;其他失败照常抛出。在 `POST /auth/forgot-password` 中,Tenant 的
+  active ML-DSA-65 signer 缺失、无法导入或签名失败时同样处理,匹配与未知 Email 一致:该 Tenant
+  不签名、不持久化、不审计、不入队,其余匹配的 Organization 照常处理,响应仍是同一个 `200`。该
+  失败以 `password_reset.signer_unavailable` 记录,只含原因和错误类型,绝不含 Email、用户 id 或
+  token。只覆盖加载 signer 和签名;数据库、队列或审计失败照常抛出。管理员和自助发送方对缺失的收件人仍以
   `invalid_request` 拒绝。已认证的自助发送方 `POST /v1/me/password/setup-link` 比该规则更窄:它
   要求权威主邮箱指针(`users.primary_email_id` 已设置,且指向同一 Tenant 内同一用户的行),且该行
   两个字段都已验证(`verified` 已置位且 `verification_status = 'verified'`)。它绝不回退到标记为

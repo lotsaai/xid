@@ -303,7 +303,13 @@ detail goes to the audit log):
   missing row. In `POST /auth/forgot-password` a row that disappeared or moved to another user
   between the address lookup and issuance is treated like an unknown Email: that Tenant sends
   nothing, the other matching Organizations are still processed, and the response stays the same
-  `200`; any other failure still propagates. Administrator and self-service senders keep rejecting
+  `200`; any other failure still propagates. A Tenant whose active ML-DSA-65 signer is missing,
+  cannot be imported or fails to sign is handled the same way in `POST /auth/forgot-password`, for
+  matching and unknown Emails alike: that Tenant signs, persists, audits and queues nothing, the
+  other matching Organizations are still processed, and the response stays the same `200`. The
+  failure is logged as `password_reset.signer_unavailable` with its reason and error type only,
+  never the Email, user id or token. Only loading the signer and signing are covered; a database,
+  queue or audit failure still propagates. Administrator and self-service senders keep rejecting
   a missing recipient with `invalid_request`. The authenticated self-service sender
   `POST /v1/me/password/setup-link` is narrower than that rule: it requires the authoritative
   primary pointer (`users.primary_email_id` set, naming a row of the same user in the same Tenant)
