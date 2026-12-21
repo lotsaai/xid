@@ -1,4 +1,4 @@
-<!-- xid-translation source=docs/design/01-authentication.md source-commit=e3b1384 source-blob=9c4bdea84dfe0f8f2dcd16bb157e2bbb6a74dfbd -->
+<!-- xid-translation source=docs/design/01-authentication.md source-commit=ced1475 source-blob=c1fe22c25471d4eac92a7015dba3f5fbc58c7c22 -->
 
 > Translation of `docs/design/01-authentication.md` at commit `5d55b0c`. The English version is authoritative.
 > 本文是 [`docs/design/01-authentication.md`](../../design/01-authentication.md) 的中文翻译,英文版为准。两版不一致时以英文版为准。
@@ -229,9 +229,10 @@ UTF-8 解码后 `JSON.parse`,按以下顺序校验,任一失败即拒绝并返�
   未消费且未过期;用户仍为 `active` 且未删除;收件 Email 仍是 `email_id` 指向的 `user_emails`
   行,地址与 `email_hash` 一致,属于该 Tenant 内的该用户,且该行仍满足签发规则(当前主邮箱,或
   非主邮箱时已验证)。token 消费、Email 证明、初始默认 Membership、密码写入(旧哈希归档到历史)
-  和 D1 凭据切断在同一个 D1 batch 中提交。每条语句都重新断言这些条件,因此任一条件不满足、并发
-  兑换落败或 batch 中途出错都不留下任何写入,并返回 `token_invalid`。预检之后由其他路径写入的
-  密码,会像任何当前密码一样归档到历史并被替换。
+  和 D1 凭据切断在同一个 D1 batch 中提交。每条语句都重新断言这些条件,因此任一条件不满足或并发
+  兑换落败都不留下任何写入,并返回 `token_invalid`。batch 期间的 D1 存储错误则不同:整个 batch
+  回滚,不留下任何写入且 token 保持未消费,请求返回 HTTP 500 `server_error`;同一链接可以重试。
+  预检之后由其他路径写入的密码,会像任何当前密码一样归档到历史并被替换。
 - 在该 batch 中,只有当绑定行仍是用户当前主邮箱(`users.primary_email_id = email_id`)时,
   Email 证明才把它标为已验证。只有在同一快照中绑定行是当前主邮箱且已验证、用户为
   `hosted_password`、本次兑换前没有密码行、且续跑没有有意跳过默认 Membership 时,才插入初始
