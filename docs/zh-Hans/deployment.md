@@ -1,4 +1,4 @@
-<!-- xid-translation source=docs/deployment.md source-commit=working-tree source-blob=10b244eac6c523c7dc60889fa662455dddfbb71c -->
+<!-- xid-translation source=docs/deployment.md source-commit=working-tree source-blob=7c6fd960073ae6c2250c8bf50b52cb4b573bdc99 -->
 
 > Translation of `docs/deployment.md` at commit `5d55b0c`. The English version is authoritative.
 > 本文是 [`docs/deployment.md`](../deployment.md) 的中文翻译,英文版为准。两版不一致时以英文版为准。
@@ -642,7 +642,7 @@ revoked 和 expired invitation 历史不会被修改。
 
 合并迁移链或者推倒重来,都意味着清空线上 D1 再重建。这会丢弃全部生产数据,是一次性操作,上面的日常流程对它不适用。动手前先确认下面四件事。
 
-**1. 签名密钥跟着数据库一起没。** `instance_signing_keys` 存在 D1,重建 + bootstrap 会生成全新 kid。重建前签发的 access token、ID token 和 refresh token 全部验签失败,所有 RP session 和 SDK session 失效,用户必须重新登录。这是预期行为,不是缺陷。你这一侧没有陈旧缓存风险:JWKS 缓存 key 是 `jwks:{issuer}:{activeKid}`(带 kid,见 `apps/server/worker/oidc/jwks.ts`),discovery 缓存 key 是 `discovery:{tenantId}:{issuer}`,新的 tenant id 自然落到新 key。风险在 RP 侧:relying party 和第三方库按自己的 TTL 缓存 JWKS(本仓库默认 `JWKS_CACHE_TTL_SEC = 3600`),在它们刷新之前,新签发的 token 会因 kid 未知被拒。已经接入 RP 的话,通知它们刷新 JWKS 或等一个 TTL 周期。
+**1. 签名密钥跟着数据库一起没。** `instance_signing_keys` 存在 D1,重建 + bootstrap 会生成全新 kid。重建前签发的 access token、ID token 和 refresh token 全部验签失败,所有 RP session 和 SDK session 失效,用户必须重新登录。这是预期行为,不是缺陷。你这一侧没有陈旧缓存风险:JWKS 缓存 key 是 `jwks:v2:` 加上 issuer、active kid 与 PQ kid 集合的 SHA-256(见 `apps/server/worker/oidc/jwks.ts`),discovery 缓存 key 是 `discovery:{tenantId}:{issuer}`,新的 tenant id 自然落到新 key。风险在 RP 侧:relying party 和第三方库按自己的 TTL 缓存 JWKS(本仓库默认 `JWKS_CACHE_TTL_SEC = 3600`),在它们刷新之前,新签发的 token 会因 kid 未知被拒。已经接入 RP 的话,通知它们刷新 JWKS 或等一个 TTL 周期。
 
 **2. 不要清 Durable Objects,更不要复用旧 org id。** 每个 DO 实例名都由 tenant id 或 user id 派生(`audit-seq:{tenantId}`、`metering:{tenantId}`、`session:{userId}`,限流 key 同理)。bootstrap 生成新 id 后,旧 DO 再也不会被寻址;新的 `AuditSeqDO` storage 为空,构造函数读不到 `next` 和 `last_hash`,`initialize()` 从空 D1 读回,审计链从 seq 1 重新开始,`prev_hash` 为 GENESIS,链天然是干净的。复用重建前的 org id 则相反:它会重新寻址到旧 DO,而旧 DO 的 storage 里还留着指向已不存在数据行的 `next` 和 `last_hash`。构造函数看到这些 storage 就把 `initialized` 置 true 跳过 `initialize()`,新链从旧 seq 续写,`prev_hash` 悬空。这会永久破坏审计链,而且链校验查不出来。Durable Objects 也无法通过 wrangler migration 清空,理由见 `apps/server/wrangler.jsonc` 中 `migrations` 上方的注释。
 
