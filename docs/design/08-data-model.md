@@ -1238,8 +1238,10 @@ concurrent double-spend defense rely on the CAS of a conditional UPDATE
 
 Access token plaintext never enters the database; only the `jti` of a JWT this issuer verified is
 stored. When `/revoke` matches an access token, a row is written here, and the resource endpoints
-(`/userinfo`, `/introspect`) reject by `tenant_id + jti` until the token expires, at which point a
-Cron job can clean it up.
+(`/userinfo`, `/introspect`) reject by `tenant_id + jti`. `expires_at` is the token `exp` in
+milliseconds for every writer. The hourly Cron job deletes a row only once
+`now >= expires_at + 61000`: the 60-second clock tolerance plus the whole last second in which a
+token is still accepted (chapter 03 section 11.3).
 
 The cross-tenant defense does not depend on this table: access token claims carry `tenant_id` (see
 chapter 05 section 8.1), and `/introspect` and `/userinfo` compare that claim against the current

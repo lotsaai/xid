@@ -794,9 +794,15 @@ conditional UPDATE is a natural CAS):
 - **Revocation propagation**: revoking a family also writes that family's access tokens into
   `access_token_revocations`. An explicit `/revoke` of an access token writes the `jti` of the JWT
   this issuer verified into `access_token_revocations`. `/userinfo` and `/introspect` reject by
-  `tenant_id + jti`, and the cleanup job reclaims the row after `expires_at`. That row's
-  `expires_at` is the token `exp` plus the 60-second clock tolerance `/introspect` accepts, so a
-  revoked token never reads as active again inside the tolerance window.
+  `tenant_id + jti`. Every writer stores the row's `expires_at` as the token `exp` in
+  milliseconds, the value `access_token_issuances` already records. Both lanes compare whole
+  seconds and keep accepting a token while `floor(now / 1000) <= exp + 60`, through the last
+  millisecond of second `exp + 60`. The hourly cleanup therefore deletes a row only once
+  `now >= expires_at + 61000` (the 60-second tolerance plus that whole last accepted second), so a
+  revoked token never reads as active again while any lane would still accept it. Retention never
+  changes which tokens verify. Concurrent `/revoke` calls for the same token by its owner write
+  with `ON CONFLICT (tenant_id, jti) DO NOTHING`: one row is stored and every caller gets the same
+  `200`; any other storage failure is still `server_error`.
 - **ML-DSA-65 access tokens online**: `/introspect` and `/revoke` also accept the optional ML-DSA-65
   `client_credentials` access token (chapter 00 section 7.1). The protected header only selects a
   lane: `alg = 'ML-DSA-65'` selects the PQ lane, and its header may carry only `alg`, `kid` and an
@@ -805,8 +811,8 @@ conditional UPDATE is a natural CAS):
   accepted, and a classical header never reaches PQ keys. Verification imports only the public AKP
   key into native Web Crypto ML-DSA-65; it fetches no key over the network and loads no private
   key. After the signature verifies, the PQ lane requires the signed `iss` to equal the Tenant
-  issuer, `tenant_id` to equal the Tenant (no legacy exemption), numeric `exp`, `iat` and `nbf`
-  within the 60-second tolerance, a string `client_id` equal to `sub` (a machine token), and a
+  issuer, `tenant_id` to equal the Tenant (no legacy exemption), finite numeric `exp`, `iat` and
+  `nbf` within the 60-second tolerance, a string `client_id` equal to `sub` (a machine token), and a
   string `jti`. Any failure is the same `active: false` (introspection) or empty `200`
   (revocation) as an unknown token, with no fallback to the other lane. Verification does not
   consult the issuance opt-ins, so pausing issuance (tenant, client or resource server) does not
