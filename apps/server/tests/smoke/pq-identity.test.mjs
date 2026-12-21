@@ -317,4 +317,41 @@ describe('XID fresh install issues and verifies only ML-DSA-65 identity JWTs', (
       value: { client_id: client.client_id, sub: client.client_id, scope: machineScope },
     })
   })
+  it('ends a session on an ML-DSA-65 id_token_hint over GET and treats a classical hint as none', async () => {
+    const { tokens } = await authorizationCode()
+    async function endSession(hint) {
+      const url = issuerEndpoint(issuer, metadata.end_session_endpoint)
+      url.search = new URLSearchParams({
+        id_token_hint: hint,
+        client_id: human.client_id,
+      }).toString()
+      const response = await fetchLocal(url)
+      expect(response.status).toBe(200)
+      return { urlLength: url.href.length, html: await response.text() }
+    }
+    const genuine = await endSession(tokens.id_token)
+    expect(genuine.html).toContain('You have signed out')
+    expect(genuine.html).not.toContain('name="confirm"')
+    expect(genuine.urlLength).toBeGreaterThan(4412)
+    expect(genuine.urlLength).toBeLessThan(16 * 1024)
+    const forged = await endSession(await forgeClassical(tokens.id_token, 'JWT'))
+    expect(forged.html).toContain('name="confirm"')
+  })
+
+  it('issues a password reset link through the route with the ML-DSA-65 signer', async () => {
+    const count = async () =>
+      (
+        await shared.d1(
+          `SELECT COUNT(*) AS n FROM password_reset_tokens WHERE purpose = 'password_reset';`,
+          'count reset tokens',
+        )
+      )[0].n
+    const before = await count()
+    const response = await fetchLocal(
+      `${issuer}/auth/forgot-password`,
+      postJson({ email: shared.adminEmail }),
+    )
+    expect(response.status, await response.text()).toBe(200)
+    expect(await count()).toBe(before + 1)
+  })
 })
