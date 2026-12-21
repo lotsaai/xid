@@ -208,8 +208,9 @@ passkey.post('/register/verify', async (c) => {
   const db = createTenantDb(c.env.DB, tenant)
   await persistNewCredential({
     db,
+    d1: c.env.DB,
     tenantId: tenant.tenantId,
-    userId: session.userId,
+    session,
     credentialIdBase64: base64UrlEncode(result.value.credentialId),
     verified: result.value,
     transports: body.transports ?? [],

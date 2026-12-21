@@ -13,6 +13,7 @@ import type { Result, TenantContext } from '@xid-kit/types'
 import { and, eq } from 'drizzle-orm'
 import { constantTimeEqualStr } from './otp'
 import { AppError } from '../lib/errors'
+import type { SessionData } from '../lib/types'
 import { STEP_UP_TTL_SEC, TOTP_REPLAY_TTL_MS, TOTP_STEP_SEC } from '../lib/ttl'
 
 const TOTP_DIGITS = 6
@@ -280,19 +281,47 @@ export async function createTotpFactor(opts: {
 
 export type ActivateTotpResult = Result<
   true,
-  { reason: 'invalid_code' | 'already_active' | 'factor_not_found' | 'decrypt_failed' }
+  {
+    reason:
+      | 'invalid_code'
+      | 'already_active'
+      | 'factor_not_found'
+      | 'decrypt_failed'
+      | 'enrollment_not_current'
+  }
 >
+
+// The session that authorized an enrollment, as it was read when the request was authenticated.
+export type EnrollmentSession = Pick<SessionData, 'sessionId' | 'userId' | 'status'>
+
+// Enrollment writes re-assert their authorizing session inside the statement itself: same Tenant,
+// user and id, the exact status it was read with, and not yet expired. A credential cutoff that
+// revoked the row after it was read therefore makes the write change zero rows.
+export const AUTHORIZING_SESSION_SQL = `EXISTS (
+  SELECT 1 FROM sessions AS authz
+   WHERE authz.tenant_id = ? AND authz.id = ? AND authz.user_id = ? AND authz.status = ?
+     AND authz.expires_at > ?
+)`
+
+export function authorizingSessionBinds(
+  tenantId: string,
+  session: EnrollmentSession,
+  nowMs: number,
+): [string, string, string, string, number] {
+  return [tenantId, session.sessionId, session.userId, session.status, nowMs]
+}
 
 export async function activateTotp(opts: {
   ctx: TenantContext
   d1: D1Database
   replayStore: DurableObjectNamespace
   kekRaw: string
-  userId: string
+  session: EnrollmentSession
   factorId: string
   code: string
 }): Promise<ActivateTotpResult> {
-  const { ctx, d1, replayStore, kekRaw, userId, factorId, code } = opts
+  const { ctx, d1, replayStore, kekRaw, session, factorId, code } = opts
+  const { userId } = session
   const db = createTenantDb(d1, ctx)
   const factor = await db.mfaFactors.findOne(
     and(eq(schema.mfaFactors.userId, userId), eq(schema.mfaFactors.id, factorId)) as ReturnType<
@@ -320,10 +349,28 @@ export async function activateTotp(opts: {
     return { ok: false, error: { reason: 'invalid_code' } }
   }
 
-  await db.mfaFactors.update(
-    { status: 'active', activatedAt: new Date() },
-    and(eq(schema.mfaFactors.id, factorId)) as ReturnType<typeof eq>,
-  )
+  // Raw statement: the scoped accessor cannot join the authorizing session row into the update.
+  // Exactly one changed row means the factor was still this user's pending TOTP factor and the
+  // session was still current when the activation landed.
+  const nowMs = Date.now()
+  const activated = await d1
+    .prepare(
+      `UPDATE mfa_factors SET status = 'active', activated_at = ?, updated_at = ?
+        WHERE tenant_id = ? AND id = ? AND user_id = ? AND factor_type = 'totp'
+          AND status = 'pending' AND ${AUTHORIZING_SESSION_SQL}`,
+    )
+    .bind(
+      nowMs,
+      nowMs,
+      ctx.tenantId,
+      factorId,
+      userId,
+      ...authorizingSessionBinds(ctx.tenantId, session, nowMs),
+    )
+    .run()
+  if (activated.meta.changes !== 1) {
+    return { ok: false, error: { reason: 'enrollment_not_current' } }
+  }
   return { ok: true, value: true }
 }
 
