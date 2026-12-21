@@ -11,23 +11,14 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import math
 import time
 from typing import Any
 
 import httpx
-import jwt
-from jwt.exceptions import (
-    DecodeError,
-    ExpiredSignatureError,
-    ImmatureSignatureError,
-    InvalidAlgorithmError,
-    InvalidAudienceError,
-    InvalidIssuerError,
-    InvalidKeyError,
-    InvalidSignatureError,
-    MissingRequiredClaimError,
-)
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 
+from xid._jose import ALG, SIGNATURE_SIZE, decode_segment, json_object
 from xid.exceptions import TokenVerificationError, WebhookVerificationError
 from xid.jwks import JwksCache
 from xid.models import TokenClaims, WebhookPayload
@@ -36,8 +27,14 @@ from xid.types import JtiStore, MessageIdStore
 # webhook 时间窗:5 分钟,与 XID 协议约定一致
 _WEBHOOK_TOLERANCE_SECONDS = 300
 
-# pyjwt 验证时支持的算法白名单
-_ALLOWED_ALGORITHMS = ["ES256", "RS256", "PS256"]
+_ACCESS_TOKEN_TYPES = ("at+jwt", "application/at+jwt")
+
+
+def _numeric_date(payload: dict[str, Any], key: str) -> int | float:
+    value = payload.get(key)
+    if type(value) not in (int, float) or abs(value) > 2**53 - 1 or not math.isfinite(value):
+        raise TokenVerificationError(f"Invalid or missing {key} claim.")
+    return value
 
 
 async def verify_token(
@@ -50,117 +47,87 @@ async def verify_token(
     leeway: int = 0,
     nbf_leeway_seconds: int | None = None,
     jti_store: JtiStore | None = None,
+    tenant_id: str | None = None,
 ) -> TokenClaims:
-    """
-    验证 access token 签名与标准 claims。
+    """Verify an XID access token against a trusted JWKS and resource audience."""
+    expected = [audience] if isinstance(audience, str) else audience
+    if not expected or not all(isinstance(x, str) and x.strip() for x in expected):
+        raise TokenVerificationError("A resource audience is required.")
+    if not issuer:
+        raise TokenVerificationError("An issuer is required.")
 
-    流程:
-      1. 不验签解码 header,取 kid 和 alg。
-      2. 从 JwksCache 取对应公钥(带缓存,按需刷新)。
-      3. 用 pyjwt 完整验证:签名 + iss + aud + exp + iat + nbf。
-      4. 可选 jti_store 防重放检查。
-      5. 返回 TokenClaims 快照。
-
-    参数:
-        token              -- 原始 JWT 字符串(Bearer 去掉前缀后的部分)
-        jwks_cache         -- 调用方持有的 JwksCache 实例
-        issuer             -- 期望的 iss claim,如 "https://xid.dev"
-        audience           -- 期望的 aud claim;None 表示不校验 aud
-        http_client        -- 可选注入的 httpx.AsyncClient(便于测试 mock)
-        leeway             -- exp/iat 时钟偏差容忍秒数(传给 pyjwt)
-        nbf_leeway_seconds -- nbf 独立 leeway;None 时与 leeway 相同
-        jti_store          -- 可选 async hook:(jti, exp) -> bool;True=接受,False=重放
-
-    异常:
-        TokenVerificationError -- 任何验证失败
-    """
-    resolved_nbf_leeway = leeway if nbf_leeway_seconds is None else nbf_leeway_seconds
-    manual_nbf_check = nbf_leeway_seconds is not None and nbf_leeway_seconds != leeway
-
-    # Step 1: 不验签取 header
     try:
-        unverified_header: dict[str, Any] = jwt.get_unverified_header(token)
-    except DecodeError as exc:
-        raise TokenVerificationError(f"Malformed JWT header: {exc}") from exc
+        encoded_header, encoded_payload, encoded_signature = token.split(".")
+        header = json_object(decode_segment(encoded_header))
+    except (ValueError, RecursionError) as exc:
+        raise TokenVerificationError("Malformed JWT header.") from exc
+    if header.get("alg") != ALG:
+        raise TokenVerificationError("Unsupported algorithm; expected ML-DSA-65.")
+    kid = header.get("kid")
+    if not isinstance(kid, str) or not kid.strip():
+        raise TokenVerificationError("JWT header missing 'kid'.")
+    if header.get("typ") not in _ACCESS_TOKEN_TYPES or set(header) != {"alg", "kid", "typ"}:
+        raise TokenVerificationError("Invalid access token header.")
 
-    kid: str | None = unverified_header.get("kid")
-    alg: str | None = unverified_header.get("alg")
-
-    if not kid:
-        raise TokenVerificationError("JWT header missing 'kid' claim.")
-
-    if alg not in _ALLOWED_ALGORITHMS:
-        raise TokenVerificationError(
-            f"Unsupported algorithm: {alg!r}. Allowed: {_ALLOWED_ALGORITHMS}"
-        )
-
-    # Step 2: 取公钥
+    try:
+        signature = decode_segment(encoded_signature)
+        raw_payload = decode_segment(encoded_payload)
+        if len(signature) != SIGNATURE_SIZE:
+            raise ValueError("Invalid signature size.")
+    except ValueError as exc:
+        raise TokenVerificationError("Malformed JWT signature or payload.") from exc
     public_key, resolved_alg = await jwks_cache.get_key(kid, http_client=http_client)
-
-    # alg confusion 防护:token header alg 必须与 JWKS 声明 alg 一致
-    if alg != resolved_alg:
-        raise TokenVerificationError(
-            f"Algorithm mismatch: token header declares {alg!r} "
-            f"but JWKS key {kid!r} is registered as {resolved_alg!r}."
-        )
-
-    # Step 3: 完整验证
-    decode_options: dict[str, Any] = {
-        "require": ["sub", "iss", "exp", "iat"],
-        "verify_iat": True,
-        "verify_exp": True,
-        "verify_nbf": not manual_nbf_check,
-    }
-
-    decode_kwargs: dict[str, Any] = {
-        "algorithms": [resolved_alg],
-        "options": decode_options,
-        "issuer": issuer,
-        "leeway": leeway,
-    }
-
-    if audience is not None:
-        decode_kwargs["audience"] = audience
-    else:
-        decode_options["verify_aud"] = False
-
+    if resolved_alg != ALG:
+        raise TokenVerificationError("Invalid JWKS key algorithm.")
     try:
-        payload: dict[str, Any] = jwt.decode(token, public_key, **decode_kwargs)
-    except ExpiredSignatureError as exc:
-        raise TokenVerificationError("Token has expired.") from exc
-    except ImmatureSignatureError as exc:
-        raise TokenVerificationError("Token is not yet valid (nbf claim).") from exc
-    except InvalidIssuerError as exc:
-        raise TokenVerificationError(f"Invalid issuer: {exc}") from exc
-    except InvalidAudienceError as exc:
-        raise TokenVerificationError(f"Invalid audience: {exc}") from exc
-    except InvalidSignatureError as exc:
+        public_key.verify(signature, f"{encoded_header}.{encoded_payload}".encode("ascii"))
+    except (InvalidSignature, ValueError) as exc:
         raise TokenVerificationError("Token signature verification failed.") from exc
-    except InvalidAlgorithmError as exc:
-        raise TokenVerificationError(f"Algorithm not allowed: {exc}") from exc
-    except InvalidKeyError as exc:
-        raise TokenVerificationError(f"Invalid key for verification: {exc}") from exc
-    except MissingRequiredClaimError as exc:
-        raise TokenVerificationError(f"Missing required claim: {exc}") from exc
-    except DecodeError as exc:
-        raise TokenVerificationError(f"Token decode error: {exc}") from exc
-    except Exception as exc:
-        raise TokenVerificationError(f"Token verification failed: {exc}") from exc
+    except UnsupportedAlgorithm as exc:
+        raise TokenVerificationError("ML-DSA-65 provider unavailable.") from exc
+    try:
+        payload = json_object(raw_payload)
+    except (ValueError, RecursionError) as exc:
+        raise TokenVerificationError("Malformed JWT payload.") from exc
 
-    if manual_nbf_check:
-        nbf = payload.get("nbf")
-        if nbf is not None:
-            now = int(time.time())
-            if int(nbf) - resolved_nbf_leeway > now:
-                raise TokenVerificationError("Token is not yet valid (nbf claim).")
+    if payload.get("iss") != issuer:
+        raise TokenVerificationError("Invalid issuer.")
+    actual = payload.get("aud")
+    actual = [actual] if isinstance(actual, str) else actual
+    if (
+        not isinstance(actual, list)
+        or not all(isinstance(x, str) and x.strip() for x in actual)
+        or not any(x in actual for x in expected)
+    ):
+        raise TokenVerificationError("Invalid audience.")
+    for field in ("sub", "tenant_id"):
+        value = payload.get(field)
+        if not isinstance(value, str) or not value.strip():
+            raise TokenVerificationError(f"Invalid or missing {field} claim.")
+    if tenant_id is not None and payload["tenant_id"] != tenant_id:
+        raise TokenVerificationError("Invalid tenant_id claim.")
 
-    if jti_store is not None:
-        jti = payload.get("jti")
-        if jti:
-            accepted = await jti_store(str(jti), int(payload["exp"]))
-            if not accepted:
-                raise TokenVerificationError("Token jti has been replayed.")
+    exp, iat, nbf = (_numeric_date(payload, key) for key in ("exp", "iat", "nbf"))
+    now = time.time()
+    if exp <= now - leeway:
+        raise TokenVerificationError("Token has expired.")
+    nbf_leeway = leeway if nbf_leeway_seconds is None else nbf_leeway_seconds
+    if nbf > now + nbf_leeway or iat > now + leeway:
+        raise TokenVerificationError("Token is not yet valid.")
+    if exp <= iat or exp <= nbf:
+        raise TokenVerificationError("Invalid token lifetime.")
 
+    if "cnf" in payload:
+        raise TokenVerificationError("Sender-constrained tokens require proof of possession.")
+    amr = payload.get("amr", [])
+    if not isinstance(amr, list) or not all(isinstance(method, str) for method in amr):
+        raise TokenVerificationError("Invalid amr claim.")
+    jti = payload.get("jti")
+    if "jti" in payload and (not isinstance(jti, str) or not jti.strip()):
+        raise TokenVerificationError("Invalid jti claim.")
+    if jti_store is not None and jti is not None:
+        if not await jti_store(jti, math.ceil(exp)):
+            raise TokenVerificationError("Token jti has been replayed.")
     return TokenClaims.from_payload(payload)
 
 
@@ -246,9 +213,7 @@ def verify_webhook(
         )
 
     if message_id_store is not None and not message_id_store(svix_id):
-        raise WebhookVerificationError(
-            f"Webhook svix-id {svix_id!r} has already been processed."
-        )
+        raise WebhookVerificationError(f"Webhook svix-id {svix_id!r} has already been processed.")
 
     return WebhookPayload(
         svix_id=svix_id,
@@ -273,7 +238,7 @@ def _parse_webhook_secret(secret: str) -> bytes:
         return secret.encode("utf-8")
 
     if secret.startswith("whsec_"):
-        raw = secret[len("whsec_"):]
+        raw = secret[len("whsec_") :]
         try:
             return base64.b64decode(raw + "==")
         except Exception as exc:

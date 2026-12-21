@@ -3,14 +3,14 @@ verify.py 单元测试。
 
 覆盖路径:
   verify_token:
-    - ES256 签名有效 + claims 合法 -> 返回 TokenClaims
-    - RS256 签名有效(兼容路径)
+    - Valid ML-DSA-65 access token returns claims.
+    - Genuine classical signatures are rejected.
     - 签名篡改 -> TokenVerificationError
     - token 过期(exp) -> TokenVerificationError
     - nbf 未到达 -> TokenVerificationError
     - iss 不符 -> TokenVerificationError
     - aud 不符 -> TokenVerificationError
-    - audience=None 跳过 aud 校验
+    - Missing configured audience is rejected.
     - kid 缺失 -> TokenVerificationError
     - alg 不在白名单(none/HS256) -> TokenVerificationError
     - alg confusion: token header alg != JWKS alg -> TokenVerificationError
@@ -40,10 +40,12 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from cryptography.hazmat.primitives.asymmetric.ec import SECP256R1, generate_private_key
+from cryptography.hazmat.primitives.asymmetric.ec import SECP256R1, SECP384R1, generate_private_key
+from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA65PrivateKey
 from cryptography.hazmat.primitives.asymmetric.rsa import generate_private_key as rsa_generate
 import jwt
 
+from tests.pq_helpers import jwk, sign
 from xid.exceptions import TokenVerificationError, WebhookVerificationError
 from xid.jwks import JwksCache
 from xid.models import TokenClaims
@@ -55,8 +57,8 @@ from xid.verify import verify_token, verify_webhook
 # ------------------------------------------------------------------
 
 @pytest.fixture(scope="module")
-def ec_keypair():
-    priv = generate_private_key(SECP256R1())
+def pq_keypair():
+    priv = MLDSA65PrivateKey.generate()
     return priv, priv.public_key()
 
 
@@ -93,6 +95,8 @@ def _make_token(
         "iss": iss,
         "exp": now + exp_offset,
         "iat": now + iat_offset,
+        "nbf": now + iat_offset,
+        "tenant_id": "tenant-test",
     }
     if aud is not None:
         payload["aud"] = aud
@@ -105,6 +109,8 @@ def _make_token(
     if include_kid:
         headers["kid"] = kid
 
+    if alg == "ML-DSA-65":
+        return sign(private_key, payload, {**headers, "alg": alg})
     return jwt.encode(payload, private_key, algorithm=alg, headers=headers)
 
 
@@ -113,11 +119,11 @@ def _make_token(
 # ------------------------------------------------------------------
 
 
-class TestVerifyTokenES256:
-    async def test_valid_token_returns_claims(self, ec_keypair):
-        priv, pub = ec_keypair
-        token = _make_token(priv, "ES256")
-        cache = _mock_cache(pub, "ES256")
+class TestVerifyTokenMLDSA65:
+    async def test_valid_token_returns_claims(self, pq_keypair):
+        priv, pub = pq_keypair
+        token = _make_token(priv, "ML-DSA-65")
+        cache = _mock_cache(pub, "ML-DSA-65")
 
         claims = await verify_token(token, jwks_cache=cache, issuer="https://xid.dev", audience="myapp")
 
@@ -126,79 +132,77 @@ class TestVerifyTokenES256:
         assert claims.aud == "myapp"
         assert isinstance(claims.exp, int)
 
-    async def test_extra_claims_in_extra_dict(self, ec_keypair):
-        priv, pub = ec_keypair
-        token = _make_token(priv, "ES256", extra_claims={"org_id": "org_xyz", "roles": ["admin"]})
-        cache = _mock_cache(pub, "ES256")
+    async def test_extra_claims_in_extra_dict(self, pq_keypair):
+        priv, pub = pq_keypair
+        token = _make_token(priv, "ML-DSA-65", extra_claims={"org_id": "org_xyz", "roles": ["admin"]})
+        cache = _mock_cache(pub, "ML-DSA-65")
 
         claims = await verify_token(token, jwks_cache=cache, issuer="https://xid.dev", audience="myapp")
 
         assert claims.extra["org_id"] == "org_xyz"
         assert claims.extra["roles"] == ["admin"]
 
-    async def test_expired_token_raises(self, ec_keypair):
-        priv, pub = ec_keypair
-        token = _make_token(priv, "ES256", exp_offset=-100, iat_offset=-200)
-        cache = _mock_cache(pub, "ES256")
+    async def test_expired_token_raises(self, pq_keypair):
+        priv, pub = pq_keypair
+        token = _make_token(priv, "ML-DSA-65", exp_offset=-100, iat_offset=-200)
+        cache = _mock_cache(pub, "ML-DSA-65")
 
         with pytest.raises(TokenVerificationError, match="expired"):
             await verify_token(token, jwks_cache=cache, issuer="https://xid.dev", audience="myapp")
 
-    async def test_nbf_in_future_raises(self, ec_keypair):
-        priv, pub = ec_keypair
-        token = _make_token(priv, "ES256", nbf_offset=120)
-        cache = _mock_cache(pub, "ES256")
+    async def test_nbf_in_future_raises(self, pq_keypair):
+        priv, pub = pq_keypair
+        token = _make_token(priv, "ML-DSA-65", nbf_offset=120)
+        cache = _mock_cache(pub, "ML-DSA-65")
 
         with pytest.raises(TokenVerificationError, match="not yet valid"):
             await verify_token(token, jwks_cache=cache, issuer="https://xid.dev", audience="myapp")
 
-    async def test_wrong_issuer_raises(self, ec_keypair):
-        priv, pub = ec_keypair
-        token = _make_token(priv, "ES256", iss="https://evil.example.com")
-        cache = _mock_cache(pub, "ES256")
+    async def test_wrong_issuer_raises(self, pq_keypair):
+        priv, pub = pq_keypair
+        token = _make_token(priv, "ML-DSA-65", iss="https://evil.example.com")
+        cache = _mock_cache(pub, "ML-DSA-65")
 
         with pytest.raises(TokenVerificationError, match="issuer"):
             await verify_token(token, jwks_cache=cache, issuer="https://xid.dev", audience="myapp")
 
-    async def test_wrong_audience_raises(self, ec_keypair):
-        priv, pub = ec_keypair
-        token = _make_token(priv, "ES256", aud="other-service")
-        cache = _mock_cache(pub, "ES256")
+    async def test_wrong_audience_raises(self, pq_keypair):
+        priv, pub = pq_keypair
+        token = _make_token(priv, "ML-DSA-65", aud="other-service")
+        cache = _mock_cache(pub, "ML-DSA-65")
 
         with pytest.raises(TokenVerificationError, match="audience"):
             await verify_token(token, jwks_cache=cache, issuer="https://xid.dev", audience="myapp")
 
-    async def test_audience_none_skips_aud_check(self, ec_keypair):
-        priv, pub = ec_keypair
-        # Token without aud claim
-        token = _make_token(priv, "ES256", aud=None)
-        cache = _mock_cache(pub, "ES256")
+    async def test_missing_audience_configuration_is_rejected(self, pq_keypair):
+        priv, pub = pq_keypair
+        token = _make_token(priv, "ML-DSA-65")
+        cache = _mock_cache(pub, "ML-DSA-65")
 
-        claims = await verify_token(token, jwks_cache=cache, issuer="https://xid.dev", audience=None)
+        with pytest.raises(TokenVerificationError, match="audience"):
+            await verify_token(token, jwks_cache=cache, issuer="https://xid.dev", audience=None)
 
-        assert claims.sub == "usr_abc123"
-        assert claims.aud is None
-
-    async def test_tampered_signature_raises(self, ec_keypair):
-        priv, pub = ec_keypair
-        token = _make_token(priv, "ES256")
-        parts = token.split(".")
-        tampered = parts[0] + "." + parts[1] + ".invalidsignatureXXXXXXXXXXXXXXXXXXXXXX"
-        cache = _mock_cache(pub, "ES256")
+    async def test_tampered_signature_raises(self, pq_keypair):
+        priv, pub = pq_keypair
+        token = _make_token(priv, "ML-DSA-65")
+        header, payload, signature = token.split(".")
+        replacement = "A" if signature[0] != "A" else "B"
+        tampered = f"{header}.{payload}.{replacement}{signature[1:]}"
+        cache = _mock_cache(pub, "ML-DSA-65")
 
         with pytest.raises(TokenVerificationError, match="signature"):
             await verify_token(tampered, jwks_cache=cache, issuer="https://xid.dev", audience="myapp")
 
-    async def test_missing_kid_raises(self, ec_keypair):
-        priv, pub = ec_keypair
-        token = _make_token(priv, "ES256", include_kid=False)
-        cache = _mock_cache(pub, "ES256")
+    async def test_missing_kid_raises(self, pq_keypair):
+        priv, pub = pq_keypair
+        token = _make_token(priv, "ML-DSA-65", include_kid=False)
+        cache = _mock_cache(pub, "ML-DSA-65")
 
         with pytest.raises(TokenVerificationError, match="kid"):
             await verify_token(token, jwks_cache=cache, issuer="https://xid.dev", audience="myapp")
 
-    async def test_alg_none_rejected(self, ec_keypair):
-        _priv, pub = ec_keypair
+    async def test_alg_none_rejected(self, pq_keypair):
+        _priv, pub = pq_keypair
         # Craft token with alg=none in header
         now = int(time.time())
         header_b64 = base64.urlsafe_b64encode(
@@ -210,52 +214,50 @@ class TestVerifyTokenES256:
                         "exp": now + 300, "iat": now}).encode()
         ).rstrip(b"=").decode()
         token = f"{header_b64}.{payload_b64}."
-        cache = _mock_cache(pub, "ES256")
+        cache = _mock_cache(pub, "ML-DSA-65")
 
         with pytest.raises(TokenVerificationError, match="Unsupported algorithm"):
             await verify_token(token, jwks_cache=cache, issuer="https://xid.dev", audience="myapp")
 
-    async def test_hs256_rejected(self, ec_keypair):
-        _priv, pub = ec_keypair
+    async def test_hs256_rejected(self, pq_keypair):
+        _priv, pub = pq_keypair
         # HS256 is not in whitelist
         token = jwt.encode(
             {"sub": "x", "iss": "https://xid.dev", "aud": "myapp",
              "exp": int(time.time()) + 300, "iat": int(time.time())},
-            "somesecret",
+            "synthetic-test-secret-at-least-32-bytes",
             algorithm="HS256",
             headers={"kid": "kid-1", "typ": "at+jwt"},
         )
-        cache = _mock_cache(pub, "ES256")
+        cache = _mock_cache(pub, "ML-DSA-65")
 
         with pytest.raises(TokenVerificationError, match="Unsupported algorithm"):
             await verify_token(token, jwks_cache=cache, issuer="https://xid.dev", audience="myapp")
 
-    async def test_alg_confusion_token_vs_jwks(self, ec_keypair, rsa_keypair):
-        # Token header says ES256, but JWKS says RS256 for this kid -> should be rejected
-        ec_priv, ec_pub = ec_keypair
-        _rsa_priv, rsa_pub = rsa_keypair
-        token = _make_token(ec_priv, "ES256")  # token signed ES256, header alg=ES256
-        # JWKS cache returns RS256 alg for the same kid
+    async def test_alg_confusion_token_vs_jwks(self, pq_keypair, rsa_keypair):
+        priv, _ = pq_keypair
+        _, rsa_pub = rsa_keypair
+        token = _make_token(priv, "ML-DSA-65")
         cache = _mock_cache(rsa_pub, "RS256")
 
-        with pytest.raises(TokenVerificationError, match="Algorithm mismatch"):
+        with pytest.raises(TokenVerificationError, match="Invalid JWKS key algorithm"):
             await verify_token(token, jwks_cache=cache, issuer="https://xid.dev", audience="myapp")
 
-    async def test_leeway_allows_small_expiry_slack(self, ec_keypair):
-        priv, pub = ec_keypair
+    async def test_leeway_allows_small_expiry_slack(self, pq_keypair):
+        priv, pub = pq_keypair
         # Expired 30 seconds ago - within leeway=60
-        token = _make_token(priv, "ES256", exp_offset=-30, iat_offset=-330)
-        cache = _mock_cache(pub, "ES256")
+        token = _make_token(priv, "ML-DSA-65", exp_offset=-30, iat_offset=-330)
+        cache = _mock_cache(pub, "ML-DSA-65")
 
         claims = await verify_token(
             token, jwks_cache=cache, issuer="https://xid.dev", audience="myapp", leeway=60
         )
         assert claims.sub == "usr_abc123"
 
-    async def test_nbf_leeway_independent_of_exp_leeway(self, ec_keypair):
-        priv, pub = ec_keypair
-        token = _make_token(priv, "ES256", nbf_offset=30)
-        cache = _mock_cache(pub, "ES256")
+    async def test_nbf_leeway_independent_of_exp_leeway(self, pq_keypair):
+        priv, pub = pq_keypair
+        token = _make_token(priv, "ML-DSA-65", nbf_offset=30)
+        cache = _mock_cache(pub, "ML-DSA-65")
 
         with pytest.raises(TokenVerificationError, match="not yet valid"):
             await verify_token(
@@ -277,10 +279,10 @@ class TestVerifyTokenES256:
         )
         assert claims.sub == "usr_abc123"
 
-    async def test_jti_store_rejects_replay(self, ec_keypair):
-        priv, pub = ec_keypair
-        token = _make_token(priv, "ES256", extra_claims={"jti": "jti_once"})
-        cache = _mock_cache(pub, "ES256")
+    async def test_jti_store_rejects_replay(self, pq_keypair):
+        priv, pub = pq_keypair
+        token = _make_token(priv, "ML-DSA-65", extra_claims={"jti": "jti_once"})
+        cache = _mock_cache(pub, "ML-DSA-65")
         seen: set[str] = set()
 
         async def jti_store(jti: str, _exp: int) -> bool:
@@ -306,10 +308,10 @@ class TestVerifyTokenES256:
                 jti_store=jti_store,
             )
 
-    async def test_jti_store_skipped_when_jti_missing(self, ec_keypair):
-        priv, pub = ec_keypair
-        token = _make_token(priv, "ES256")
-        cache = _mock_cache(pub, "ES256")
+    async def test_jti_store_skipped_when_jti_missing(self, pq_keypair):
+        priv, pub = pq_keypair
+        token = _make_token(priv, "ML-DSA-65")
+        cache = _mock_cache(pub, "ML-DSA-65")
 
         async def jti_store(_jti: str, _exp: int) -> bool:
             raise AssertionError("jti_store should not be called without jti claim")
@@ -323,9 +325,9 @@ class TestVerifyTokenES256:
         )
         assert claims.sub == "usr_abc123"
 
-    async def test_kid_not_in_jwks_raises(self, ec_keypair):
-        priv, _pub = ec_keypair
-        token = _make_token(priv, "ES256", kid="unknown-kid")
+    async def test_kid_not_in_jwks_raises(self, pq_keypair):
+        priv, _pub = pq_keypair
+        token = _make_token(priv, "ML-DSA-65", kid="unknown-kid")
         cache = MagicMock(spec=JwksCache)
         cache.get_key = AsyncMock(
             side_effect=TokenVerificationError("Public key not found for kid='unknown-kid'")
@@ -336,30 +338,30 @@ class TestVerifyTokenES256:
 
 
 class TestGuestClaim:
-    async def test_amr_guest_is_guest_true(self, ec_keypair):
-        priv, pub = ec_keypair
-        token = _make_token(priv, "ES256", extra_claims={"amr": ["guest"]})
-        cache = _mock_cache(pub, "ES256")
+    async def test_amr_guest_is_guest_true(self, pq_keypair):
+        priv, pub = pq_keypair
+        token = _make_token(priv, "ML-DSA-65", extra_claims={"amr": ["guest"]})
+        cache = _mock_cache(pub, "ML-DSA-65")
 
         claims = await verify_token(token, jwks_cache=cache, issuer="https://xid.dev", audience="myapp")
 
         assert claims.amr == ["guest"]
         assert claims.is_guest is True
 
-    async def test_amr_other_values_is_guest_false(self, ec_keypair):
-        priv, pub = ec_keypair
-        token = _make_token(priv, "ES256", extra_claims={"amr": ["pwd"]})
-        cache = _mock_cache(pub, "ES256")
+    async def test_amr_other_values_is_guest_false(self, pq_keypair):
+        priv, pub = pq_keypair
+        token = _make_token(priv, "ML-DSA-65", extra_claims={"amr": ["pwd"]})
+        cache = _mock_cache(pub, "ML-DSA-65")
 
         claims = await verify_token(token, jwks_cache=cache, issuer="https://xid.dev", audience="myapp")
 
         assert claims.amr == ["pwd"]
         assert claims.is_guest is False
 
-    async def test_amr_missing_is_guest_false(self, ec_keypair):
-        priv, pub = ec_keypair
-        token = _make_token(priv, "ES256")
-        cache = _mock_cache(pub, "ES256")
+    async def test_amr_missing_is_guest_false(self, pq_keypair):
+        priv, pub = pq_keypair
+        token = _make_token(priv, "ML-DSA-65")
+        cache = _mock_cache(pub, "ML-DSA-65")
 
         claims = await verify_token(token, jwks_cache=cache, issuer="https://xid.dev", audience="myapp")
 
@@ -367,25 +369,22 @@ class TestGuestClaim:
         assert claims.is_guest is False
 
 
-class TestVerifyTokenRS256:
-    async def test_rs256_valid(self, rsa_keypair):
-        priv, pub = rsa_keypair
-        token = _make_token(priv, "RS256", kid="rsa-kid")
-        cache = _mock_cache(pub, "RS256")
+@pytest.mark.parametrize("alg", ["ES256", "ES384", "RS256", "PS256"])
+async def test_classical_signature_rejected(alg, pq_keypair, rsa_keypair):
+    from jwt.algorithms import ECAlgorithm, RSAAlgorithm
 
-        claims = await verify_token(token, jwks_cache=cache, issuer="https://xid.dev", audience="myapp")
-
-        assert claims.sub == "usr_abc123"
-
-    async def test_rs256_tampered_signature_raises(self, rsa_keypair):
-        priv, pub = rsa_keypair
-        token = _make_token(priv, "RS256", kid="rsa-kid")
-        parts = token.split(".")
-        tampered = parts[0] + "." + parts[1] + ".badsig" + "A" * 300
-        cache = _mock_cache(pub, "RS256")
-
-        with pytest.raises(TokenVerificationError):
-            await verify_token(tampered, jwks_cache=cache, issuer="https://xid.dev", audience="myapp")
+    if alg.startswith("ES"):
+        private = generate_private_key(SECP256R1() if alg == "ES256" else SECP384R1())
+        public = ECAlgorithm.to_jwk(private.public_key(), as_dict=True)
+    else:
+        private, key = rsa_keypair
+        public = RSAAlgorithm.to_jwk(key, as_dict=True)
+    public.update({"alg": alg, "kid": "classical"})
+    token = _make_token(private, alg, kid="classical")
+    assert jwt.decode(token, private.public_key(), algorithms=[alg], audience="myapp")
+    cache = JwksCache("https://xid.dev/jwks", preset_jwks={"keys": [public, jwk(pq_keypair[1], "kid-1")]})
+    with pytest.raises(TokenVerificationError, match="Unsupported algorithm"):
+        await verify_token(token, jwks_cache=cache, issuer="https://xid.dev", audience="myapp")
 
 
 # ------------------------------------------------------------------
