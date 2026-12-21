@@ -26,7 +26,6 @@ import { assertAcceptableNewPassword } from '../auth/new-password'
 import { enforceSendRateLimit, requestIp, requestUserAgent, verifyTurnstile } from './shared'
 import { resolveTokenTenant } from './token-tenant'
 import { resolveEntryTenants, withTenant } from './instance-login'
-import { buildVerifyKeySet } from '../oidc/shared'
 import { assertMethodAllowed, assertEmailAllowed } from '../auth/hosted-policy'
 import { auditPolicyDeniedError } from '../auth/hosted-audit'
 import { postAuthRedirectPath, resolvePostAuthMfaGate } from '../lib/mfa-session'
@@ -165,10 +164,7 @@ export async function handleResetPassword(c: Context<XidHonoEnv>): Promise<Respo
   const tenant = await resolveTokenTenant(c, token, 'token_invalid')
 
   return withTenant(c, tenant, async () => {
-    const verified = await verifyResetToken(token, await buildVerifyKeySet(tenant), {
-      expectedIssuer: tenant.issuer,
-      expectedTenantId: tenant.tenantId,
-    })
+    const verified = await verifyResetToken(token, tenant)
     if (!verified.ok) {
       throw new AppError(verified.reason === 'expired' ? 'token_expired' : 'token_invalid')
     }

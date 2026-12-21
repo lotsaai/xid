@@ -1,5 +1,5 @@
 // 邮件类认证 token 签发审计:
-// Magic Link / Email verification / password reset 均使用 TenantContext issuer 和 active signing key。
+// Magic Link / Email verification / password reset 均使用 TenantContext issuer 和 active ML-DSA-65 key。
 // 审计 payload 只记录 issuer/kid/purpose/user hash,不记录 token/jti/code/link。
 
 import { describe, expect, it, vi } from 'vitest'
@@ -7,6 +7,8 @@ import { base64UrlDecodeToString } from '@xid-kit/crypto'
 import type { TenantVar } from '../../lib/types'
 import { createResetToken } from '../password'
 import { recordAuthTokenIssued } from '../token-audit'
+import { loadPqSigner } from '../../oidc/shared'
+import { buildTestTenant } from '../../oidc/__tests__/helpers'
 
 function tenant(): TenantVar {
   return {
@@ -22,12 +24,12 @@ function tenant(): TenantVar {
   } as unknown as TenantVar
 }
 
+// The instance's active ML-DSA-65 signer, as XID loads it.
 async function signer() {
-  const keyPair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, [
-    'sign',
-    'verify',
-  ])
-  return { kid: 'kid_instance', alg: 'ES256' as const, privateKey: keyPair.privateKey }
+  const { ctx, kekB64 } = await buildTestTenant()
+  const loaded = await loadPqSigner(ctx, kekB64)
+  if (!loaded) throw new Error('runtime lacks native ML-DSA-65')
+  return loaded
 }
 
 function jwtPayload(token: string): Record<string, unknown> {
@@ -54,7 +56,7 @@ describe('auth.token_issued audit', () => {
     )
 
     const header = JSON.parse(base64UrlDecodeToString(token.split('.')[0] ?? ''))
-    expect(header).toEqual(expect.objectContaining({ kid: 'kid_instance', alg: 'ES256' }))
+    expect(header).toEqual({ alg: 'ML-DSA-65', kid: activeSigner.kid, typ: 'xid-link+jwt' })
   })
 
   it('token issued audit excludes token, jti, link and code', async () => {

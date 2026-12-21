@@ -13,7 +13,10 @@ import {
   passwordReuseTag,
   verifyResetToken,
 } from '../password'
+import type { TenantContext } from '@xid-kit/types'
 import { makeFakeD1, TENANT } from '../../me/__tests__/harness'
+import { loadPqSigner } from '../../oidc/shared'
+import { buildTestTenant, signClassicalTestJwt, signPqTestJwt } from '../../oidc/__tests__/helpers'
 
 // pepper: 32 字节随机,base64url 编码(版本 1 格式)
 const PEPPER_BYTES = new Uint8Array(32).fill(0xab) // 固定测试 pepper
@@ -195,108 +198,127 @@ describe('isPasswordReused', () => {
 
 // ---- createResetToken + verifyResetToken ----
 describe('createResetToken + verifyResetToken', () => {
+  const NOW = () => Math.floor(Date.now() / 1000)
+
   async function makeResetSigner() {
-    const keyPair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, [
-      'sign',
-      'verify',
-    ])
+    const { ctx, kekB64 } = await buildTestTenant()
+    const signer = await loadPqSigner(ctx, kekB64)
+    if (!signer) throw new Error('runtime lacks native ML-DSA-65')
+    return { ctx, kekB64, signer }
+  }
+
+  function resetClaims(ctx: TenantContext, overrides: Record<string, unknown> = {}) {
     return {
-      signer: { kid: 'kid-reset', alg: 'ES256' as const, privateKey: keyPair.privateKey },
-      verifyKeys: {
-        keys: [{ kid: 'kid-reset', alg: 'ES256' as const, publicKey: keyPair.publicKey }],
-      },
+      iss: ctx.issuer,
+      sub: 'u_1',
+      jti: 'jti-1',
+      iat: NOW(),
+      exp: NOW() + 900,
+      purpose: 'password_reset',
+      tenant_id: ctx.tenantId,
+      ...overrides,
     }
   }
 
-  it('创建 token 可验证,userId/jti 正确', async () => {
-    const { signer, verifyKeys } = await makeResetSigner()
+  it('signs an ML-DSA-65 link token that verifies with userId and jti', async () => {
+    const { ctx, signer } = await makeResetSigner()
     const { token, tokenHash, expiresAt, jti } = await createResetToken('u_1', signer, {
-      issuer: 'https://xid.dev',
-      tenantId: 'tenant-1',
+      issuer: ctx.issuer,
+      tenantId: ctx.tenantId,
     })
-    expect(typeof token).toBe('string')
-    expect(token.split('.').length).toBe(3)
-    expect(typeof tokenHash).toBe('string')
-    expect(tokenHash.length).toBe(64) // SHA-256 hex
+    const [header] = token.split('.')
+    expect(JSON.parse(atob(header!.replace(/-/g, '+').replace(/_/g, '/')))).toEqual({
+      alg: 'ML-DSA-65',
+      kid: signer.kid,
+      typ: 'xid-link+jwt',
+    })
+    expect(tokenHash).toMatch(/^[0-9a-f]{64}$/)
     expect(expiresAt.getTime()).toBeGreaterThan(Date.now())
 
-    const res = await verifyResetToken(token, verifyKeys, {
-      expectedIssuer: 'https://xid.dev',
-      expectedTenantId: 'tenant-1',
+    const res = await verifyResetToken(token, ctx)
+    expect(res).toMatchObject({ ok: true, userId: 'u_1', jti })
+  })
+
+  it('rejects a token for another issuer or Tenant', async () => {
+    const { ctx, signer } = await makeResetSigner()
+    const { token } = await createResetToken('u_1', signer, {
+      issuer: ctx.issuer,
+      tenantId: ctx.tenantId,
     })
-    expect(res.ok).toBe(true)
-    if (res.ok) {
-      expect(res.userId).toBe('u_1')
-      expect(res.jti).toBe(jti)
+    expect(await verifyResetToken(token, { ...ctx, issuer: 'https://other.example.com' })).toEqual({
+      ok: false,
+      reason: 'invalid',
+    })
+    expect(await verifyResetToken(token, { ...ctx, tenantId: 't_other' })).toEqual({
+      ok: false,
+      reason: 'invalid',
+    })
+  })
+
+  it('rejects a tampered payload', async () => {
+    const { ctx, signer } = await makeResetSigner()
+    const { token } = await createResetToken('u_1', signer, {
+      issuer: ctx.issuer,
+      tenantId: ctx.tenantId,
+    })
+    const parts = token.split('.')
+    const tampered = `${parts[0]}.${base64UrlEncode(
+      new TextEncoder().encode(JSON.stringify(resetClaims(ctx, { sub: 'u_evil' }))),
+    )}.${parts[2]}`
+    expect(await verifyResetToken(tampered, ctx)).toEqual({ ok: false, reason: 'invalid' })
+  })
+
+  it('reports expired only for a genuine token past exp plus tolerance', async () => {
+    const { ctx, kekB64 } = await makeResetSigner()
+    const expired = await signPqTestJwt(
+      ctx,
+      kekB64,
+      resetClaims(ctx, { iat: NOW() - 1000, exp: NOW() - 61 }),
+      'xid-link+jwt',
+    )
+    expect(await verifyResetToken(expired, ctx)).toEqual({ ok: false, reason: 'expired' })
+  })
+
+  it('rejects a genuine ES256 token naming the classical or the PQ kid', async () => {
+    const { ctx, kekB64, signer } = await makeResetSigner()
+    for (const kid of [ctx.signingKeys.activeKid, signer.kid]) {
+      const classical = await signClassicalTestJwt(ctx, kekB64, resetClaims(ctx), {
+        kid,
+        typ: 'xid-link+jwt',
+      })
+      expect(await verifyResetToken(classical, ctx)).toEqual({ ok: false, reason: 'invalid' })
     }
   })
 
-  it('错误 issuer 验证失败', async () => {
-    const { signer, verifyKeys } = await makeResetSigner()
-    const { token } = await createResetToken('u_1', signer, {
-      issuer: 'https://xid.dev',
-      tenantId: 'tenant-1',
-    })
-    const res = await verifyResetToken(token, verifyKeys, {
-      expectedIssuer: 'https://other-issuer.example.com',
-      expectedTenantId: 'tenant-1',
-    })
-    expect(res.ok).toBe(false)
-    if (!res.ok) expect(res.reason).toBe('invalid')
-  })
-
-  it('错误 tenant_id 验证失败', async () => {
-    const { signer, verifyKeys } = await makeResetSigner()
-    const { token } = await createResetToken('u_1', signer, {
-      issuer: 'https://xid.dev',
-      tenantId: 'tenant-1',
-    })
-    const res = await verifyResetToken(token, verifyKeys, {
-      expectedIssuer: 'https://xid.dev',
-      expectedTenantId: 'tenant-2',
-    })
-    expect(res.ok).toBe(false)
-    if (!res.ok) expect(res.reason).toBe('invalid')
-  })
-
-  it('篡改 payload 验证失败', async () => {
-    const { signer, verifyKeys } = await makeResetSigner()
-    const { token } = await createResetToken('u_1', signer, {
-      issuer: 'https://xid.dev',
-      tenantId: 'tenant-1',
-    })
-    const parts = token.split('.')
-    // 修改 payload(第二段)
-    const tamperedPayload = btoa(
-      '{"sub":"u_evil","jti":"x","exp":9999999999,"purpose":"password_reset","tenant_id":"tenant-1"}',
+  it('rejects another typ, another purpose and a next key; accepts a retiring key', async () => {
+    const { ctx, kekB64 } = await makeResetSigner()
+    const accessTyp = await signPqTestJwt(ctx, kekB64, resetClaims(ctx), 'at+jwt')
+    const idTyp = await signPqTestJwt(ctx, kekB64, resetClaims(ctx), 'JWT')
+    const otherPurpose = await signPqTestJwt(
+      ctx,
+      kekB64,
+      resetClaims(ctx, { purpose: 'magic_link' }),
+      'xid-link+jwt',
     )
-      .replace(/\+/g, '-')
-      .replace(/\//g, '_')
-      .replace(/=/g, '')
-    const tampered = `${parts[0]}.${tamperedPayload}.${parts[2]}`
-    const res = await verifyResetToken(tampered, verifyKeys, {
-      expectedIssuer: 'https://xid.dev',
-      expectedTenantId: 'tenant-1',
+    for (const token of [accessTyp, idTyp, otherPurpose]) {
+      expect(await verifyResetToken(token, ctx)).toEqual({ ok: false, reason: 'invalid' })
+    }
+    const valid = await signPqTestJwt(ctx, kekB64, resetClaims(ctx), 'xid-link+jwt')
+    const withStatus = (status: 'next' | 'retiring'): TenantContext => ({
+      ...ctx,
+      pqSigningKeys: ctx.pqSigningKeys?.map((key) => ({ ...key, status })),
     })
-    expect(res.ok).toBe(false)
+    expect(await verifyResetToken(valid, withStatus('next'))).toEqual({
+      ok: false,
+      reason: 'invalid',
+    })
+    expect(await verifyResetToken(valid, withStatus('retiring'))).toMatchObject({ ok: true })
   })
 
-  it('已过期 token 返回 expired', async () => {
-    const { verifyKeys } = await makeResetSigner()
-    const res = await verifyResetToken('bad.format', verifyKeys, {
-      expectedIssuer: 'https://xid.dev',
-      expectedTenantId: 'tenant-1',
-    })
-    expect(res.ok).toBe(false)
-  })
-
-  it('格式错误的 token 返回 invalid', async () => {
-    const { verifyKeys } = await makeResetSigner()
-    const res = await verifyResetToken('not-a-token', verifyKeys, {
-      expectedIssuer: 'https://xid.dev',
-      expectedTenantId: 'tenant-1',
-    })
-    expect(res.ok).toBe(false)
-    if (!res.ok) expect(res.reason).toBe('invalid')
+  it('rejects malformed tokens as invalid', async () => {
+    const { ctx } = await makeResetSigner()
+    for (const token of ['bad.format', 'not-a-token']) {
+      expect(await verifyResetToken(token, ctx)).toEqual({ ok: false, reason: 'invalid' })
+    }
   })
 })

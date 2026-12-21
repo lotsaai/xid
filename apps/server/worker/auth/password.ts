@@ -1,7 +1,7 @@
 // 密码认证核心(对照 docs/design/01-authentication.md 第 2 节、password-auth rule)。
 // Argon2id(memory=64MiB/iter=3);pepper 从 env.PEPPER(Workers Secrets);
 // HIBP k-anonymity;密码历史最近 5 条;超长截断(12-128);
-// 重置 token = TenantContext active signing key 签发的 JWT,只存 SHA-256 哈希。
+// 重置 token = TenantContext active ML-DSA-65 key 签发的 JWT,只存 SHA-256 哈希。
 // 枚举防护:无论用户是否存在,所有校验路径等时消耗。
 
 // @noble/hashes v2 是 ESM-only 且 exports map 只暴露带 .js 的子路径,去掉扩展名会 TS2307。
@@ -11,14 +11,15 @@ import {
   base64UrlEncode,
   hmacSha256Base64,
   sha256Hex,
-  signJwt,
-  verifyJwt,
+  signMlDsaJwt,
 } from '@xid-kit/crypto'
-import type { JwtClaims, VerifyKeySet } from '@xid-kit/crypto'
+import type { JwtClaims } from '@xid-kit/crypto'
 import { createTenantDb, schema } from '@xid-kit/db'
-import type { Result, SigningAlg, TenantContext } from '@xid-kit/types'
+import type { Result, TenantContext } from '@xid-kit/types'
 import { and, desc, eq } from 'drizzle-orm'
 import { PASSWORD_RESET_TTL_MS } from '../lib/ttl'
+import { LINK_TOKEN_TYP, verifyMlDsaLinkJwt } from '../oauth/lib/pq-access-token-verify'
+import type { PqSigner } from '../oidc/shared'
 
 // --- 参数常量 ---
 const ARGON2_MEMORY_KB = 65536 // 64 MiB(password-auth rule)
@@ -271,7 +272,7 @@ export async function isPasswordReused(opts: {
 }
 
 // ---- 密码重置 token ----
-// token = ES256/RS256/PS256 JWT(与 instance issuer/JWKS 对齐);DB 只存 SHA-256(token)。
+// token = ML-DSA-65 link JWT(typ xid-link+jwt,与 instance issuer/JWKS 对齐);DB 只存 SHA-256(token)。
 
 export type ResetTokenPayload = {
   sub: string
@@ -339,15 +340,9 @@ export type CreateResetTokenResult = {
   jti: string
 }
 
-export type ResetTokenSigner = {
-  kid: string
-  alg: SigningAlg
-  privateKey: CryptoKey
-}
-
 export async function createResetToken(
   userId: string,
-  signer: ResetTokenSigner,
+  signer: PqSigner,
   opts: { issuer: string; tenantId: string; context?: Partial<ResetTokenContext> },
 ): Promise<CreateResetTokenResult> {
   const jti = base64UrlEncode(crypto.getRandomValues(new Uint8Array(16)))
@@ -363,8 +358,8 @@ export async function createResetToken(
     tenant_id: opts.tenantId,
     ...resetContextClaims(opts.context),
   }
-  const token = await signJwt(
-    { header: { alg: signer.alg, kid: signer.kid }, payload },
+  const token = await signMlDsaJwt(
+    { kid: signer.kid, typ: LINK_TOKEN_TYP, payload },
     signer.privateKey,
   )
   const tokenHash = await sha256Hex(token)
@@ -375,26 +370,17 @@ export type VerifyResetTokenResult =
   | { ok: true; userId: string; jti: string; context: ResetTokenContext }
   | { ok: false; reason: 'invalid' | 'expired' }
 
+// Issuer, tenant_id, times and signature are checked by the ML-DSA-65 link verifier; throws
+// server_error on verifier failure.
 export async function verifyResetToken(
   token: string,
-  verifyKeys: VerifyKeySet,
-  opts: { expectedIssuer: string; expectedTenantId: string },
+  ctx: TenantContext,
 ): Promise<VerifyResetTokenResult> {
-  const verified = await verifyJwt(token, verifyKeys, { expectedIssuer: opts.expectedIssuer })
-  if (!verified.ok) {
-    return { ok: false, reason: verified.error.reason === 'expired' ? 'expired' : 'invalid' }
-  }
-  const { sub, jti, purpose, tenant_id } = verified.value.payload
-  if (
-    !sub ||
-    !jti ||
-    purpose !== 'password_reset' ||
-    typeof tenant_id !== 'string' ||
-    tenant_id !== opts.expectedTenantId
-  ) {
-    return { ok: false, reason: 'invalid' }
-  }
-  const context = readResetContext(verified.value.payload)
+  const verified = await verifyMlDsaLinkJwt(ctx, token)
+  if (!verified.ok) return verified
+  const { sub, jti, purpose } = verified.payload
+  if (purpose !== 'password_reset') return { ok: false, reason: 'invalid' }
+  const context = readResetContext(verified.payload)
   if (!context) return { ok: false, reason: 'invalid' }
   return { ok: true, userId: sub, jti, context }
 }

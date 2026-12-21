@@ -10,7 +10,7 @@ vi.mock('../../oidc/shared', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../oidc/shared')>()
   return {
     ...actual,
-    loadActiveSigner: vi.fn().mockResolvedValue({ kid: 'k1', alg: 'ES256', privateKey: {} }),
+    loadPqSigner: vi.fn().mockResolvedValue({ kid: 'pq_k1', privateKey: {} }),
   }
 })
 

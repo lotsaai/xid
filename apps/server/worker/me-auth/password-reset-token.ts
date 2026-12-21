@@ -13,7 +13,7 @@ import { hostedAuthOriginForTenant } from '../lib/hosted-origin'
 import { enqueueTransactionalEmail } from '../lib/transactional-email'
 import { AppError } from '../lib/errors'
 import type { TenantVar } from '../lib/types'
-import { loadActiveSigner } from '../oidc/shared'
+import { loadPqSigner } from '../oidc/shared'
 
 const RESET_PURPOSE = 'password_reset'
 
@@ -126,7 +126,8 @@ async function issueResetToken(
   const { env, tenant, db, userId } = input
   const context = await resetTokenContext(input)
   if (!context) return { ok: false, error: 'recipient_not_found' }
-  const signer = await loadActiveSigner(tenant, env.KEK)
+  const signer = await loadPqSigner(tenant, env.KEK)
+  if (!signer) throw new AppError('temporarily_unavailable')
   const { token, tokenHash, expiresAt } = await createResetToken(userId, signer, {
     issuer: tenant.issuer,
     tenantId: tenant.tenantId,

@@ -52,8 +52,7 @@ vi.mock('../../auth/password', () => ({
 }))
 
 vi.mock('../../oidc/shared', () => ({
-  buildVerifyKeySet: vi.fn().mockResolvedValue({ keys: [] }),
-  loadActiveSigner: vi.fn().mockResolvedValue({ kid: 'k1', alg: 'ES256', privateKey: {} }),
+  loadPqSigner: vi.fn().mockResolvedValue({ kid: 'pq_k1', privateKey: {} }),
 }))
 
 import {
@@ -69,7 +68,7 @@ import {
   validatePasswordLength,
   verifyResetToken,
 } from '../../auth/password'
-import { buildVerifyKeySet, loadActiveSigner } from '../../oidc/shared'
+import { loadPqSigner } from '../../oidc/shared'
 import { registerSessionAuthRoutes } from '../index'
 import { execCtx, makeApp, makeEnv, makeTenant } from './helpers'
 
@@ -215,13 +214,13 @@ describe('POST /auth/forgot-password', () => {
     const env = issuingEnv({ emailSend, auditSend }, inserts)
     const res = await post(app, env, '/auth/forgot-password', { email: 'user@example.com' })
     expect(res.status).toBe(200)
-    expect(loadActiveSigner).toHaveBeenCalledWith(
+    expect(loadPqSigner).toHaveBeenCalledWith(
       expect.objectContaining({ tenantId: 'tenant-1' }),
       expect.any(String),
     )
     expect(createResetToken).toHaveBeenCalledWith(
       'user-1',
-      expect.objectContaining({ kid: 'k1' }),
+      expect.objectContaining({ kid: 'pq_k1' }),
       expect.objectContaining({
         issuer: 'https://tenant-1.xid.dev',
         tenantId: 'tenant-1',
@@ -235,7 +234,7 @@ describe('POST /auth/forgot-password', () => {
         payload: expect.objectContaining({
           purpose: 'password_reset',
           issuer: 'https://tenant-1.xid.dev',
-          kid: 'k1',
+          kid: 'pq_k1',
         }),
       }),
     )
@@ -289,7 +288,7 @@ describe('POST /auth/forgot-password', () => {
     expect(res.status).toBe(200)
     expect(createResetToken).toHaveBeenCalledWith(
       'user-1',
-      expect.objectContaining({ kid: 'k1' }),
+      expect.objectContaining({ kid: 'pq_k1' }),
       expect.objectContaining({ issuer: 'https://xid.dev', tenantId: 'default' }),
     )
     expect(emailSend).toHaveBeenCalledWith(
@@ -341,7 +340,7 @@ describe('POST /auth/forgot-password', () => {
     })
     expect(createResetToken).toHaveBeenCalledWith(
       'admin-user',
-      expect.objectContaining({ kid: 'k1' }),
+      expect.objectContaining({ kid: 'pq_k1' }),
       expect.objectContaining({ issuer: 'https://xid.dev', tenantId: 'default' }),
     )
     expect(auditSend).toHaveBeenCalledWith(
@@ -351,7 +350,7 @@ describe('POST /auth/forgot-password', () => {
         payload: expect.objectContaining({
           purpose: 'password_reset',
           issuer: 'https://xid.dev',
-          kid: 'k1',
+          kid: 'pq_k1',
         }),
       }),
     )
@@ -408,7 +407,7 @@ describe('POST /auth/forgot-password', () => {
     expect(resolveInstanceLogin).not.toHaveBeenCalled()
     expect(createResetToken).toHaveBeenCalledWith(
       'selected-user',
-      expect.objectContaining({ kid: 'k1' }),
+      expect.objectContaining({ kid: 'pq_k1' }),
       expect.objectContaining({ issuer: 'https://xid.dev', tenantId: 'org-selected' }),
     )
     expect(auditSend).toHaveBeenCalledWith(
@@ -418,7 +417,7 @@ describe('POST /auth/forgot-password', () => {
         payload: expect.objectContaining({
           purpose: 'password_reset',
           issuer: 'https://xid.dev',
-          kid: 'k1',
+          kid: 'pq_k1',
         }),
       }),
     )
@@ -776,7 +775,10 @@ describe('POST /auth/reset-password', () => {
       password: 'NewStrongPass1',
     })
     expect(((await res.json()) as { code: string }).code).toBe('token_expired')
-    expect(buildVerifyKeySet).toHaveBeenCalled()
+    expect(verifyResetToken).toHaveBeenCalledWith(
+      'expired.token',
+      expect.objectContaining({ tenantId: 'tenant-1' }),
+    )
   })
 
   it('token 无效(签名错误) -> token_invalid', async () => {
