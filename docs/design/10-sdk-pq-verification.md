@@ -80,7 +80,7 @@ Inbound algorithm lists are separate and unchanged: `request_object_signing_alg_
 
 Protected headers carry exactly `alg: "ML-DSA-65"`, the active `kid` and `typ`. `typ` is `at+jwt` for access tokens (RFC 9068) and `JWT` for ID tokens and signed `/userinfo` responses. Claims are unchanged.
 
-ID tokens from `/token` omit `at_hash`. OIDC Core 3.1.3.6 derives the hash from the hash algorithm JWA defines for the ID token's `alg`, and no such hash is defined for ML-DSA-65. `at_hash` is optional for ID tokens returned from the token endpoint, so leaving it out keeps OIDC semantics without guessing a hash. `c_hash` is not issued by `/token`. Flows that require `at_hash` or `c_hash` (hybrid and implicit responses from `/authorize`) are blocked on that definition and are not moved by this change.
+ID tokens from `/token` omit `at_hash`. OIDC Core 3.1.3.6 derives the hash from the hash algorithm JWA defines for the ID token's `alg`, and no such hash is defined for ML-DSA-65. `at_hash` is optional for ID tokens returned from the token endpoint, so leaving it out keeps OIDC semantics without guessing a hash. `c_hash` is not issued by `/token`. Flows that require `at_hash` or `c_hash` (hybrid and implicit responses from `/authorize`) are not supported; see "Authorization responses and security events".
 
 `/userinfo` accepts only access tokens that verify against a TenantContext ML-DSA-65 key that is `active` or `retiring`. The header may carry only `alg`, `kid` and an access-token `typ`. The signed claims need the Tenant issuer, `tenant_id` equal to the Tenant, and valid `exp`, `iat` and `nbf`. A classical JWT, including one that names the issuer's `kid`, returns 401 `invalid_token`. Audience, revocation, DPoP and mTLS checks follow verification as before. A signed response (`Accept: application/jwt`) uses the same `active` ML-DSA-65 signer and returns 503 `temporarily_unavailable` when it is missing.
 
@@ -132,3 +132,48 @@ A token past `exp` with a valid signature keeps its existing expired error (`tok
 `/end_session` accepts an `id_token_hint` only when it passes the ID token check of section "Token exchange verification" without its `exp` check: RP-initiated logout allows an expired hint. A classical hint is treated as no hint, so logout requires the confirming `POST`. `logout_token` claims (`iss`, `aud`, `iat`, `exp`, `jti`, `events`, `sub`, `sid`) are unchanged.
 
 Link sizes: an ML-DSA-65 signature is 3,309 bytes, 4,412 base64url characters. Measured with representative identifiers and the longest continuation context, link tokens are 4,925 to 5,205 characters and the Hosted UI links that carry them 4,988 to 5,259. A `logout_token` is about 4,900 characters. Links carry the token only in the URL fragment, so it never reaches a server request line or access log. No XID route caps these tokens below that size, and the Hosted UI reads them from the fragment into memory and `sessionStorage` unchanged. A GET `/end_session` with an ML-DSA-65 `id_token_hint` stays below Cloudflare's 16 KB URL limit. RPs that build longer logout URLs should use POST.
+
+## Authorization responses and security events
+
+### JARM
+
+`/authorize` signs every JWT Secured Authorization Response Mode (JARM) response with the TenantContext's `active` ML-DSA-65 key. This covers successful code responses and error responses: JARM 2.1.1 wraps the error, `error_description`, `state` and `iss` in the same JWT. The supported JARM modes are the four JARM 2.3 defines:
+
+- `query.jwt`: the JWT in the `response` query parameter.
+- `fragment.jwt`: the JWT in the `response` fragment parameter.
+- `form_post.jwt`: a self-submitting form that POSTs `response`.
+- `jwt`: the default encoding for the response type. XID supports only `response_type=code`, whose default is `query.jwt`.
+
+The protected header holds exactly `alg: "ML-DSA-65"`, the active `kid` and `typ: "oauth-authz-resp+jwt"`. JARM defines no `typ`; the explicit type keeps a response JWT from being accepted as an ID, access or link token (RFC 8725 3.11). The payload holds `iss`, `aud` (the client_id), `iat`, `exp` 60 seconds after `iat`, `jti`, and the response parameters. 60 seconds is within the 10-minute maximum JARM recommends.
+
+Fail closed, before side effects:
+
+- `/authorize` loads the signer before it writes the authorization code. With no `active` ML-DSA-65 key, or a runtime that cannot import it, no code row is written. The response is the local error page with `temporarily_unavailable` (HTTP 503).
+- A JARM error response without a signer is also the local error page. XID never sends a plain query, fragment or form error to a client that asked for a signed response.
+- There is no classical signer and no unsigned fallback.
+
+Discovery advertises `authorization_signing_alg_values_supported: ["ML-DSA-65"]` and lists `query.jwt`, `fragment.jwt`, `form_post.jwt` and `jwt` in `response_modes_supported`. XID does not encrypt responses and advertises no `authorization_encryption_*` values.
+
+Client registration: XID stores no per-client JARM algorithm. `POST /register` and `PATCH /register/:client_id` accept `authorization_signed_response_alg` only when it is `ML-DSA-65`. Any other value returns `invalid_client_metadata`. JARM 3 makes RS256 the default when a client omits the field. XID cannot honour that default: a client that omits the field still receives an ML-DSA-65 response. Configure every JARM client for ML-DSA-65 against the published AKP key. This is a documented incompatibility with clients that assume RS256, not a fallback.
+
+### Hybrid and implicit response types
+
+OIDC Core 3.3.2.11 requires `c_hash` in the ID token returned with `response_type=code id_token` and `code id_token token`. OIDC Core 3.2.2.10 and 3.3.2.11 require `at_hash` whenever an access token is returned from the authorization endpoint (`id_token token`, `code id_token token`). Both hashes use the hash algorithm of the ID token's JOSE `alg` (OIDC Core 3.1.3.6). RFC 9964 registers `ML-DSA-65` for JOSE as pure ML-DSA with an empty context and associates no hash function with it. So there is no defined `c_hash` or `at_hash` for an ML-DSA-65 ID token.
+
+XID does not invent one (for example SHA-256 or SHAKE256) and does not sign those ID tokens with a classical algorithm. It supports only `response_type=code`:
+
+- `/authorize` rejects any `response_type` that contains `id_token` or `token` with `unsupported_response_type`. The check runs once `client_id` and `redirect_uri` are verified, before sign-in staging, consent, organization selection or code issuance. The error is returned by redirect, or through the requested JARM mode, with the `error_description` `response_type requires c_hash or at_hash, which have no defined hash for ML-DSA-65`. Before `redirect_uri` is verified it is the local error page.
+- Discovery `response_types_supported` is `["code"]`. `claims_supported` omits `at_hash` and `c_hash`.
+- `POST /register`, `PATCH /register/:client_id` and the Management API application routes reject `code id_token` with their validation error. A stored client whose allowlist still names a hybrid type gets only `code`.
+
+Revisit when a specification defines the `at_hash` and `c_hash` hash for ML-DSA-65 ID tokens.
+
+### Security event tokens
+
+`@xid-kit/protocol` `signSet` signs Security Event Tokens (RFC 8417) with an ML-DSA-65 signer the caller passes in, `{ kid, privateKey }`, loaded from the TenantContext's `active` ML-DSA-65 key. The header is exactly `alg: "ML-DSA-65"`, `kid` and `typ: "secevent+jwt"` (RFC 8417 2.3). It does not read `TenantContext.signingKeys` and has no classical path. No Core route emits a SET today: the Shared Signals transmitter endpoints answer 501 (chapter 03), so this changes no wire behaviour. A future transmitter must load the signer with the same fail-closed rule as other issuers.
+
+### Classical issuer helpers removed
+
+XID no longer has a code path that signs or verifies an XID-issued token with `TenantContext.signingKeys`. The classical signer loader, the classical verification key set builder and the classical `signClaims` and `signAccessTokenClaims` helpers are removed. TenantContext loads only ML-DSA-65 rows from `instance_signing_keys`. The `signingKeys` field remains on the type as an always-empty set until its fixtures are migrated; nothing reads it.
+
+Out of scope and unchanged: verification of client-supplied proofs (client assertions, request objects, DPoP proofs, mTLS), upstream social and SSO ID tokens, SAML keys and the Sign in with Apple client secret, which Apple requires as ES256.

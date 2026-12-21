@@ -1,4 +1,4 @@
-<!-- xid-translation source=docs/design/03-oidc-oauth.md source-commit=934d4a0 source-blob=92af92ef3b6fcf9e994a8d0b5068ae5119953c2a -->
+<!-- xid-translation source=docs/design/03-oidc-oauth.md source-commit=934d4a0 source-blob=c4db2901d6e205a9aec9e1f570eb8cb529eb5932 -->
 
 > Translation of `docs/design/03-oidc-oauth.md` at commit `5d55b0c`. The English version is authoritative.
 > 本文是 [`docs/design/03-oidc-oauth.md`](../../design/03-oidc-oauth.md) 的中文翻译,英文版为准。两版不一致时以英文版为准。
@@ -53,7 +53,7 @@ Tenant 内另一个 Organization 的用户,但不能跨越 `tenant_id` 隔离边
 ### 1.2 discovery 能力声明
 
 - `scopes_supported` = `openid / profile / email / phone / offline_access / organization`。不含 `address`:用户模型无地址数据,advertise 也签发不出对应 claims。
-- `claims_supported` = `sub / iss / aud / exp / iat / auth_time / nonce / acr / amr / sid / azp / at_hash / c_hash / email / email_verified / name / given_name / family_name / preferred_username / picture / locale / zoneinfo / phone_number / phone_number_verified`(userinfo/ID token 实出集合)。`sid` 随授权链写入:authorization_codes/refresh_tokens 记录 hosted session id,ID token 在 code 兑换、refresh 轮换与 hybrid 直签时携带;无 session 的 grant(client_credentials/token-exchange/device)不带。
+- `claims_supported` = `sub / iss / aud / exp / iat / auth_time / nonce / acr / amr / sid / azp / email / email_verified / name / given_name / family_name / preferred_username / picture / locale / zoneinfo / phone_number / phone_number_verified`(userinfo/ID token 实出集合)。`sid` 随授权链写入:authorization_codes/refresh_tokens 记录 hosted session id,ID token 在 code 兑换与 refresh 轮换时携带;无 session 的 grant(client_credentials/token-exchange/device)不带。
 - `dpop_signing_alg_values_supported` = 实际白名单 `ES256 / RS256 / PS256`(ALLOWED_DPOP_ALGS),与 9.8 校验集合一致。
 - `request_object_signing_alg_values_supported` = SIGNING_ALGS 全集(ES256/RS256/PS256)。
 - `authorization_response_iss_parameter_supported: true`(RFC9207,成功与 redirect 错误均带 iss)。
@@ -69,7 +69,7 @@ Tenant 内另一个 Organization 的用户,但不能跨越 `tenant_id` 隔离边
 | device_code               | RFC8628           | YES            | IoT/CLI;device_code 与 user_code 分离存储                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | token exchange            | RFC8693           | YES            | impersonation + delegation;subject_token_type 限 access/id token                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | CIBA                      | OIDC CIBA         | YES(poll 模式) | 每个 auth_req_id 使用一个 `CibaStore` Durable Object,pending poll 限速原子执行;approved redemption 使用带 fencing token 的 `issuing` lease,仅在 token 签名与可选 refresh 持久化全部成功后 finalize,失败则 abort 以便重试,active lease 返回 authorization_pending,finalize 对 fencing token 幂等;/backchannel_authentication 成功响应补 Pragma: no-cache;只有 login_hint 对应的用户能查看、批准或拒绝请求,其他调用方得到与请求不存在相同的 invalid_request;不向终端用户发送通知,RP 须自行把 `/ciba-activation?auth_req_id=` 链接交给用户;ping/push 未做 |
-| implicit / hybrid         | OIDC Core         | 有条件         | 为 Hybrid OP 认证保留,标 deprecated,新应用不推荐                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| implicit / hybrid         | OIDC Core         | 不支持         | OIDC Core 要求按 ID token `alg` 的哈希计算 `c_hash`/`at_hash`,ML-DSA-65 未定义该哈希(10 章)                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | resource owner password   | RFC6749           | 不做           | OAuth 2.1 废弃                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 
 PKCE downgrade 防护:若客户端注册过 code_challenge,后续每次 authorization_code 请求都必须带 challenge,token 端点检测缺失即拒绝。
@@ -78,7 +78,7 @@ PKCE downgrade 防护:若客户端注册过 code_challenge,后续每次 authoriz
 
 ### ID Token
 
-必含 iss/sub/aud/exp/iat;条件含 auth_time(max_age 触发)/nonce/acr/amr/at_hash/c_hash。amr passkey 登录 = phr,OTP = otp。签名默认 ES256(也支持 RS256/PS256 兼容)。JWE 加密为高级可选(RSA-OAEP + A256GCM)。
+必含 iss/sub/aud/exp/iat;条件含 auth_time(max_age 触发)/nonce/acr/amr。amr passkey 登录 = phr,OTP = otp。所有 XID ID token 只用 active ML-DSA-65 密钥签名,没有 classical 算法。ML-DSA-65 未定义哈希,因此从不签发 `at_hash` 与 `c_hash`(10 章)。JWE 加密为高级可选(RSA-OAEP + A256GCM)。
 
 XID 当前只把认证映射为私有 `urn:xid:aal1` 和 `urn:xid:aal2` ACR 值。它不签发或声明 `urn:xid:aal3`:现有 WebAuthn 信号不能证明 NIST AAL3 要求的不可导出、受硬件保护的密钥。授权请求通过 `acr_values` 或 `claims.id_token.acr` 要求 `urn:xid:aal3` 时,返回 `interaction_required` 和明确的不支持 ACR 说明。历史存量 AAL3 值会在签发新的 authorization code、access token、ID token、refresh token 或 session token 前归一化为 AAL2。
 
@@ -203,7 +203,7 @@ logout_token 恒含 sid(另含 sub),签名用与 ID token 相同的 active ML-DS
 8. **scope 派生**:授权时已固定 scope 集存在 code 记录里,token 直接继承,不接受本次请求扩大 scope。
 9. **签发**:
    - access token(见 9.4 字段);若 DPoP 在场写 `cnf.jkt`。
-   - id_token(若 scope 含 `openid`):含 `iss/sub/aud=client_id/exp/iat`,条件含 `auth_time/nonce/acr/amr/at_hash/c_hash`(c_hash 仅 hybrid)。`nonce` 从 code 记录透传。
+   - id_token(若 scope 含 `openid`):含 `iss/sub/aud=client_id/exp/iat`,条件含 `auth_time/nonce/acr/amr`。`nonce` 从 code 记录透传。
    - refresh token(若 scope 含 `offline_access` 且 client 允许):新建 family(见第 11 节),并保存本次完整认证的 `auth_time/acr/amr` 供后续 refresh 续签继承。
 10. **响应**:见 9.4 字段组合,`200`。
 
@@ -342,7 +342,7 @@ token type URI 取值(本实现支持):
 
 ### 10.1 入口参数(RFC6749 4.1.1 + OIDC Core 3.1.2.1)
 
-`response_type`(必,本实现 `code`;hybrid `code id_token` 标 deprecated)、`client_id`(必)、`redirect_uri`(必)、`scope`(必含 `openid` 走 OIDC)、`state`(强烈建议)、`nonce`(OIDC 隐含流必需)、`code_challenge` + `code_challenge_method=S256`(public 必需)、`prompt`、`max_age`、`login_hint`、`response_mode`、`request_uri`(PAR)、`request`(JAR)、`resource`(RFC8707)。
+`response_type`(必,只支持 `code`;含 `id_token` 或 `token` 的值返回 `unsupported_response_type`,见 10 章)、`client_id`(必)、`redirect_uri`(必)、`scope`(必含 `openid` 走 OIDC)、`state`(强烈建议)、`nonce`(OIDC 隐含流必需)、`code_challenge` + `code_challenge_method=S256`(public 必需)、`prompt`、`max_age`、`login_hint`、`response_mode`、`request_uri`(PAR)、`request`(JAR)、`resource`(RFC8707)。
 
 ### 10.2 状态机(按序,文字状态图)
 
@@ -352,6 +352,7 @@ token type URI 取值(本实现支持):
   -> 校验 redirect_uri 精确匹配注册列表       失败: 直接渲染错误页(redirect_uri 不可信不能回跳)
   -> [PAR 替换] 若带 request_uri: 见 10.3
   -> [JAR] 若带 request(JWT): 验签后用 JWT 内参数覆盖 query 参数
+  -> 拒绝含 id_token 或 token 的 response_type  失败: redirect error=unsupported_response_type(早于任何暂存或 code)
   -> 校验 response_type 在 client 白名单      失败: redirect error=unsupported_response_type
   -> 校验 scope(含未注册 scope)              失败: redirect error=invalid_scope
   -> 校验 PKCE(public 必带 S256)            失败: redirect error=invalid_request
@@ -379,7 +380,7 @@ token type URI 取值(本实现支持):
 登录回调(`/sign-in` 完成后)与 consent 回调(`/consent` 提交后)均带 `authz_request_id` 回到 `/authorize` 续跑后续步骤,而非重新解析 query。
 
 - **重新认证**:`prompt=login` 要求重认证,或会话超过 `max_age` 时,暂存请求记录交互开始时间,`/sign-in` 收到 `reauthenticate=1`。续跑要求会话在该时间之后完成认证,否则回到 `/sign-in`。满足后从续跑请求中去掉 `prompt=login`、`prompt=select_account` 和 `max_age`,因此 `max_age=0` 不会循环。`auth_time` 始终写入 code 与 ID token。
-- **consent 决定**:consent 页只在暂存请求上记录决定,并绑定做决定的用户和 session id,然后返回 `/authorize?authz_request_id=<AID>`。批准时先持久化 consent。`/authorize` 随后重新执行选组织、RBAC 和 acr 检查,经唯一的 code 签发路径签发 code,所以组织与 ProjectGrant 上下文、step-up acr、`auth_time`、hybrid `id_token`、`form_post`、JARM 和 code 有效期在有无 consent 时一致。拒绝时按同一 response_mode 处理返回 `error=access_denied`。其他 session 记录的决定会被忽略。
+- **consent 决定**:consent 页只在暂存请求上记录决定,并绑定做决定的用户和 session id,然后返回 `/authorize?authz_request_id=<AID>`。批准时先持久化 consent。`/authorize` 随后重新执行选组织、RBAC 和 acr 检查,经唯一的 code 签发路径签发 code,所以组织与 ProjectGrant 上下文、step-up acr、`auth_time`、`form_post`、JARM 和 code 有效期在有无 consent 时一致。拒绝时按同一 response_mode 处理返回 `error=access_denied`。其他 session 记录的决定会被忽略。
 
 ### 10.3 PAR request_uri 替换流程(RFC9126)
 
@@ -412,11 +413,16 @@ token type URI 取值(本实现支持):
 
 ### 10.6 response_mode 回跳(RFC6749 + OAuth Response Mode)
 
-| response_mode         | 回跳方式                                                                  |
-| --------------------- | ------------------------------------------------------------------------- |
-| query(默认 code 流)   | `302 Location: {redirect_uri}?code=...&state=...`                         |
-| fragment(隐含/hybrid) | `302 Location: {redirect_uri}#code=...&id_token=...&state=...`            |
-| form_post             | `200` 返回自动提交的 HTML form,`POST` 到 `redirect_uri`,字段含 code/state |
+| response_mode       | 回跳方式                                                                                    |
+| ------------------- | ------------------------------------------------------------------------------------------- |
+| query(默认 code 流) | `302 Location: {redirect_uri}?code=...&state=...`                                           |
+| fragment            | `302 Location: {redirect_uri}#code=...&state=...`                                           |
+| form_post           | `200` 返回自动提交的 HTML form,`POST` 到 `redirect_uri`,字段含 code/state                   |
+| query.jwt / jwt     | `302 Location: {redirect_uri}?response=<ML-DSA-65 JWT>`(`code` 的 `jwt` 默认即 `query.jwt`) |
+| fragment.jwt        | `302 Location: {redirect_uri}#response=<ML-DSA-65 JWT>`                                     |
+| form_post.jwt       | `200` 自动提交的 HTML form,`POST` `response=<ML-DSA-65 JWT>` 到 `redirect_uri`              |
+
+JARM 响应(成功与错误)只用 active ML-DSA-65 密钥签名;没有该密钥时 `/authorize` 不写 code,渲染本地 `temporarily_unavailable` 错误页(10 章)。
 
 `state` 原样回传。所有成功/错误响应都带回 `state`(若请求带过)。
 
@@ -429,7 +435,7 @@ token type URI 取值(本实现支持):
 | invalid_request                        | 缺必需参数/参数重复/PKCE 缺失或非 S256/PAR 强制但缺 request_uri |
 | unauthorized_client                    | client 无权用该 response_type                                   |
 | access_denied                          | 用户在 consent 页拒绝/资源所有者拒绝                            |
-| unsupported_response_type              | response_type 不在 client 白名单                                |
+| unsupported_response_type              | response_type 不在 client 白名单,或含 `id_token` 或 `token`     |
 | invalid_scope                          | scope 含未注册或被拒                                            |
 | server_error / temporarily_unavailable | 服务端内部错误                                                  |
 | login_required                         | `prompt=none` 但无有效 session(或 max_age 触发重认证)           |

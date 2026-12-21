@@ -68,10 +68,10 @@ Microsoft custom enterprise app, Atlassian, Salesforce, or Zoom being production
   is excluded: the user model holds no address data, so advertising it would mean advertising claims
   we cannot issue.
 - `claims_supported` =
-  `sub / iss / aud / exp / iat / auth_time / nonce / acr / amr / sid / azp / at_hash / c_hash / email / email_verified / name / given_name / family_name / preferred_username / picture / locale / zoneinfo / phone_number / phone_number_verified`
+  `sub / iss / aud / exp / iat / auth_time / nonce / acr / amr / sid / azp / email / email_verified / name / given_name / family_name / preferred_username / picture / locale / zoneinfo / phone_number / phone_number_verified`
   (the set actually emitted by userinfo and the ID token). `sid` is written along the authorization
   chain: authorization_codes and refresh_tokens record the hosted session id, and the ID token carries
-  it during code exchange, refresh rotation, and direct hybrid signing. Grants with no session
+  it during code exchange and refresh rotation. Grants with no session
   (client_credentials, token exchange, device) do not carry it.
 - `dpop_signing_alg_values_supported` = the actual allowlist `ES256 / RS256 / PS256`
   (`ALLOWED_DPOP_ALGS`), matching the validation set in 9.8.
@@ -91,7 +91,7 @@ Microsoft custom enterprise app, Atlassian, Salesforce, or Zoom being production
 | device_code               | RFC 8628            | YES                 | IoT/CLI; device_code and user_code are stored separately                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | token exchange            | RFC 8693            | YES                 | Impersonation plus delegation; subject_token_type is limited to access and id tokens                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | CIBA                      | OIDC CIBA           | YES (poll mode)     | each auth_req_id uses one `CibaStore` Durable Object; pending poll throttling is atomic, while approved redemption uses a fenced `issuing` lease and finalizes only after token signing and optional refresh persistence succeed; failures abort for retry, active leases return authorization_pending, and finalize is fencing-token-idempotent; successful /backchannel_authentication responses also carry `Pragma: no-cache`; only the user matching login_hint can view, approve or deny a request, and any other caller gets the same invalid_request as a missing request; no end-user notification is sent, so the RP must hand the `/ciba-activation?auth_req_id=` link to the user; ping and push modes are not implemented |
-| implicit / hybrid         | OIDC Core           | Conditional         | Retained for Hybrid OP certification, marked deprecated, and not recommended for new applications                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| implicit / hybrid         | OIDC Core           | Not supported       | OIDC Core requires `c_hash`/`at_hash` from the ID token `alg` hash; none is defined for ML-DSA-65 (chapter 10)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | resource owner password   | RFC 6749            | Not implemented     | Removed by OAuth 2.1                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 
 PKCE downgrade defense: once a client has registered a code_challenge, every subsequent
@@ -103,9 +103,10 @@ is missing.
 ### ID token
 
 MUST contain iss, sub, aud, exp, and iat; conditionally contains auth_time (triggered by max_age),
-nonce, acr, amr, at_hash, and c_hash. `amr` is `phr` for passkey sign-in and `otp` for OTP. Signing
-defaults to ES256 (RS256 and PS256 are also supported for compatibility). JWE encryption is an
-advanced option (RSA-OAEP + A256GCM).
+nonce, acr, and amr. `amr` is `phr` for passkey sign-in and `otp` for OTP. Every XID ID token is
+signed with the active ML-DSA-65 key; there is no classical algorithm. `at_hash` and `c_hash` are
+never issued because no hash is defined for ML-DSA-65 (chapter 10). JWE encryption is an advanced
+option (RSA-OAEP + A256GCM).
 
 XID currently maps authentication only to the private `urn:xid:aal1` and `urn:xid:aal2` ACR values.
 It does not issue or advertise `urn:xid:aal3`: the available WebAuthn signals do not prove the
@@ -330,7 +331,7 @@ byte-identical if it was sent to `/authorize`), `code_verifier` (required for pu
 9. **Issuance**:
    - The access token (fields in 9.4); if DPoP is present, write `cnf.jkt`.
    - The id_token (when the scope includes `openid`): contains `iss/sub/aud=client_id/exp/iat`, and
-     conditionally `auth_time/nonce/acr/amr/at_hash/c_hash` (c_hash only for hybrid). `nonce` is
+     conditionally `auth_time/nonce/acr/amr`. `nonce` is
      passed through from the code record.
    - The refresh token (when the scope includes `offline_access` and the client allows it): create a
      new family (see section 11) and store the `auth_time/acr/amr` of this full authentication so
@@ -546,8 +547,8 @@ failure returns `400 invalid_dpop_proof`):
 
 ### 10.1 Entry parameters (RFC 6749 4.1.1 + OIDC Core 3.1.2.1)
 
-`response_type` (required; this implementation uses `code`, and the hybrid `code id_token` is marked
-deprecated), `client_id` (required), `redirect_uri` (required), `scope` (MUST include `openid` for
+`response_type` (required; only `code` is supported, and any value containing `id_token` or `token`
+returns `unsupported_response_type`, see chapter 10), `client_id` (required), `redirect_uri` (required), `scope` (MUST include `openid` for
 OIDC), `state` (strongly recommended), `nonce` (required for OIDC implicit flows), `code_challenge`
 plus `code_challenge_method=S256` (required for public clients), `prompt`, `max_age`, `login_hint`,
 `response_mode`, `request_uri` (PAR), `request` (JAR), and `resource` (RFC 8707).
@@ -560,6 +561,7 @@ plus `code_challenge_method=S256` (required for public clients), `prompt`, `max_
   -> Validate redirect_uri against the registered list, exactly   Failure: render the error page directly (an untrusted redirect_uri cannot be used)
   -> [PAR substitution] if request_uri is present: see 10.3
   -> [JAR] if request (a JWT) is present: verify the signature and let the JWT parameters override the query parameters
+  -> Reject response_type containing id_token or token     Failure: redirect error=unsupported_response_type (before any staging or code)
   -> Validate response_type against the client allowlist   Failure: redirect error=unsupported_response_type
   -> Validate scope (including unregistered scopes)        Failure: redirect error=invalid_scope
   -> Validate PKCE (public clients MUST send S256)         Failure: redirect error=invalid_request
@@ -598,7 +600,7 @@ than re-parsing the query string.
   the deciding user and session id, and returns `/authorize?authz_request_id=<AID>`. On approval the
   consent is persisted first. `/authorize` then re-runs organization selection, RBAC and acr checks
   and issues the code through the single code issuance path, so organization and ProjectGrant
-  context, step-up acr, `auth_time`, hybrid `id_token`, `form_post`, JARM and the code lifetime are
+  context, step-up acr, `auth_time`, `form_post`, JARM and the code lifetime are
   identical with and without consent. A denial returns `error=access_denied` through the same
   response_mode handling. A decision recorded by another session is ignored.
 
@@ -658,8 +660,14 @@ than re-parsing the query string.
 | response_mode                 | Return path                                                                                         |
 | ----------------------------- | --------------------------------------------------------------------------------------------------- |
 | query (the default code flow) | `302 Location: {redirect_uri}?code=...&state=...`                                                   |
-| fragment (implicit/hybrid)    | `302 Location: {redirect_uri}#code=...&id_token=...&state=...`                                      |
+| fragment                      | `302 Location: {redirect_uri}#code=...&state=...`                                                   |
 | form_post                     | `200` returning a self-submitting HTML form that POSTs to `redirect_uri` with code and state fields |
+| query.jwt / jwt               | `302 Location: {redirect_uri}?response=<ML-DSA-65 JWT>` (`jwt` defaults to `query.jwt` for `code`)  |
+| fragment.jwt                  | `302 Location: {redirect_uri}#response=<ML-DSA-65 JWT>`                                             |
+| form_post.jwt                 | `200` self-submitting HTML form that POSTs `response=<ML-DSA-65 JWT>` to `redirect_uri`             |
+
+JARM responses, success and error alike, are signed only with the active ML-DSA-65 key; without it
+`/authorize` writes no code and renders the local `temporarily_unavailable` page (chapter 10).
 
 `state` is echoed back verbatim. Every success and error response carries `state` back when the
 request supplied one.
@@ -678,7 +686,7 @@ metadata, and login remain JSON.
 | invalid_request                        | Missing required parameter, duplicate parameter, PKCE missing or not S256, or PAR is mandatory but request_uri is missing |
 | unauthorized_client                    | The client is not allowed to use that response_type                                                                       |
 | access_denied                          | The user declined on the consent page, or the resource owner declined                                                     |
-| unsupported_response_type              | response_type is not in the client allowlist                                                                              |
+| unsupported_response_type              | response_type is not in the client allowlist, or contains `id_token` or `token`                                           |
 | invalid_scope                          | The scope contains something unregistered or refused                                                                      |
 | server_error / temporarily_unavailable | Internal server error                                                                                                     |
 | login_required                         | `prompt=none` but there is no valid session (or max_age triggered re-authentication)                                      |
