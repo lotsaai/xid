@@ -303,7 +303,15 @@ detail goes to the audit log):
   between the address lookup and issuance is treated like an unknown Email: that Tenant sends
   nothing, the other matching Organizations are still processed, and the response stays the same
   `200`; any other failure still propagates. Administrator and self-service senders keep rejecting
-  a missing recipient with `invalid_request`. `POST /v1/users/:id/password-reset` resolves the
+  a missing recipient with `invalid_request`. The authenticated self-service sender
+  `POST /v1/me/password/setup-link` is narrower than that rule: it requires the authoritative
+  primary pointer (`users.primary_email_id` set, naming a row of the same user in the same Tenant)
+  and that row verified on both fields (`verified` set and `verification_status = 'verified'`). It
+  never falls back to the row flagged primary, the oldest row, or any other Email. Issuance
+  re-asserts the same verified-primary condition in its own lookup, so a primary that changed or
+  lost verification after the handler read it issues nothing and returns `invalid_request`. The
+  initial first-password setup after sign-up and `POST /auth/forgot-password` to a verified
+  non-primary Email keep the general rule. `POST /v1/users/:id/password-reset` resolves the
   recipient by a direct lookup scoped to the Tenant and the user: the row named by
   `primary_email_id`, otherwise the row flagged primary, never a bounded listing of the user's
   Emails. Redemption loads exactly that row by id, user and Tenant (no listing of the user's
