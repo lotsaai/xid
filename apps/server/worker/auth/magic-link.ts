@@ -1,10 +1,10 @@
 // magic-link.ts:Email magic link passwordless 认证 handler。
-// token = instance ES256 签名 JWT(sub/exp/jti),15min 单次有效(01 章 4)。
+// token = instance active ML-DSA-65 签名 link JWT(sub/exp/jti),15min 单次有效(01 章 4、10 章)。
 // server 只存 jti SHA-256 哈希(magicLinkTokens.tokenHash)用于作废;token 明文不入 DB。
 // 限流:同一邮箱 1/min + 5/hour(RateLimitStore DO,anti-abuse rule)。
 // 枚举防护:邮箱不存在与已发送统一模糊响应(01 章 7 / anti-abuse rule)。
 
-import { base64UrlEncode, sha256Hex, signJwt, verifyJwt } from '@xid-kit/crypto'
+import { base64UrlEncode, sha256Hex } from '@xid-kit/crypto'
 import { createTenantDb, schema } from '@xid-kit/db'
 import type { JwtClaims } from '@xid-kit/crypto'
 import { defaultLandingPathFor } from '@xid-kit/types'
@@ -18,7 +18,8 @@ import { issueSession } from '../lib/session'
 import { MAGIC_LINK_AUTH_CONTEXT } from '../lib/auth-context'
 import { hostedAuthOriginForTenant } from '../lib/hosted-origin'
 import { POLICIES } from '../durable-objects/rate-limit-store'
-import { buildVerifyKeySet, loadActiveSigner } from '../oidc/shared'
+import { signPqJwt } from '../oidc/shared'
+import { LINK_TOKEN_TYP, verifyMlDsaLinkJwt } from '../oauth/lib/pq-access-token-verify'
 import { enforceVerifyRateLimit } from '../lib/verify-rate-limit'
 import { assertEmailAllowed, assertMethodAllowed, assertMethodAvailable } from './hosted-policy'
 import { auditPolicyDeniedError } from './hosted-audit'
@@ -54,11 +55,10 @@ const RL_PER_HOUR_KEY = (email: string, tenantId: string) => `ml:hour:${tenantId
 const VERIFY_REDIRECT_HEADERS = { 'cache-control': 'no-store' } as const
 
 type SignMagicTokenInput = {
-  tenantIssuer: string
-  signer: Awaited<ReturnType<typeof loadActiveSigner>>
+  tenant: TenantVar
+  kekB64: string
   userId: string
   action: MagicLinkAction
-  tenantId: string
   flow: PasswordlessFlowContext
 }
 
@@ -105,28 +105,27 @@ async function withTenant<T>(
   }
 }
 
-// 用租户 active 签名密钥(ES256 默认)签 magic link JWT。
+// 用租户 active ML-DSA-65 密钥签 magic link JWT;无 PQ 密钥时 temporarily_unavailable。
 // jti = 32 字节随机 base64url;sub = userId;exp = now + 15min。
-async function signMagicToken(opts: SignMagicTokenInput): Promise<{ token: string; jti: string }> {
-  const { tenantIssuer, signer, userId, action } = opts
+async function signMagicToken(
+  opts: SignMagicTokenInput,
+): Promise<{ token: string; jti: string; kid: string }> {
+  const { tenant, userId, action } = opts
   const jti = base64UrlEncode(crypto.getRandomValues(new Uint8Array(32)))
   const now = Math.floor(Date.now() / 1000)
   const payload: JwtClaims = {
-    iss: tenantIssuer,
+    iss: tenant.issuer,
     sub: userId,
     jti,
     iat: now,
     exp: now + MAGIC_LINK_TTL_MS / 1000,
     purpose: 'magic_link',
     action,
-    tenant_id: opts.tenantId,
+    tenant_id: tenant.tenantId,
     flow_context: serializePasswordlessFlowContext(opts.flow),
   }
-  const token = await signJwt(
-    { header: { alg: signer.alg, kid: signer.kid }, payload },
-    signer.privateKey,
-  )
-  return { token, jti }
+  const { token, kid } = await signPqJwt(tenant, opts.kekB64, { typ: LINK_TOKEN_TYP, payload })
+  return { token, jti, kid }
 }
 
 export type SendMagicLinkOptions = {
@@ -237,14 +236,11 @@ export async function sendMagicLink(
     }
   }
 
-  const signer = await loadActiveSigner(tenant, c.env.KEK)
-
-  const { token, jti } = await signMagicToken({
-    tenantIssuer: tenant.issuer,
-    signer,
+  const { token, jti, kid } = await signMagicToken({
+    tenant,
+    kekB64: c.env.KEK,
     userId,
     action,
-    tenantId: tenant.tenantId,
     flow,
   })
   // 只存 jti 的 SHA-256 哈希,token 明文不入 DB(01 章 / password-auth rule)。
@@ -270,7 +266,7 @@ export async function sendMagicLink(
     tenant,
     purpose: 'magic_link',
     userId,
-    kid: signer.kid,
+    kid,
   })
 
   // 异步发邮件(不阻塞主链路,见 cloudflare-bindings rule)。
@@ -289,7 +285,7 @@ export async function sendMagicLink(
   })
 }
 
-// 验签 magic link JWT:签名(租户公钥集)+ exp + iss,提取 jti。失败抛 magic_link_*。
+// 验签 magic link JWT:ML-DSA-65 签名 + iss + tenant_id + exp,提取 jti。失败抛 magic_link_*。
 async function verifyMagicJwt(
   tenant: TenantVar,
   rawToken: string,
@@ -299,16 +295,15 @@ async function verifyMagicJwt(
   action: MagicLinkAction
   flow: PasswordlessFlowContext
 }> {
-  const verifyKeys = await buildVerifyKeySet(tenant)
-  const verified = await verifyJwt(rawToken, verifyKeys, { expectedIssuer: tenant.issuer })
+  const verified = await verifyMlDsaLinkJwt(tenant, rawToken)
   if (!verified.ok) {
-    if (verified.error.reason === 'expired') {
+    if (verified.reason === 'expired') {
       throw new AppError('magic_link_expired', { logReason: 'jwt_expired' })
     }
     rejectMagicLink('jwt_verification_failed')
   }
-  const { sub: userId, jti, purpose, action, flow_context: rawFlowContext } = verified.value.payload
-  if (!userId || !jti || purpose !== 'magic_link') rejectMagicLink('jwt_claims_invalid')
+  const { sub: userId, jti, purpose, action, flow_context: rawFlowContext } = verified.payload
+  if (purpose !== 'magic_link') rejectMagicLink('jwt_claims_invalid')
   if (action !== 'login' && action !== 'user_creation') rejectMagicLink('jwt_action_invalid')
   if (typeof rawFlowContext !== 'string') rejectMagicLink('flow_context_missing')
   let flow: PasswordlessFlowContext

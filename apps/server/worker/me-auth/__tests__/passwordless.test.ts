@@ -12,7 +12,6 @@ vi.mock('@xid-kit/crypto', async (importOriginal) => {
     ...actual,
     base64UrlDecodeToString: (s: string) => Buffer.from(s, 'base64url').toString('utf8'),
     sha256Hex: vi.fn().mockResolvedValue('code-hash'),
-    verifyJwt: vi.fn(),
   }
 })
 
@@ -42,8 +41,12 @@ vi.mock('@xid-kit/db', () => ({
 }))
 
 vi.mock('../../oidc/shared', () => ({
-  buildVerifyKeySet: vi.fn().mockResolvedValue({ keys: [] }),
-  loadActiveSigner: vi.fn().mockResolvedValue({ kid: 'k1', alg: 'ES256', privateKey: {} }),
+  signPqJwt: vi.fn().mockResolvedValue({ token: 'header.payload.signature', kid: 'pq_k1' }),
+}))
+
+vi.mock('../../oauth/lib/pq-access-token-verify', () => ({
+  LINK_TOKEN_TYP: 'xid-link+jwt',
+  verifyMlDsaLinkJwt: vi.fn(),
 }))
 
 vi.mock('../../auth/magic-link', async (importOriginal) => {
@@ -81,7 +84,7 @@ import {
   resolveTenantContextById,
   resolveTenantContextByIssuer,
 } from '@xid-kit/db'
-import { verifyJwt } from '@xid-kit/crypto'
+import { verifyMlDsaLinkJwt } from '../../oauth/lib/pq-access-token-verify'
 import { sendMagicLink } from '../../auth/magic-link'
 import { provisionAccountAtomically } from '../../auth/account-provisioning'
 import {
@@ -137,14 +140,11 @@ function setVerifyOk(payload: Record<string, unknown>): void {
     payload['purpose'] === 'magic_link' && payload['flow_context'] === undefined
       ? { ...payload, flow_context: LOGIN_FLOW_CONTEXT }
       : payload
-  vi.mocked(verifyJwt).mockResolvedValue({
-    ok: true,
-    value: { header: {}, payload: verifiedPayload },
-  } as never)
+  vi.mocked(verifyMlDsaLinkJwt).mockResolvedValue({ ok: true, payload: verifiedPayload } as never)
 }
 
-function setVerifyFail(reason: string): void {
-  vi.mocked(verifyJwt).mockResolvedValue({ ok: false, error: { reason } } as never)
+function setVerifyFail(reason: 'invalid' | 'expired'): void {
+  vi.mocked(verifyMlDsaLinkJwt).mockResolvedValue({ ok: false, reason })
 }
 
 function unsignedJwtPayload(payload: Record<string, unknown>): string {
@@ -408,7 +408,7 @@ describe('magic-link scanner-safe GET and explicit POST verification', () => {
   })
 
   it('签名错误 -> magic_link_invalid', async () => {
-    setVerifyFail('bad_signature')
+    setVerifyFail('invalid')
     const app = makeApp(registerSessionAuthRoutes)
     const res = await post(app, makeEnv(), '/auth/magic-link/verify', { token: 'bad.jwt.sig' })
     expect(((await res.json()) as { code: string }).code).toBe('magic_link_invalid')
@@ -594,7 +594,7 @@ describe('magic-link scanner-safe GET and explicit POST verification', () => {
       'https://tenant-resolved.xid.dev',
       { tenantId: undefined },
     )
-    expect(verifyJwt).not.toHaveBeenCalled()
+    expect(verifyMlDsaLinkJwt).not.toHaveBeenCalled()
     expect(createTenantDb).not.toHaveBeenCalled()
   })
 
@@ -624,7 +624,7 @@ describe('magic-link scanner-safe GET and explicit POST verification', () => {
     expect(res.headers.get('Location')).toBe(`https://xid.dev/magic-link#token=${token}`)
     expect(res.headers.get('Cache-Control')).toBe('no-store')
     expect(resolveTenantContextByIssuer).not.toHaveBeenCalled()
-    expect(verifyJwt).not.toHaveBeenCalled()
+    expect(verifyMlDsaLinkJwt).not.toHaveBeenCalled()
     expect(createTenantDb).not.toHaveBeenCalled()
     expect(res.headers.get('Set-Cookie')).toBeNull()
   })
