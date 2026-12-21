@@ -1,239 +1,165 @@
-// Cron 在四步密钥轮换中的职责边界:第 1 步 publish next + 第 4 步 retire;
-// 第 2-3 步(promote_active)必须由显式管理流程触发,不得由 Cron 擅自切签名 kid。
-import { describe, expect, it } from 'vitest'
-import { planRotation } from '@xid-kit/crypto'
+// Daily cron in the four-step rotation, ML-DSA-65 only: step 1 (publish next) and step 4 (retire).
+// Steps 2-3 (promote_active) stay an explicit management action. The cron never creates a classical
+// key and retires classical rows left in a visible status.
+
+import { loadMlDsaSigningKey, planRotation } from '@xid-kit/crypto'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { SIGNING_KEY_OVERLAP_MS } from '../../lib/ttl'
+import { asUnknown } from '../../me/__tests__/harness'
+import { SqliteD1 } from '../../me/__tests__/sqlite-d1'
 import { backfillRetiringKeyRetireAfter, rotateSigningKeysCheck } from '../daily'
 
-type KeyRow = {
-  id: string
-  instance_id: string
-  kid: string
-  alg: string
-  status: string
-  activated_at: number | null
-  retire_after: number | null
+const NOW = Date.now()
+const DAY_MS = 24 * 60 * 60 * 1000
+const KEK_RAW = new Uint8Array(32).fill(7)
+const KEK_B64 = btoa(String.fromCharCode(...KEK_RAW))
+
+function seedKey(
+  db: SqliteD1,
+  input: { kid: string; alg?: string; status: string; retireAfter?: number; activatedAt?: number },
+): void {
+  db.insert('instance_signing_keys', {
+    id: `sk_${input.kid}`,
+    instance_id: 'inst_1',
+    kid: input.kid,
+    alg: input.alg ?? 'ML-DSA-65',
+    public_key_jwk: '{}',
+    private_key_iv: new Uint8Array([1]),
+    private_key_ciphertext: new Uint8Array([2]),
+    private_key_tag: new Uint8Array([3]),
+    kek_version: 1,
+    status: input.status,
+    activated_at: input.activatedAt ?? NOW - 1000,
+    retire_after: input.retireAfter ?? null,
+    created_at: NOW - 1000,
+    updated_at: NOW - 1000,
+  })
 }
 
-function makeKekB64(): string {
-  const raw = crypto.getRandomValues(new Uint8Array(32))
-  let s = ''
-  for (const b of raw) s += String.fromCharCode(b)
-  return btoa(s)
+function rows(db: SqliteD1): Record<string, unknown>[] {
+  return db.rows('SELECT kid, alg, status FROM instance_signing_keys ORDER BY kid')
 }
 
-class SigningFlowD1 {
-  keys: KeyRow[] = []
-  readonly runs: Array<{ sql: string; args: unknown[] }> = []
-
-  prepare = (sql: string) => {
-    const stmt = {
-      bind: (...args: unknown[]) => ({
-        run: async () => {
-          this.runs.push({ sql, args })
-          const normalized = sql.toLowerCase()
-          if (
-            normalized.includes("set status = 'retired'") &&
-            normalized.includes("status = 'retiring'")
-          ) {
-            const now = Number(args[1])
-            for (const row of this.keys) {
-              if (
-                row.status === 'retiring' &&
-                row.retire_after !== null &&
-                row.retire_after < now
-              ) {
-                row.status = 'retired'
-              }
-            }
-          }
-          if (
-            normalized.includes('set retire_after = ?') &&
-            normalized.includes('retire_after is null')
-          ) {
-            const fallback = Number(args[0])
-            for (const row of this.keys) {
-              if (row.status === 'retiring' && row.retire_after === null) {
-                row.retire_after = fallback
-              }
-            }
-          }
-          if (normalized.includes('insert into instance_signing_keys')) {
-            const [, instanceId, kid, alg] = args as [string, string, string, string]
-            this.keys.push({
-              id: `sk_${kid}`,
-              instance_id: instanceId,
-              kid,
-              alg,
-              status: 'next',
-              activated_at: null,
-              retire_after: null,
-            })
-          }
-          return { success: true }
-        },
-        all: async <T>() => {
-          this.runs.push({ sql, args })
-          const normalized = sql.toLowerCase()
-          if (
-            normalized.includes("status = 'active'") &&
-            normalized.includes('not exists') &&
-            normalized.includes("status = 'next'")
-          ) {
-            const cutoff = Number(args[0])
-            const results = this.keys
-              .filter(
-                (row) =>
-                  row.status === 'active' &&
-                  row.activated_at !== null &&
-                  row.activated_at < cutoff &&
-                  !this.keys.some(
-                    (next) => next.instance_id === row.instance_id && next.status === 'next',
-                  ),
-              )
-              .map((row) => ({ instance_id: row.instance_id, alg: row.alg }))
-            return { results: results as T[] }
-          }
-          return { results: [] as T[] }
-        },
-      }),
-      run: async () => stmt.bind().run(),
-      all: async <T>() => stmt.bind().all<T>(),
-    }
-    return stmt
-  }
+function env(db: SqliteD1): Env {
+  return asUnknown<Env>({ DB: db.asD1(), KEK: KEK_B64 })
 }
 
-function cronForbiddenSql(sql: string): boolean {
-  const normalized = sql.toLowerCase()
-  if (!normalized.startsWith('update')) return false
-  if (normalized.includes("set status = 'active'")) return true
-  if (normalized.includes("set status = 'retiring'") && !normalized.includes('retired')) {
-    return true
-  }
-  return false
-}
+afterEach(() => {
+  vi.restoreAllMocks()
+})
 
-describe('signing rotation four-step: cron vs management API', () => {
-  it('rotateSigningKeysCheck publish_next matches planRotation publish_next', async () => {
-    const now = Date.now()
-    const db = new SigningFlowD1()
-    db.keys.push({
-      id: 'sk_active',
-      instance_id: 'inst_1',
-      kid: 'active-kid',
-      alg: 'ES256',
-      status: 'active',
-      activated_at: now - 91 * 24 * 60 * 60 * 1000,
-      retire_after: null,
-    })
+describe('rotateSigningKeysCheck', () => {
+  it('publishes a native ML-DSA-65 next key for a stale active key, matching planRotation', async () => {
+    const db = new SqliteD1()
+    seedKey(db, { kid: 'pq_active', status: 'active', activatedAt: NOW - 91 * DAY_MS })
 
-    const env = { DB: db, KEK: makeKekB64() } as unknown as Env
-    await rotateSigningKeysCheck(env)
+    await rotateSigningKeysCheck(env(db))
 
-    const next = db.keys.find((k) => k.status === 'next')
-    expect(next).toBeDefined()
-    const staleActiveQuery = db.runs.find((run) =>
-      run.sql.includes('FROM instance_signing_keys active'),
+    const [next] = db.rows(
+      "SELECT kid, alg, public_key_jwk, private_key_iv, private_key_ciphertext, private_key_tag, kek_version FROM instance_signing_keys WHERE status = 'next'",
     )
-    expect(staleActiveQuery?.sql).toContain(
-      'ORDER BY active.activated_at ASC, active.instance_id ASC',
+    expect(next?.['alg']).toBe('ML-DSA-65')
+    expect(String(next?.['kid'])).toMatch(/^pq_/)
+    const jwk = JSON.parse(String(next?.['public_key_jwk'])) as Record<string, unknown>
+    expect(Object.keys(jwk).sort()).toEqual(['alg', 'kty', 'pub'])
+    expect(jwk).toMatchObject({ kty: 'AKP', alg: 'ML-DSA-65' })
+    const loaded = await loadMlDsaSigningKey(
+      {
+        iv: new Uint8Array(next?.['private_key_iv'] as ArrayBuffer),
+        ciphertext: new Uint8Array(next?.['private_key_ciphertext'] as ArrayBuffer),
+        tag: new Uint8Array(next?.['private_key_tag'] as ArrayBuffer),
+        kekVersion: Number(next?.['kek_version']),
+        kid: String(next?.['kid']),
+      },
+      KEK_RAW,
     )
-
-    const planned = planRotation(
-      [{ kid: 'active-kid', status: 'active' }],
-      'publish_next',
-      next?.kid ?? 'missing',
-    )
-    expect(planned).toEqual([
-      { kid: 'active-kid', status: 'active' },
-      { kid: next?.kid, status: 'next' },
+    expect(loaded.ok).toBe(true)
+    expect(rows(db).find((r) => r['kid'] === 'pq_active')?.['status']).toBe('active')
+    expect(
+      planRotation([{ kid: 'pq_active', status: 'active' }], 'publish_next', String(next?.['kid'])),
+    ).toEqual([
+      { kid: 'pq_active', status: 'active' },
+      { kid: next?.['kid'], status: 'next' },
     ])
   })
 
-  it('daily signing cron never performs promote_active transitions', async () => {
-    const now = Date.now()
-    const db = new SigningFlowD1()
-    db.keys.push(
-      {
-        id: 'sk_active',
-        instance_id: 'inst_1',
-        kid: 'active-kid',
-        alg: 'ES256',
-        status: 'active',
-        activated_at: now - 91 * 24 * 60 * 60 * 1000,
-        retire_after: null,
-      },
-      {
-        id: 'sk_retiring',
-        instance_id: 'inst_1',
-        kid: 'retiring-kid',
-        alg: 'ES256',
-        status: 'retiring',
-        activated_at: now - 200_000,
-        retire_after: null,
-      },
-    )
-
-    const env = { DB: db, KEK: makeKekB64() } as unknown as Env
-    await backfillRetiringKeyRetireAfter(env)
-    await rotateSigningKeysCheck(env)
-
-    expect(db.runs.some((run) => cronForbiddenSql(run.sql))).toBe(false)
-    expect(db.keys.find((k) => k.kid === 'active-kid')?.status).toBe('active')
-    expect(db.keys.some((k) => k.status === 'next')).toBe(true)
-  })
-
-  it('step 4 retires only retiring keys past retire_after', async () => {
-    const now = Date.now()
-    const db = new SigningFlowD1()
-    db.keys.push(
-      {
-        id: 'sk_past',
-        instance_id: 'inst_1',
-        kid: 'past-kid',
-        alg: 'ES256',
-        status: 'retiring',
-        activated_at: now - 500_000,
-        retire_after: now - 1_000,
-      },
-      {
-        id: 'sk_future',
-        instance_id: 'inst_1',
-        kid: 'future-kid',
-        alg: 'ES256',
-        status: 'retiring',
-        activated_at: now - 500_000,
-        retire_after: now + 60 * 60 * 1000,
-      },
-    )
-
-    const env = { DB: db, KEK: makeKekB64() } as unknown as Env
-    await rotateSigningKeysCheck(env)
-
-    expect(db.keys.find((k) => k.kid === 'past-kid')?.status).toBe('retired')
-    expect(db.keys.find((k) => k.kid === 'future-kid')?.status).toBe('retiring')
-  })
-
-  it('backfillRetiringKeyRetireAfter applies 1h JWKS grace before step-4 retirement', async () => {
-    const before = Date.now()
-    const db = new SigningFlowD1()
-    db.keys.push({
-      id: 'sk_retiring',
-      instance_id: 'inst_1',
-      kid: 'retiring-kid',
+  it('never creates a classical key and retires leftover classical rows', async () => {
+    const db = new SqliteD1()
+    seedKey(db, {
+      kid: 'es_active',
       alg: 'ES256',
-      status: 'retiring',
-      activated_at: before - 100_000,
-      retire_after: null,
+      status: 'active',
+      activatedAt: NOW - 91 * DAY_MS,
     })
+    seedKey(db, { kid: 'es_next', alg: 'ES256', status: 'next' })
+    seedKey(db, { kid: 'rs_retiring', alg: 'RS256', status: 'retiring', retireAfter: NOW + DAY_MS })
+    seedKey(db, { kid: 'pq_active', status: 'active' })
 
-    const env = { DB: db, KEK: makeKekB64() } as unknown as Env
-    await backfillRetiringKeyRetireAfter(env)
+    await rotateSigningKeysCheck(env(db))
 
-    const row = db.keys[0]
-    expect(row?.retire_after).not.toBeNull()
-    const graceMs = (row?.retire_after ?? 0) - before
-    expect(graceMs).toBeGreaterThanOrEqual(3_599_000)
-    expect(graceMs).toBeLessThanOrEqual(3_601_000)
+    expect(rows(db)).toEqual([
+      { kid: 'es_active', alg: 'ES256', status: 'retired' },
+      { kid: 'es_next', alg: 'ES256', status: 'retired' },
+      { kid: 'pq_active', alg: 'ML-DSA-65', status: 'active' },
+      { kid: 'rs_retiring', alg: 'RS256', status: 'retired' },
+    ])
+  })
+
+  it('retires only retiring keys past retire_after and never promotes', async () => {
+    const db = new SqliteD1()
+    seedKey(db, { kid: 'pq_past', status: 'retiring', retireAfter: NOW - 1 })
+    seedKey(db, { kid: 'pq_future', status: 'retiring', retireAfter: NOW + 60_000 })
+    seedKey(db, { kid: 'pq_next', status: 'next' })
+    seedKey(db, { kid: 'pq_active', status: 'active', activatedAt: NOW - 91 * DAY_MS })
+
+    await rotateSigningKeysCheck(env(db))
+
+    expect(rows(db)).toEqual([
+      { kid: 'pq_active', alg: 'ML-DSA-65', status: 'active' },
+      { kid: 'pq_future', alg: 'ML-DSA-65', status: 'retiring' },
+      { kid: 'pq_next', alg: 'ML-DSA-65', status: 'next' },
+      { kid: 'pq_past', alg: 'ML-DSA-65', status: 'retired' },
+    ])
+  })
+
+  it('publishes nothing within the 90-day window', async () => {
+    const db = new SqliteD1()
+    seedKey(db, { kid: 'pq_active', status: 'active', activatedAt: NOW - 30 * DAY_MS })
+
+    await rotateSigningKeysCheck(env(db))
+
+    expect(rows(db)).toEqual([{ kid: 'pq_active', alg: 'ML-DSA-65', status: 'active' }])
+  })
+
+  it('fails closed without native ML-DSA-65: no key, no classical fallback', async () => {
+    const db = new SqliteD1()
+    seedKey(db, { kid: 'pq_active', status: 'active', activatedAt: NOW - 91 * DAY_MS })
+    const unsupported = Object.assign(new Error('ML-DSA-65'), { name: 'NotSupportedError' })
+    vi.spyOn(crypto.subtle, 'generateKey').mockRejectedValue(unsupported)
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+
+    await rotateSigningKeysCheck(env(db))
+
+    expect(rows(db)).toEqual([{ kid: 'pq_active', alg: 'ML-DSA-65', status: 'active' }])
+    expect(log).toHaveBeenCalledWith(
+      expect.objectContaining({ event: 'cron.daily.signing_key_unsupported' }),
+    )
+  })
+})
+
+describe('backfillRetiringKeyRetireAfter', () => {
+  it('gives a retiring key without retire_after the full signing key overlap', async () => {
+    const db = new SqliteD1()
+    seedKey(db, { kid: 'pq_retiring', status: 'retiring' })
+    const before = Date.now()
+
+    await backfillRetiringKeyRetireAfter(env(db))
+
+    const [row] = db.rows(
+      "SELECT retire_after FROM instance_signing_keys WHERE kid = 'pq_retiring'",
+    )
+    const retireAfter = Number(row?.['retire_after'])
+    expect(retireAfter).toBeGreaterThanOrEqual(before + SIGNING_KEY_OVERLAP_MS)
+    expect(retireAfter).toBeLessThanOrEqual(Date.now() + SIGNING_KEY_OVERLAP_MS)
   })
 })

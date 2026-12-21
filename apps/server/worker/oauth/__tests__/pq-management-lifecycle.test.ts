@@ -8,9 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { base64UrlDecodeToString, generateTenantSigningKey, sha256Hex } from '@xid-kit/crypto'
 import { resolveTenantContext } from '@xid-kit/db'
 import type { TenantContext } from '@xid-kit/types'
-import { TOKEN_POLICY_BOUNDS } from '@xid-kit/types'
 import { rotateSigningKeysCheck } from '../../crons/daily'
-import { JWKS_CACHE_TTL_SEC } from '../../lib/ttl'
+import { JWKS_CACHE_TTL_SEC, SIGNING_KEY_OVERLAP_MS } from '../../lib/ttl'
 import {
   asUnknown,
   buildApp,
@@ -22,7 +21,7 @@ import { seedOrganization, seedUser, SqliteD1 } from '../../me/__tests__/sqlite-
 import { registerJwksRoutes } from '../../oidc/jwks'
 import { registerTokenRoutes } from '../../oidc/token'
 import { makeApp, makeEnv, makeFakeKv } from '../../oidc/__tests__/helpers'
-import { registerPlatformPqSigningKeyRoutes } from '../../platform/pq-signing-keys'
+import { registerPlatformSigningKeyRoutes } from '../../platform/signing-keys'
 import { registerIntrospect } from '../introspect'
 import { registerRevoke } from '../revoke'
 
@@ -37,8 +36,7 @@ const SECRET = 'synthetic-secret'
 const KEK_RAW = new Uint8Array(32).fill(7)
 const KEK_B64 = btoa(String.fromCharCode(...KEK_RAW))
 const WARM_MS = JWKS_CACHE_TTL_SEC * 1000 + 1
-const RETIRING_GRACE_MS =
-  TOKEN_POLICY_BOUNDS.accessTokenTtlSec.max * 1000 + JWKS_CACHE_TTL_SEC * 1000
+const RETIRING_GRACE_MS = SIGNING_KEY_OVERLAP_MS
 
 let db: SqliteD1
 let env: Env
@@ -181,12 +179,12 @@ async function tenant(): Promise<TenantContext> {
 async function manage(path: string): Promise<Response> {
   const session = makeSession({ userId: 'u_admin' })
   const app = buildApp({
-    register: registerPlatformPqSigningKeyRoutes,
+    register: registerPlatformSigningKeyRoutes,
     session,
     tenant: await tenant(),
   })
   return app.request(
-    `https://xid.dev/v1/platform/pq-signing-keys${path}`,
+    `https://xid.dev/v1/platform/signing-keys${path}`,
     { method: 'POST', headers: { cookie: await stepUpCookieFor(session) } },
     env,
   )

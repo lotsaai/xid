@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { JWKS_CACHE_TTL_SEC } from '../../lib/ttl'
+import { JWKS_CACHE_TTL_SEC, SIGNING_KEY_OVERLAP_MS } from '../../lib/ttl'
 import type { SessionData } from '../../lib/types'
 import {
   asUnknown,
@@ -9,7 +9,6 @@ import {
   TEST_PEPPER,
 } from '../../me/__tests__/harness'
 import { seedOrganization, seedUser, SqliteD1 } from '../../me/__tests__/sqlite-d1'
-import { registerPlatformPqSigningKeyRoutes } from '../pq-signing-keys'
 import { registerPlatformSigningKeyRoutes } from '../signing-keys'
 
 vi.mock('../../lib/management-access', () => ({
@@ -18,7 +17,7 @@ vi.mock('../../lib/management-access', () => ({
 
 const NOW = Date.UTC(2026, 9, 9, 12)
 const HOUR_MS = 60 * 60 * 1000
-const BASE = 'https://xid.dev/v1/platform/pq-signing-keys'
+const BASE = 'https://xid.dev/v1/platform/signing-keys'
 const KEK_B64 = btoa(String.fromCharCode(...new Uint8Array(32).fill(7)))
 
 type Harness = {
@@ -108,28 +107,15 @@ function harness(): Harness {
   return { db, env, cacheDelete, session: makeSession({ userId: 'u_admin' }) }
 }
 
-async function post(
-  h: Harness,
-  path: string,
-  withStepUp = true,
-  route: { base: string; register: typeof registerPlatformPqSigningKeyRoutes } = {
-    base: BASE,
-    register: registerPlatformPqSigningKeyRoutes,
-  },
-): Promise<Response> {
+async function post(h: Harness, path: string, withStepUp = true): Promise<Response> {
   const headers: Record<string, string> = withStepUp
     ? { cookie: await stepUpCookieFor(h.session) }
     : {}
-  return buildApp({ register: route.register, session: h.session }).request(
-    `${route.base}${path}`,
+  return buildApp({ register: registerPlatformSigningKeyRoutes, session: h.session }).request(
+    `${BASE}${path}`,
     { method: 'POST', headers },
     h.env,
   )
-}
-
-const CLASSICAL = {
-  base: 'https://xid.dev/v1/platform/signing-keys',
-  register: registerPlatformSigningKeyRoutes,
 }
 
 function statuses(db: SqliteD1, lane: 'pq' | 'classical'): Record<string, unknown> {
@@ -153,7 +139,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('POST /v1/platform/pq-signing-keys', () => {
+describe('POST /v1/platform/signing-keys', () => {
   it('publishes an encrypted ML-DSA-65 next key into instance_signing_keys', async () => {
     const h = harness()
 
@@ -171,12 +157,12 @@ describe('POST /v1/platform/pq-signing-keys', () => {
     expect(h.cacheDelete).not.toHaveBeenCalled()
     expect(
       h.db.rows(
-        "SELECT id FROM platform_audit_outbox WHERE action = 'platform.pq_signing_key.published'",
+        "SELECT id FROM platform_audit_outbox WHERE action = 'platform.signing_key.published'",
       ),
     ).toHaveLength(1)
   })
 
-  it('publishes alongside a pending classical next key without touching it', async () => {
+  it('publishes alongside a leftover classical next row without touching it', async () => {
     const h = harness()
     seedClassicalKey(h.db, {
       kid: 'k_active',
@@ -225,7 +211,7 @@ describe('POST /v1/platform/pq-signing-keys', () => {
   })
 })
 
-describe('POST /v1/platform/pq-signing-keys/:kid/activate', () => {
+describe('POST /v1/platform/signing-keys/:kid/activate', () => {
   it('refuses to activate a key still inside the JWKS cache window', async () => {
     const h = harness()
     seedPqKey(h.db, {
@@ -258,10 +244,10 @@ describe('POST /v1/platform/pq-signing-keys/:kid/activate', () => {
     expect(res.status).toBe(200)
     expect(pqStatuses(h.db)).toEqual({ pq_old: 'retiring', pq_new: 'active' })
     expect(statuses(h.db, 'classical')).toEqual({ k_active: 'active' })
-    expect(Number(retiring[0]?.['retire_after'])).toBeGreaterThan(NOW)
+    expect(Number(retiring[0]?.['retire_after'])).toBe(NOW + SIGNING_KEY_OVERLAP_MS)
     expect(
       h.db.rows(
-        "SELECT id FROM platform_audit_outbox WHERE action = 'platform.pq_signing_key.activated'",
+        "SELECT id FROM platform_audit_outbox WHERE action = 'platform.signing_key.activated'",
       ),
     ).toHaveLength(1)
   })
@@ -278,33 +264,17 @@ describe('signing key lane isolation', () => {
     expect(statuses(h.db, 'classical')).toEqual({ k_next: 'next' })
   })
 
-  it('classical activation neither lists nor activates a PQ kid', async () => {
+  it('lists no classical row', async () => {
     const h = harness()
-    seedClassicalKey(h.db, {
-      kid: 'k_active',
-      status: 'active',
-      createdAt: NOW - 30 * 24 * HOUR_MS,
-    })
-    seedPqKey(h.db, { kid: 'pq_next', status: 'next', createdAt: NOW - 2 * HOUR_MS })
+    seedClassicalKey(h.db, { kid: 'k_active', status: 'active', createdAt: NOW - HOUR_MS })
+    seedPqKey(h.db, { kid: 'pq_active', status: 'active', createdAt: NOW - HOUR_MS })
 
-    const res = await post(h, '/pq_next/activate', true, CLASSICAL)
-
-    expect(res.status).toBe(404)
-    expect(pqStatuses(h.db)).toEqual({ pq_next: 'next' })
-    expect(statuses(h.db, 'classical')).toEqual({ k_active: 'active' })
-  })
-
-  it('classical activation leaves the PQ active key in place', async () => {
-    const h = harness()
-    seedClassicalKey(h.db, { kid: 'k_old', status: 'active', createdAt: NOW - 30 * 24 * HOUR_MS })
-    seedClassicalKey(h.db, { kid: 'k_new', status: 'next', createdAt: NOW - 2 * HOUR_MS })
-    seedPqKey(h.db, { kid: 'pq_active', status: 'active', createdAt: NOW - 30 * 24 * HOUR_MS })
-
-    const res = await post(h, '/k_new/activate', true, CLASSICAL)
+    const res = await buildApp({ register: registerPlatformSigningKeyRoutes, session: h.session })
+      .request(BASE, undefined, h.env)
 
     expect(res.status).toBe(200)
-    expect(statuses(h.db, 'classical')).toEqual({ k_old: 'retiring', k_new: 'active' })
-    expect(pqStatuses(h.db)).toEqual({ pq_active: 'active' })
+    const body = (await res.json()) as { data: { kid: string; alg: string }[] }
+    expect(body.data).toEqual([expect.objectContaining({ kid: 'pq_active', alg: 'ML-DSA-65' })])
   })
 
   it('enforces one next per lane and one PQ active per instance', () => {

@@ -6,6 +6,7 @@
 import { signMlDsaJwt } from '@xid-kit/crypto'
 import type { TenantContext } from '@xid-kit/types'
 import type { Context } from 'hono'
+import { AUTHORIZATION_RESPONSE_TTL_SEC } from '../lib/ttl'
 import type { XidHonoEnv } from '../lib/types'
 import type { PqSigner } from './shared'
 
@@ -23,7 +24,6 @@ export type ResponseMode = (typeof RESPONSE_MODES)[number]
 
 // RFC 8725 3.11 explicit type, so a response JWT is never accepted as an ID, access or link token.
 export const AUTHORIZATION_RESPONSE_TYP = 'oauth-authz-resp+jwt'
-const AUTHORIZATION_RESPONSE_TTL_SEC = 60
 
 export function resolveResponseMode(raw: string | undefined): ResponseMode {
   const mode = (RESPONSE_MODES as readonly string[]).includes(raw ?? '')

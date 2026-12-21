@@ -7,17 +7,13 @@ import type { Context, Hono } from 'hono'
 import type { XidHonoEnv } from '../lib/types'
 import { JWKS_CACHE_TTL_SEC } from '../lib/ttl'
 
-export async function jwksCacheKey(
-  issuer: string,
-  activeKid: string,
-  pqKids: readonly string[] = [],
-): Promise<string> {
+export async function jwksCacheKey(issuer: string, pqKids: readonly string[]): Promise<string> {
   // Versioned, fixed-length and unambiguous: JSON keeps a ':' or ',' inside the issuer or a kid from
   // colliding with another tuple, and the digest bounds the KV key for any issuer, kid or rotation
-  // count. Publishing or retiring a PQ key changes the key, so a JWKS cached before it is never
-  // served. /jwks reads and every invalidation must derive the key through this function.
-  const tuple = JSON.stringify([issuer, activeKid, [...pqKids].sort()])
-  return `jwks:v2:${await sha256Hex(tuple)}`
+  // count. Publishing or retiring a key changes the key, so a JWKS cached before it is never served.
+  // v3 dropped the classical active kid, which no longer exists. /jwks derives the key only here.
+  const tuple = JSON.stringify([issuer, [...pqKids].sort()])
+  return `jwks:v3:${await sha256Hex(tuple)}`
 }
 
 // Only ML-DSA-65 public keys (next/active/retiring) in RFC 9964 AKP shape; classical rows are never
@@ -29,7 +25,6 @@ async function getJwks(c: Context<XidHonoEnv>): Promise<PublishedJwks> {
   const pqKeys = ctx.pqSigningKeys ?? []
   const key = await jwksCacheKey(
     ctx.issuer,
-    ctx.signingKeys.activeKid,
     pqKeys.map((k) => k.kid),
   )
   const cached = await c.env.CACHE.get(key, 'json')

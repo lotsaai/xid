@@ -2,7 +2,7 @@
 // issuer 多租户隔离(端点 URL 全部基于 ctx.issuer);二次请求命中 KV。
 
 import { describe, it, expect } from 'vitest'
-import { registerDiscoveryRoutes } from '../discovery'
+import { discoveryCacheKey, registerDiscoveryRoutes } from '../discovery'
 import { registerJwksRoutes } from '../jwks'
 import { registerProtectedResourceRoutes } from '../protected-resource'
 import { buildTestTenant, makeApp, makeEnv, makeFakeKv } from './helpers'
@@ -97,6 +97,38 @@ describe('discovery endpoint', () => {
     expect(rootMeta['issuer']).toBe('https://xid.dev')
     expect(defaultEntryMeta['issuer']).toBe('https://xid.dev')
     expect(defaultEntryMeta['jwks_uri']).toBe('https://xid.dev/jwks')
+  })
+})
+
+describe('discovery cache follows the active ML-DSA-65 key', () => {
+  it('a newly active key is advertised at once, never hidden behind cached metadata', async () => {
+    const { ctx } = await buildTestTenant()
+    const env = makeEnv({ CACHE: makeFakeKv() })
+    const url = 'https://acme.xid.dev/.well-known/openid-configuration'
+    const algs = async (tenant: typeof ctx) => {
+      const meta = (await (
+        await makeApp(tenant, registerDiscoveryRoutes).request(url, {}, env)
+      ).json()) as Record<string, unknown>
+      return [
+        meta['id_token_signing_alg_values_supported'],
+        meta['authorization_signing_alg_values_supported'],
+      ]
+    }
+    const pending = {
+      ...ctx,
+      pqSigningKeys: ctx.pqSigningKeys?.map((k) => ({ ...k, status: 'next' as const })),
+    }
+
+    expect(await algs(pending)).toEqual([[], []])
+    expect(await algs(ctx)).toEqual([['ML-DSA-65'], ['ML-DSA-65']])
+    const rotated = {
+      ...ctx,
+      pqSigningKeys: ctx.pqSigningKeys?.map((k) => ({ ...k, kid: 'pq_rotated' })),
+    }
+    expect(await algs(rotated)).toEqual([['ML-DSA-65'], ['ML-DSA-65']])
+    expect(await discoveryCacheKey(ctx.tenantId, ctx.issuer, 'pq_test')).not.toBe(
+      await discoveryCacheKey(ctx.tenantId, ctx.issuer, null),
+    )
   })
 })
 

@@ -69,4 +69,9 @@ export type { NormalizedPublicJwk, NormalizedPublicJwks, PublicJwksError } from 
 export { normalizePublicJwks } from './client-jwks'
 
 export type { SetDelivery, SetEventInput, SetSigner } from './set'
-export { signSet, CAEP_SESSION_REVOKED, RISC_ACCOUNT_CREDENTIAL_CHANGE } from './set'
+export {
+  signSet,
+  DEFAULT_SET_TTL_SEC,
+  CAEP_SESSION_REVOKED,
+  RISC_ACCOUNT_CREDENTIAL_CHANGE,
+} from './set'

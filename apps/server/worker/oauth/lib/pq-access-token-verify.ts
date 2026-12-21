@@ -15,9 +15,10 @@ import type { JwtClaims } from '@xid-kit/crypto'
 import type { PqSigningKeyMaterial, TenantContext } from '@xid-kit/types'
 import { PQ_SIGNING_ALG } from '@xid-kit/types'
 import { AppError } from '../../lib/errors'
+import { ISSUER_JWT_CLOCK_TOLERANCE_SEC } from '../../lib/ttl'
 
 // Clock tolerance shared by both lanes; denylist rows must outlive exp by at least this much.
-export const ACCESS_TOKEN_CLOCK_TOLERANCE_SEC = 60
+export const ACCESS_TOKEN_CLOCK_TOLERANCE_SEC = ISSUER_JWT_CLOCK_TOLERANCE_SEC
 
 // Both lanes accept a token while floor(now / 1000) <= exp + tolerance, so until (exp + 61) * 1000.
 // A row whose expires_at is the token exp in ms still matters while expires_at > this cutoff: bulk

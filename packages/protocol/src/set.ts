@@ -11,6 +11,8 @@ export type SetDelivery = {
 
 export type SetSigner = { kid: string; privateKey: CryptoKey }
 
+export const DEFAULT_SET_TTL_SEC = 300
+
 export type SetEventInput = {
   ctx: TenantContext
   signer: SetSigner
@@ -23,7 +25,7 @@ export type SetEventInput = {
 
 export async function signSet(input: SetEventInput): Promise<string> {
   const now = input.now ?? Math.floor(Date.now() / 1000)
-  const ttlSec = input.ttlSec ?? 300
+  const ttlSec = input.ttlSec ?? DEFAULT_SET_TTL_SEC
   return signMlDsaJwt(
     {
       kid: input.signer.kid,

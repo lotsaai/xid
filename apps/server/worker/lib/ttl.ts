@@ -1,6 +1,8 @@
 // 协议安全 TTL 单一真相源:worker 内散落的 TTL 字面量统一收口到本模块。
 // 单位看后缀:_SEC 秒 / _MS 毫秒 / _DAYS 天;引用方自行换算,勿再散落字面量。
 
+import { TOKEN_POLICY_BOUNDS } from '@xid-kit/types'
+
 // 03 章:authorization code 60s 一次性
 export const AUTH_CODE_TTL_SEC = 60
 // RFC9126(03 章 10.3):request_uri 60s 一次性
@@ -90,3 +92,27 @@ export const GUEST_DAILY_MINT_LIMIT = 500
 export const ACCESS_REQUEST_TTL_MS = 14 * 24 * 60 * 60 * 1000
 // AuditSeqDO 待提交行自最后一次提交尝试起超过该窗口仍未落库，视为前序消息已离开重试路径，转入审计死信并释放 seq。
 export const AUDIT_PENDING_STALE_MS = 15 * 60 * 1000
+// JARM 2.1:signed authorization response lifetime (JARM recommends at most 10 minutes).
+export const AUTHORIZATION_RESPONSE_TTL_SEC = 60
+// Clock tolerance every XID ML-DSA-65 verifier applies to exp, iat and nbf.
+export const ISSUER_JWT_CLOCK_TOLERANCE_SEC = 60
+
+// Longest lifetime of any JWT XID signs with an instance key. Access and ID tokens share the client
+// or tenant access TTL, bounded by TOKEN_POLICY_BOUNDS. Opaque refresh tokens are not signed. The
+// @xid-kit/protocol SET default lifetime is asserted to stay within this bound by the ttl tests.
+export const MAX_SIGNED_TOKEN_TTL_SEC = Math.max(
+  TOKEN_POLICY_BOUNDS.accessTokenTtlSec.max,
+  TOKEN_POLICY_BOUNDS.sessionTokenTtlSec.max,
+  PASSWORD_RESET_TTL_MS / 1000,
+  EMAIL_VERIFY_TTL_MS / 1000,
+  INVITATION_EMAIL_CLAIM_TTL_MS / 1000,
+  MAGIC_LINK_TTL_MS / 1000,
+  BACKCHANNEL_LOGOUT_TOKEN_TTL_SEC,
+  TOKEN_EXCHANGE_ID_TOKEN_TTL_SEC,
+  AUTHORIZATION_RESPONSE_TTL_SEC,
+)
+
+// A retiring key stays published and verifiable until every token it signed is past exp plus the
+// clock tolerance (accepted through second exp + tolerance, so +1 s), plus one JWKS cache TTL.
+export const SIGNING_KEY_OVERLAP_MS =
+  (MAX_SIGNED_TOKEN_TTL_SEC + ISSUER_JWT_CLOCK_TOLERANCE_SEC + 1 + JWKS_CACHE_TTL_SEC) * 1000

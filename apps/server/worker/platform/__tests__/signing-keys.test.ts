@@ -1,7 +1,5 @@
-import { createHash } from 'node:crypto'
-import { TOKEN_POLICY_BOUNDS } from '@xid-kit/types'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { JWKS_CACHE_TTL_SEC } from '../../lib/ttl'
+import { JWKS_CACHE_TTL_SEC, SIGNING_KEY_OVERLAP_MS } from '../../lib/ttl'
 import type { SessionData } from '../../lib/types'
 import {
   asUnknown,
@@ -11,7 +9,6 @@ import {
   TEST_PEPPER,
 } from '../../me/__tests__/harness'
 import { seedOrganization, seedUser, SqliteD1 } from '../../me/__tests__/sqlite-d1'
-import { jwksCacheKey } from '../../oidc/jwks'
 import { registerPlatformSigningKeyRoutes } from '../signing-keys'
 
 vi.mock('../../lib/management-access', () => ({
@@ -41,13 +38,19 @@ function seedInstance(db: SqliteD1): void {
   })
 }
 
-function seedKey(db: SqliteD1, input: { kid: string; status: KeyStatus; createdAt: number }): void {
+function seedKey(
+  db: SqliteD1,
+  input: { kid: string; status: KeyStatus; createdAt: number; alg?: string },
+): void {
+  const alg = input.alg ?? 'ML-DSA-65'
   db.insert('instance_signing_keys', {
     id: `sk_${input.kid}`,
     instance_id: 'inst_1',
     kid: input.kid,
-    alg: 'ES256',
-    public_key_jwk: JSON.stringify({ kty: 'EC', kid: input.kid }),
+    alg,
+    public_key_jwk: JSON.stringify(
+      alg === 'ML-DSA-65' ? { kty: 'AKP', alg, pub: 'AA' } : { kty: 'EC', kid: input.kid },
+    ),
     private_key_iv: new Uint8Array([1, 2, 3]),
     private_key_ciphertext: new Uint8Array([4, 5, 6]),
     private_key_tag: new Uint8Array([7, 8, 9]),
@@ -102,10 +105,13 @@ function harness(options: { manager?: boolean } = {}): Harness {
   seedUser(db, { id: 'u_admin', tenantId: 't_1' })
   if (options.manager !== false) seedInstanceManager(db, 'u_admin')
   seedTotpFactor(db, 'u_admin')
-  seedKey(db, { kid: 'key_old', status: 'retiring', createdAt: NOW - 200 * 24 * HOUR_MS })
-  seedKey(db, { kid: 'key_active', status: 'active', createdAt: NOW - 90 * 24 * HOUR_MS })
-  seedKey(db, { kid: 'key_next', status: 'next', createdAt: NOW - 2 * HOUR_MS })
-  seedKey(db, { kid: 'key_retired', status: 'retired', createdAt: NOW - 400 * 24 * HOUR_MS })
+  seedKey(db, { kid: 'pq_old', status: 'retiring', createdAt: NOW - 200 * 24 * HOUR_MS })
+  seedKey(db, { kid: 'pq_active', status: 'active', createdAt: NOW - 90 * 24 * HOUR_MS })
+  seedKey(db, { kid: 'pq_next', status: 'next', createdAt: NOW - 2 * HOUR_MS })
+  seedKey(db, { kid: 'pq_retired', status: 'retired', createdAt: NOW - 400 * 24 * HOUR_MS })
+  // Leftover classical rows: never listed, activated or demoted by this API.
+  seedKey(db, { kid: 'es_next', status: 'next', createdAt: NOW - 2 * HOUR_MS, alg: 'ES256' })
+  seedKey(db, { kid: 'es_retiring', status: 'retiring', createdAt: NOW - HOUR_MS, alg: 'ES256' })
   const cacheDelete = vi.fn(async () => undefined)
   const auditSend = vi.fn(async () => undefined)
   const env = asUnknown<Env>({
@@ -146,7 +152,7 @@ afterEach(() => {
 })
 
 describe('GET /v1/platform/signing-keys', () => {
-  it('lists next, active and retiring keys without private key material', async () => {
+  it('lists next, active and retiring ML-DSA-65 keys without private key material', async () => {
     const h = harness()
 
     const res = await appFor(h.session).request(BASE, undefined, h.env)
@@ -158,9 +164,9 @@ describe('GET /v1/platform/signing-keys', () => {
       data: { kid: string; status: string; activatableAt: number | null }[]
     }
     expect(body.data.map((key) => [key.kid, key.status])).toEqual([
-      ['key_next', 'next'],
-      ['key_active', 'active'],
-      ['key_old', 'retiring'],
+      ['pq_next', 'next'],
+      ['pq_active', 'active'],
+      ['pq_old', 'retiring'],
     ])
     expect(body.data[0]?.activatableAt).toBe(NOW - 2 * HOUR_MS + JWKS_CACHE_TTL_SEC * 1000)
   })
@@ -178,51 +184,51 @@ describe('POST /v1/platform/signing-keys/:kid/activate', () => {
   it('rejects a session without an instance_manager assignment', async () => {
     const h = harness({ manager: false })
 
-    const res = await activate(h, 'key_next')
+    const res = await activate(h, 'pq_next')
 
     expect(res.status).toBe(403)
-    expect(statuses(h.db)['key_next']).toBe('next')
+    expect(statuses(h.db)['pq_next']).toBe('next')
   })
 
   it('requires a fresh step-up and leaves the keys untouched without one', async () => {
     const h = harness()
 
-    const res = await activate(h, 'key_next', false)
+    const res = await activate(h, 'pq_next', false)
 
     expect(res.status).toBe(401)
     expect(((await res.json()) as { code: string }).code).toBe('step_up_required')
-    expect(statuses(h.db)).toMatchObject({ key_next: 'next', key_active: 'active' })
+    expect(statuses(h.db)).toMatchObject({ pq_next: 'next', pq_active: 'active' })
     expect(h.db.rows('SELECT id FROM platform_audit_outbox')).toHaveLength(0)
   })
 
   it('rejects a key whose status is not next', async () => {
     const h = harness()
 
-    const res = await activate(h, 'key_old')
+    const res = await activate(h, 'pq_old')
 
     expect(res.status).toBe(409)
     expect(((await res.json()) as { code: string }).code).toBe('conflict')
-    expect(statuses(h.db)).toMatchObject({ key_old: 'retiring', key_active: 'active' })
+    expect(statuses(h.db)).toMatchObject({ pq_old: 'retiring', pq_active: 'active' })
   })
 
   it('rejects a next key published less than one JWKS cache TTL ago', async () => {
     const h = harness()
     h.db.rows(
-      "UPDATE instance_signing_keys SET created_at = ? WHERE kid = 'key_next'",
+      "UPDATE instance_signing_keys SET created_at = ? WHERE kid = 'pq_next'",
       NOW - 30 * 60 * 1000,
     )
 
-    const res = await activate(h, 'key_next')
+    const res = await activate(h, 'pq_next')
 
     expect(res.status).toBe(409)
-    expect(statuses(h.db)).toMatchObject({ key_next: 'next', key_active: 'active' })
+    expect(statuses(h.db)).toMatchObject({ pq_next: 'next', pq_active: 'active' })
     expect(h.db.rows('SELECT id FROM platform_audit_outbox')).toHaveLength(0)
   })
 
   it('returns 404 for an unknown kid and 422 for an oversized one', async () => {
     const h = harness()
 
-    const missing = await activate(h, 'key_missing')
+    const missing = await activate(h, 'pq_missing')
     const oversized = await activate(h, 'k'.repeat(129))
 
     expect(missing.status).toBe(404)
@@ -232,20 +238,19 @@ describe('POST /v1/platform/signing-keys/:kid/activate', () => {
   it('promotes next to active, retires the previous key and records the audit', async () => {
     const h = harness()
 
-    const res = await activate(h, 'key_next')
+    const res = await activate(h, 'pq_next')
 
     expect(res.status).toBe(200)
     const active = h.db.rows(
       "SELECT kid, activated_at FROM instance_signing_keys WHERE status = 'active'",
     )
-    expect(active).toEqual([{ kid: 'key_next', activated_at: NOW }])
+    expect(active).toEqual([{ kid: 'pq_next', activated_at: NOW }])
     const [previous] = h.db.rows(
-      "SELECT status, retire_after FROM instance_signing_keys WHERE kid = 'key_active'",
+      "SELECT status, retire_after FROM instance_signing_keys WHERE kid = 'pq_active'",
     )
     expect(previous).toEqual({
       status: 'retiring',
-      retire_after:
-        NOW + TOKEN_POLICY_BOUNDS.accessTokenTtlSec.max * 1000 + JWKS_CACHE_TTL_SEC * 1000,
+      retire_after: NOW + SIGNING_KEY_OVERLAP_MS,
     })
     const audits = h.db.rows('SELECT action, actor_id, payload FROM platform_audit_outbox')
     expect(audits).toHaveLength(1)
@@ -254,53 +259,31 @@ describe('POST /v1/platform/signing-keys/:kid/activate', () => {
       actor_id: 'u_admin',
     })
     expect(JSON.parse(String(audits[0]?.['payload']))).toMatchObject({
-      kid: 'key_next',
-      previousKid: 'key_active',
+      kid: 'pq_next',
+      previousKid: 'pq_active',
     })
+    expect(JSON.parse(String(audits[0]?.['payload']))['alg']).toBe('ML-DSA-65')
     expect(h.auditSend).toHaveBeenCalledTimes(1)
-    expect(h.cacheDelete).toHaveBeenCalledWith(
-      `jwks:v2:${createHash('sha256').update('["https://xid.dev","key_active",[]]').digest('hex')}`,
-    )
+    // next -> active keeps the published kid set, so the JWKS cache entry stays valid.
+    expect(h.cacheDelete).not.toHaveBeenCalled()
+    expect(statuses(h.db)).toMatchObject({ es_next: 'next', es_retiring: 'retiring' })
   })
 
-  it('invalidates the same JWKS cache key /jwks derives when PQ keys are published', async () => {
+  it('never activates a classical row', async () => {
     const h = harness()
-    for (const [kid, status] of [
-      ['pq_active', 'active'],
-      ['pq_retiring', 'retiring'],
-      ['pq_retired', 'retired'],
-    ] as const) {
-      h.db.insert('instance_signing_keys', {
-        id: `sk_${kid}`,
-        instance_id: 'inst_1',
-        kid,
-        alg: 'ML-DSA-65',
-        public_key_jwk: JSON.stringify({ kty: 'AKP', alg: 'ML-DSA-65', pub: 'AA' }),
-        private_key_iv: new Uint8Array([1, 2, 3]),
-        private_key_ciphertext: new Uint8Array([4, 5, 6]),
-        private_key_tag: new Uint8Array([7, 8, 9]),
-        kek_version: 1,
-        status,
-        activated_at: status === 'retired' ? null : NOW - HOUR_MS,
-        retire_after: null,
-        created_at: NOW - 2 * HOUR_MS,
-        updated_at: NOW - 2 * HOUR_MS,
-      })
-    }
 
-    const res = await activate(h, 'key_next')
+    const res = await activate(h, 'es_next')
 
-    expect(res.status).toBe(200)
-    expect(h.cacheDelete).toHaveBeenCalledWith(
-      await jwksCacheKey('https://xid.dev', 'key_active', ['pq_retiring', 'pq_active']),
-    )
+    expect(res.status).toBe(404)
+    expect(statuses(h.db)).toMatchObject({ es_next: 'next', pq_active: 'active' })
+    expect(h.db.rows('SELECT id FROM platform_audit_outbox')).toHaveLength(0)
   })
 
   it('rejects a second activation of the same key', async () => {
     const h = harness()
-    await activate(h, 'key_next')
+    await activate(h, 'pq_next')
 
-    const again = await activate(h, 'key_next')
+    const again = await activate(h, 'pq_next')
 
     expect(again.status).toBe(409)
     expect(h.db.rows("SELECT kid FROM instance_signing_keys WHERE status = 'active'")).toHaveLength(

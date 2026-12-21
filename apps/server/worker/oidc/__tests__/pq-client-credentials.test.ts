@@ -257,70 +257,62 @@ describe('/jwks ML-DSA-65 publication', () => {
   it('never serves a JWKS cached before the PQ key was published', async () => {
     const { ctx, env, pq } = await setup({ ...FULL_OPT_IN, pqStatus: 'next' })
     const stale = { keys: [{ kid: 'kid-test', kty: 'EC' }] }
-    await env.CACHE.put(
-      await jwksCacheKey(ctx.issuer, ctx.signingKeys.activeKid),
-      JSON.stringify(stale),
-    )
+    await env.CACHE.put(await jwksCacheKey(ctx.issuer, []), JSON.stringify(stale))
 
     const res = await makeApp(ctx, registerJwksRoutes).request('https://acme.xid.dev/jwks', {}, env)
     const jwks = (await res.json()) as { keys: Record<string, unknown>[] }
     const pqKid = pq[0]?.kid ?? ''
 
     expect(jwks.keys.map((k) => k['kid'])).toEqual([pqKid])
-    expect(
-      await env.CACHE.get(
-        await jwksCacheKey(ctx.issuer, ctx.signingKeys.activeKid, [pqKid]),
-        'json',
-      ),
-    ).toEqual(jwks)
+    expect(await env.CACHE.get(await jwksCacheKey(ctx.issuer, [pqKid]), 'json')).toEqual(jwks)
   })
 
   it('stores an empty JWKS under the versioned key for an empty PQ kid set', async () => {
     const { ctx, env } = await setup({ ...FULL_OPT_IN, pqStatus: null })
 
     const res = await makeApp(ctx, registerJwksRoutes).request('https://acme.xid.dev/jwks', {}, env)
-    const key = await jwksCacheKey(ctx.issuer, ctx.signingKeys.activeKid, [])
+    const key = await jwksCacheKey(ctx.issuer, [])
 
     expect(res.status).toBe(200)
     expect(await res.clone().json()).toEqual({ keys: [] })
-    expect(key).toBe(`jwks:v2:${sha256('["https://acme.xid.dev","kid-test",[]]')}`)
+    expect(key).toBe(`jwks:v3:${sha256('["https://acme.xid.dev",[]]')}`)
     expect(await env.CACHE.get(key, 'json')).toEqual(await res.json())
   })
 
   it('derives the key from a SHA-256 of the JSON tuple with the PQ kids sorted', async () => {
-    expect(await jwksCacheKey('https://i', 'k1', ['pq_b', 'pq_a'])).toBe(
-      `jwks:v2:${sha256('["https://i","k1",["pq_a","pq_b"]]')}`,
+    expect(await jwksCacheKey('https://i', ['pq_b', 'pq_a'])).toBe(
+      `jwks:v3:${sha256('["https://i",["pq_a","pq_b"]]')}`,
     )
-    expect(await jwksCacheKey('https://i', 'k1', ['pq_a'])).not.toBe(
-      await jwksCacheKey('https://i', 'k1', ['pq_a', 'pq_b']),
+    expect(await jwksCacheKey('https://i', ['pq_a'])).not.toBe(
+      await jwksCacheKey('https://i', ['pq_a', 'pq_b']),
     )
   })
 
   it('keeps tuples apart when separators or multibyte text appear inside a component', async () => {
     const keys = await Promise.all([
-      jwksCacheKey('https://i:k1', 'pq', []),
-      jwksCacheKey('https://i', 'k1:pq', []),
-      jwksCacheKey('https://i', 'k1', ['pq_a,pq_b']),
-      jwksCacheKey('https://i', 'k1', ['pq_a', 'pq_b']),
-      jwksCacheKey('https://i', 'k1', ['pq_a"', 'pq_b']),
-      jwksCacheKey('https://ä.example', 'k1', []),
-      jwksCacheKey('https://a\u0308.example', 'k1', []),
-      jwksCacheKey('https://i', 'k1', ['\ud800']),
-      jwksCacheKey('https://i', 'k1', ['\udc00']),
+      jwksCacheKey('https://i:pq', []),
+      jwksCacheKey('https://i', ['pq']),
+      jwksCacheKey('https://i', ['pq_a,pq_b']),
+      jwksCacheKey('https://i', ['pq_a', 'pq_b']),
+      jwksCacheKey('https://i', ['pq_a"', 'pq_b']),
+      jwksCacheKey('https://ä.example', []),
+      jwksCacheKey('https://a\u0308.example', []),
+      jwksCacheKey('https://i', ['\ud800']),
+      jwksCacheKey('https://i', ['\udc00']),
     ])
 
     expect(new Set(keys).size).toBe(keys.length)
-    expect(await jwksCacheKey('https://例え.example', 'kid-🔑', ['pq_🔑'])).toBe(
-      `jwks:v2:${sha256('["https://例え.example","kid-🔑",["pq_🔑"]]')}`,
+    expect(await jwksCacheKey('https://例え.example', ['pq_🔑'])).toBe(
+      `jwks:v3:${sha256('["https://例え.example",["pq_🔑"]]')}`,
     )
   })
 
   it('keeps the key at 72 bytes for any issuer, kid or rotation count', async () => {
     const kids = Array.from({ length: 200 }, (_, i) => `pq_${'界'.repeat(40)}_${i}`)
     const keys = await Promise.all([
-      jwksCacheKey('https://i', 'k1', kids.slice(0, 1)),
-      jwksCacheKey('https://i', 'k1', kids),
-      jwksCacheKey(`https://${'界'.repeat(600)}.example`, '🔑'.repeat(300), kids),
+      jwksCacheKey('https://i', kids.slice(0, 1)),
+      jwksCacheKey('https://i', kids),
+      jwksCacheKey(`https://${'界'.repeat(600)}.example`, kids),
     ])
 
     for (const key of keys) expect(new TextEncoder().encode(key).byteLength).toBe(72)
