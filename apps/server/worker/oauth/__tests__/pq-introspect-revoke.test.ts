@@ -1,7 +1,8 @@
 // Online status of ML-DSA-65 client_credentials access tokens on a migrated SQLite D1: a token the
 // local /token route issues introspects active, its owner revokes it, and it then reads inactive.
 // The header only selects the lane; only an active or retiring PQ key verifies, the signed claims
-// must hold, and a verifier or denylist failure never reports a revocation that did not happen.
+// must hold, and a verifier or denylist failure is server_error, never a revocation or an inactive
+// status that did not happen.
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -425,7 +426,9 @@ describe('ML-DSA-65 access token introspection and revocation', () => {
     expect(res.status).toBe(500)
     await expect(res.json()).resolves.toMatchObject({ code: 'server_error' })
     expect(revocations()).toEqual([])
-    await expect(introspect(ACTIVE_A, token)).resolves.toEqual({ active: false })
+    const status = await post(ACTIVE_A, '/introspect', { token, client_id: 'cli_rs' })
+    expect(status.status).toBe(500)
+    await expect(status.json()).resolves.toEqual({ code: 'server_error' })
   })
 
   it('fails revocation closed when the denylist store fails', async () => {
@@ -442,7 +445,9 @@ describe('ML-DSA-65 access token introspection and revocation', () => {
 
     const res = await revoke(ACTIVE_A, token, 'cli_pq', env(failing))
     expect(res.status).toBe(500)
-    await expect(introspect(ACTIVE_A, token, env(failing))).resolves.toEqual({ active: false })
+    const status = await post(ACTIVE_A, '/introspect', { token, client_id: 'cli_rs' }, env(failing))
+    expect(status.status).toBe(500)
+    await expect(status.json()).resolves.toEqual({ code: 'server_error' })
     await expect(introspect(ACTIVE_A, token)).resolves.toMatchObject({ active: true })
   })
 

@@ -38,12 +38,22 @@ function isAccessTokenJwtTyp(typ: string | undefined): boolean {
   return typ === 'at+jwt' || typ === 'application/at+jwt'
 }
 
-// DPoP 绑定 token 的 cnf.jkt(RFC9449 6:introspection 须报 token_type=DPoP 并回显 cnf)。
-function cnfJktOf(payload: Record<string, unknown>): string | null {
+// Verified confirmation of a sender-constrained token: DPoP cnf.jkt (RFC 9449 6, token_type DPoP)
+// or mTLS cnf['x5t#S256'] (RFC 8705 3.2, token_type Bearer). undefined: unbound. null: a cnf that
+// is not exactly one of the bindings this issuer writes, which must not introspect as unbound.
+type Confirmation = { jkt: string } | { 'x5t#S256': string }
+
+function confirmationOf(payload: Record<string, unknown>): Confirmation | null | undefined {
+  if (!('cnf' in payload)) return undefined
   const cnf = payload.cnf
-  if (typeof cnf !== 'object' || cnf === null) return null
-  const jkt = (cnf as { jkt?: unknown }).jkt
-  return typeof jkt === 'string' ? jkt : null
+  if (typeof cnf !== 'object' || cnf === null || Array.isArray(cnf)) return null
+  const members = Object.entries(cnf)
+  if (members.length !== 1) return null
+  const [member, value] = members[0] as [string, unknown]
+  if (typeof value !== 'string' || value === '') return null
+  if (member === 'jkt') return { jkt: value }
+  if (member === 'x5t#S256') return { 'x5t#S256': value }
+  return null
 }
 
 app.post('/introspect', async (c) => {
@@ -87,6 +97,7 @@ app.post('/introspect', async (c) => {
   }
 
   // 默认先尝试 access token(JWT),失败再尝 refresh token。
+  // A verifier or denylist outage throws server_error here and never falls through to refresh.
   const atResult = await introspectAccessToken(db, ctx, input.token)
   if (atResult !== null) {
     return tokenJson(c, atResult)
@@ -118,41 +129,50 @@ async function verifyClassicalAccessToken(
 }
 
 // Access token 内省:header alg 只选 lane(ML-DSA-65 或 classical),各 lane 只信自己的 key,不互相回落。
-// 失败返回 null(调用方回落 refresh token 路径)。
+// null: not a valid, unrevoked access token of this Tenant (caller tries the refresh lane).
+// Throws server_error when the lane's key or native verifier, or the denylist, is unavailable:
+// reporting inactive or trying the refresh lane would hide the outage.
 async function introspectAccessToken(
   db: ReturnType<typeof createTenantDb>,
   ctx: import('@xid-kit/types').TenantContext,
   token: string,
 ): Promise<Record<string, unknown> | null> {
+  let payload: (JwtClaims & { jti: string }) | null
   try {
-    const payload = isMlDsaAccessToken(token)
+    payload = isMlDsaAccessToken(token)
       ? await verifyMlDsaAccessToken(ctx, token)
       : await verifyClassicalAccessToken(ctx, token)
-    if (!payload) return null
-    const revoked = await db.accessTokenRevocations.findOne(
+  } catch (cause) {
+    throw new AppError('server_error', { cause })
+  }
+  if (!payload) return null
+  const cnf = confirmationOf(payload)
+  if (cnf === null) return null
+  let revoked: unknown
+  try {
+    revoked = await db.accessTokenRevocations.findOne(
       eq(schema.accessTokenRevocations.jti, payload.jti),
     )
-    if (revoked) return null
-    const jkt = cnfJktOf(payload)
-    return {
-      active: true,
-      token_type: jkt ? 'DPoP' : 'Bearer',
-      iss: payload.iss,
-      sub: payload.sub,
-      aud: payload.aud,
-      exp: payload.exp,
-      iat: payload.iat,
-      jti: payload.jti,
-      scope: payload.scope,
-      client_id: payload.client_id,
-      ...(payload.sid ? { sid: payload.sid } : {}),
-      ...(jkt ? { cnf: { jkt } } : {}),
-      ...(payload.authorization_details
-        ? { authorization_details: payload.authorization_details }
-        : {}),
-    }
-  } catch {
-    return null
+  } catch (cause) {
+    throw new AppError('server_error', { cause })
+  }
+  if (revoked) return null
+  return {
+    active: true,
+    token_type: cnf && 'jkt' in cnf ? 'DPoP' : 'Bearer',
+    iss: payload.iss,
+    sub: payload.sub,
+    aud: payload.aud,
+    exp: payload.exp,
+    iat: payload.iat,
+    jti: payload.jti,
+    scope: payload.scope,
+    client_id: payload.client_id,
+    ...(payload.sid ? { sid: payload.sid } : {}),
+    ...(cnf ? { cnf } : {}),
+    ...(payload.authorization_details
+      ? { authorization_details: payload.authorization_details }
+      : {}),
   }
 }
 
