@@ -66,7 +66,11 @@ describe('handleXid', () => {
     }))
 
     const { handleXid } = await import('../server')
-    const handle = handleXid({ jwtKey: { n: 'stub' } })
+    const handle = handleXid({
+      issuer: 'https://xid.example',
+      audience: 'client_test',
+      jwtKey: { n: 'stub' },
+    })
 
     const event = {
       request: new Request('https://app.example.com/dashboard'),
@@ -94,7 +98,11 @@ describe('handleXid', () => {
     }))
 
     const { handleXid } = await import('../server')
-    const handle = handleXid({ jwtKey: { n: 'stub' } })
+    const handle = handleXid({
+      issuer: 'https://xid.example',
+      audience: 'client_test',
+      jwtKey: { n: 'stub' },
+    })
     const event = {
       request: new Request('https://app.example.com/dashboard'),
       url: new URL('https://app.example.com/dashboard'),
@@ -117,6 +125,8 @@ describe('handleXid', () => {
 
     const { handleXid } = await import('../server')
     const handle = handleXid({
+      issuer: 'https://xid.example',
+      audience: 'client_test',
       jwtKey: {},
       protectedRoutes: ['/dashboard'],
       signInUrl: '/sign-in',
@@ -144,6 +154,8 @@ describe('handleXid', () => {
 
     const { handleXid } = await import('../server')
     const handle = handleXid({
+      issuer: 'https://xid.example',
+      audience: 'client_test',
       jwtKey: {},
       protectedRoutes: ['/dashboard'],
       publicRoutes: ['/dashboard/public'],
@@ -169,7 +181,7 @@ describe('handleXid', () => {
     }))
 
     const { handleXid } = await import('../server')
-    const handle = handleXid({ jwtKey: {} })
+    const handle = handleXid({ issuer: 'https://xid.example', audience: 'client_test', jwtKey: {} })
 
     const event = {
       request: new Request('https://app.example.com/'),

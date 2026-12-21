@@ -64,7 +64,8 @@ function detectLocale(
 export type XidMiddlewareOptions = {
   // networkless 验签公钥（必填）。
   jwtKey: JwtKey
-  issuer?: string
+  issuer: string
+  audience: string
   authorizedParties?: readonly string[]
   // pathname 前缀；匹配且未登录则 302 到 signInUrl。
   protectedRoutes?: readonly string[]
@@ -89,6 +90,7 @@ export function xidMiddleware(options: XidMiddlewareOptions) {
   const {
     jwtKey,
     issuer,
+    audience,
     authorizedParties,
     protectedRoutes = [],
     signInUrl = '/sign-in',
@@ -107,7 +109,8 @@ export function xidMiddleware(options: XidMiddlewareOptions) {
     const webReq = toWebRequest(request)
     const requestState = await authenticateRequest(webReq, {
       jwtKey,
-      ...(issuer ? { issuer } : {}),
+      issuer,
+      audience,
       ...(authorizedParties ? { authorizedParties } : {}),
       ...(jwtCookieName ? { jwtCookieName } : {}),
       ...(sessionTokenExchange ? { sessionTokenExchange } : {}),

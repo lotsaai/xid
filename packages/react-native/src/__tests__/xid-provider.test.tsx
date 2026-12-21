@@ -8,6 +8,7 @@ import { saveTokenSet } from '../token-exchange'
 import { useAuth, useSession, useUser } from '../native-auth'
 import { XidProvider } from '../xid-provider'
 import { useXidRnContext } from '../xid-rn-context'
+import { makeMlDsaKey, mintToken } from '../../../core/src/__tests__/xid-jwt-fixture'
 
 function makeCache(): TokenCache & { store: Map<string, string> } {
   const store = new Map<string, string>()
@@ -23,7 +24,10 @@ function makeCache(): TokenCache & { store: Map<string, string> } {
   }
 }
 
-function makeWrapper(cache: TokenCache): ({ children }: { children: ReactNode }) => ReactNode {
+function makeWrapper(
+  cache: TokenCache,
+  fetcher?: typeof fetch,
+): ({ children }: { children: ReactNode }) => ReactNode {
   const browser: BrowserInterface = { openAuthSession: async () => ({ type: 'cancel' }) }
   return ({ children }) => (
     <XidProvider
@@ -32,6 +36,7 @@ function makeWrapper(cache: TokenCache): ({ children }: { children: ReactNode })
       issuer="https://xid.dev"
       clientId="client_test"
       redirectUri="myapp://auth/callback"
+      fetcher={fetcher}
     >
       {children}
     </XidProvider>
@@ -41,20 +46,27 @@ function makeWrapper(cache: TokenCache): ({ children }: { children: ReactNode })
 describe('XidProvider cold start recovery', () => {
   it('restores persisted session after provider remount', async () => {
     const cache = makeCache()
+    const key = await makeMlDsaKey('provider')
+    const claims = {
+      iss: 'https://xid.dev',
+      sub: 'user_persisted',
+      aud: 'client_test',
+      exp: Math.floor(Date.now() / 1000) + 3600,
+      iat: Math.floor(Date.now() / 1000),
+      sid: 'session_persisted',
+      email: 'persisted@example.com',
+    }
     await saveTokenSet(cache, {
       accessToken: 'at.persisted',
-      idToken: 'id.persisted',
+      idToken: await mintToken(key, claims, 'JWT'),
       expiresIn: 3600,
-      claims: {
-        iss: 'https://xid.dev',
-        sub: 'user_persisted',
-        aud: 'client_test',
-        exp: Math.floor(Date.now() / 1000) + 3600,
-        iat: Math.floor(Date.now() / 1000),
-        sid: 'session_persisted',
-        email: 'persisted@example.com',
-      },
+      claims,
     })
+    const fetcher: typeof fetch = async (input) =>
+      String(input).endsWith('/jwks')
+        ? Response.json({ keys: [key.publicJwk] })
+        : Response.json({ issuer: claims.iss, jwks_uri: `${claims.iss}/jwks` })
+    const wrapper = makeWrapper(cache, fetcher)
 
     const first = renderHook(
       () => ({
@@ -62,7 +74,7 @@ describe('XidProvider cold start recovery', () => {
         auth: useAuth(),
         user: useUser(),
       }),
-      { wrapper: makeWrapper(cache) },
+      { wrapper },
     )
     await waitFor(() => expect(first.result.current.context.isLoaded).toBe(true))
     expect(first.result.current.context.session?.accessToken).toBe('at.persisted')
@@ -77,9 +89,7 @@ describe('XidProvider cold start recovery', () => {
     })
     first.unmount()
 
-    const second = renderHook(() => ({ context: useXidRnContext(), auth: useAuth() }), {
-      wrapper: makeWrapper(cache),
-    })
+    const second = renderHook(() => ({ context: useXidRnContext(), auth: useAuth() }), { wrapper })
     await waitFor(() => expect(second.result.current.context.isLoaded).toBe(true))
     expect(second.result.current.context.session?.accessToken).toBe('at.persisted')
     expect(second.result.current.auth.isSignedIn).toBe(true)

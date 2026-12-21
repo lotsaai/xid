@@ -185,7 +185,10 @@ Use `@xid-kit/expo` for ready-made `createSecureStoreAdapter()` (`expo-secure-st
 
 `XidProvider` creates an `XidSessionManager` around the injected `TokenCache`. The provider restores
 that envelope on startup and updates all native hooks after sign-in or sign-out. ID token claims are
-stored only after signature, issuer, audience, time and authorization nonce validation. This public
+stored only after signature, issuer, audience, time and authorization nonce validation. Restore
+reverifies the signed ID token and matches the stored subject and session ID. Verification requires
+native Web Crypto ML-DSA-65 with RFC 9964 AKP JWK import. A runtime with PKCE support alone is not
+sufficient for sign-in. This public
 client does not implement DPoP, so `offline_access` is rejected and access-token expiry requires
 reauthorization. The historical `xid.refresh_token` key is delete-only migration cleanup; current
 code never reads or writes a refresh credential and never calls refresh or revoke endpoints. The web

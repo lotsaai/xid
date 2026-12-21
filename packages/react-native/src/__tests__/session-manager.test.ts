@@ -2,7 +2,33 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type { TokenCache } from '../token-cache'
 import { saveTokenSet, TOKEN_KEYS } from '../token-exchange'
-import { XidSessionManager } from '../session-manager'
+import { XidSessionManager as Manager } from '../session-manager'
+import { makeMlDsaKey, mintToken } from '../../../core/src/__tests__/xid-jwt-fixture'
+
+const issuer = 'https://session.xid.example'
+const clientId = 'client_native'
+const key = await makeMlDsaKey('native-session')
+const fetcher: typeof fetch = async (input) =>
+  String(input).endsWith('/jwks')
+    ? Response.json({ keys: [key.publicJwk] })
+    : Response.json({ issuer, jwks_uri: `${issuer}/jwks` })
+
+function sessionManager(options: { tokenCache: TokenCache }) {
+  return new Manager({ ...options, issuer, clientId, fetcher })
+}
+
+async function sessionTokens(accessToken: string) {
+  const iat = Math.floor(Date.now() / 1000)
+  const claims = {
+    iss: issuer,
+    aud: clientId,
+    sub: 'native_user',
+    sid: 'session',
+    iat,
+    exp: iat + 3600,
+  }
+  return { accessToken, idToken: await mintToken(key, claims, 'JWT'), expiresIn: 3600, claims }
+}
 
 function makeCache(): TokenCache & { store: Map<string, string> } {
   const store = new Map<string, string>()
@@ -37,18 +63,14 @@ function makeSharedCacheWrappers(): [TokenCache & { store: Map<string, string> }
 describe('XidSessionManager', () => {
   it('restores a fresh authorization-code session after restart', async () => {
     const cache = makeCache()
-    await saveTokenSet(cache, {
-      accessToken: 'at.persisted',
-      idToken: null,
-      expiresIn: 3600,
-    })
+    await saveTokenSet(cache, await sessionTokens('at.persisted'))
 
-    const firstManager = new XidSessionManager({ tokenCache: cache })
+    const firstManager = sessionManager({ tokenCache: cache })
     await expect(firstManager.restore()).resolves.toMatchObject({
       accessToken: 'at.persisted',
     })
 
-    const restartedManager = new XidSessionManager({ tokenCache: cache })
+    const restartedManager = sessionManager({ tokenCache: cache })
     await expect(restartedManager.getAccessToken()).resolves.toBe('at.persisted')
   })
 
@@ -66,7 +88,7 @@ describe('XidSessionManager', () => {
       vi.advanceTimersByTime(1_001)
       const fetchSpy = vi.spyOn(globalThis, 'fetch')
 
-      const manager = new XidSessionManager({ tokenCache: cache })
+      const manager = sessionManager({ tokenCache: cache })
 
       await expect(manager.restore()).resolves.toBeNull()
       expect(fetchSpy).not.toHaveBeenCalled()
@@ -86,7 +108,7 @@ describe('XidSessionManager', () => {
     })
     cache.store.set(TOKEN_KEYS.legacyRefreshToken, 'legacy-only')
     const fetchSpy = vi.spyOn(globalThis, 'fetch')
-    const manager = new XidSessionManager({ tokenCache: cache })
+    const manager = sessionManager({ tokenCache: cache })
 
     await expect(manager.signOut()).resolves.toBeUndefined()
 
@@ -107,13 +129,9 @@ describe('XidSessionManager', () => {
       await originalSave(key, value)
     }
 
-    const firstManager = new XidSessionManager({ tokenCache: firstCache })
-    const secondManager = new XidSessionManager({ tokenCache: secondCache })
-    const commit = firstManager.commitAuthorizationSession({
-      accessToken: 'at.new',
-      idToken: null,
-      expiresIn: 3600,
-    })
+    const firstManager = sessionManager({ tokenCache: firstCache })
+    const secondManager = sessionManager({ tokenCache: secondCache })
+    const commit = firstManager.commitAuthorizationSession(await sessionTokens('at.new'))
     const clear = secondManager.clear()
 
     releaseSessionWrite()

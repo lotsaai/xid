@@ -3,7 +3,7 @@ import { describe, it, expect } from 'vitest'
 
 import { getAuth, requireAuth } from '../server'
 import type { AuthObject } from '../types'
-import { makeEs256Key, mintAccessToken, mintExpiredToken } from './test-keys'
+import { makeMlDsaKey, mintAccessToken, mintExpiredToken } from './test-keys'
 
 function makeRequest(url: string, headers?: Record<string, string>): Request {
   return new Request(url, { headers })
@@ -11,13 +11,17 @@ function makeRequest(url: string, headers?: Record<string, string>): Request {
 
 describe('getAuth via Authorization: Bearer header', () => {
   it('returns authenticated AuthObject for valid token in Authorization header', async () => {
-    const key = await makeEs256Key('kid_auth_header')
+    const key = await makeMlDsaKey('kid_auth_header')
     const token = await mintAccessToken(key)
 
     const request = makeRequest('https://app.example.com/dashboard', {
       authorization: `Bearer ${token}`,
     })
-    const auth = await getAuth(request, { jwtKey: key.publicJwk })
+    const auth = await getAuth(request, {
+      issuer: 'https://test.xid.dev',
+      audience: 'client_test',
+      jwtKey: key.publicJwk,
+    })
 
     expect(auth.userId).toBe('user_test')
     expect(auth.sessionId).toBe('sess_test')
@@ -25,22 +29,30 @@ describe('getAuth via Authorization: Bearer header', () => {
   })
 
   it('returns unauthenticated when no Authorization header present', async () => {
-    const key = await makeEs256Key('kid_no_header')
+    const key = await makeMlDsaKey('kid_no_header')
     const request = makeRequest('https://app.example.com/dashboard')
-    const auth = await getAuth(request, { jwtKey: key.publicJwk })
+    const auth = await getAuth(request, {
+      issuer: 'https://test.xid.dev',
+      audience: 'client_test',
+      jwtKey: key.publicJwk,
+    })
 
     expect(auth.userId).toBeNull()
     expect(auth.sessionId).toBeNull()
   })
 
   it('returns unauthenticated for expired token in Authorization header', async () => {
-    const key = await makeEs256Key('kid_expired')
+    const key = await makeMlDsaKey('kid_expired')
     const expired = await mintExpiredToken(key)
 
     const request = makeRequest('https://app.example.com/dashboard', {
       authorization: `Bearer ${expired}`,
     })
-    const auth = await getAuth(request, { jwtKey: key.publicJwk })
+    const auth = await getAuth(request, {
+      issuer: 'https://test.xid.dev',
+      audience: 'client_test',
+      jwtKey: key.publicJwk,
+    })
 
     expect(auth.userId).toBeNull()
   })
@@ -48,13 +60,15 @@ describe('getAuth via Authorization: Bearer header', () => {
 
 describe('getAuth via application JWT cookie', () => {
   it('returns authenticated AuthObject for valid token in an explicitly named cookie', async () => {
-    const key = await makeEs256Key('kid_cookie')
+    const key = await makeMlDsaKey('kid_cookie')
     const token = await mintAccessToken(key)
 
     const request = makeRequest('https://app.example.com/dashboard', {
       cookie: `__Host-app.xid.jwt=${encodeURIComponent(token)}`,
     })
     const auth = await getAuth(request, {
+      issuer: 'https://test.xid.dev',
+      audience: 'client_test',
       jwtKey: key.publicJwk,
       jwtCookieName: '__Host-app.xid.jwt',
     })
@@ -63,13 +77,15 @@ describe('getAuth via application JWT cookie', () => {
   })
 
   it('returns unauthenticated for expired token in cookie', async () => {
-    const key = await makeEs256Key('kid_cookie_expired')
+    const key = await makeMlDsaKey('kid_cookie_expired')
     const expired = await mintExpiredToken(key)
 
     const request = makeRequest('https://app.example.com/dashboard', {
       cookie: `__Host-app.xid.jwt=${encodeURIComponent(expired)}`,
     })
     const auth = await getAuth(request, {
+      issuer: 'https://test.xid.dev',
+      audience: 'client_test',
       jwtKey: key.publicJwk,
       jwtCookieName: '__Host-app.xid.jwt',
     })
@@ -78,24 +94,30 @@ describe('getAuth via application JWT cookie', () => {
   })
 
   it('does not try to verify a Core opaque refresh cookie locally', async () => {
-    const key = await makeEs256Key('kid_opaque')
+    const key = await makeMlDsaKey('kid_opaque')
     const request = makeRequest('https://app.example.com/dashboard', {
       cookie: '__Host-xid.rt.sess_test=opaque-refresh',
     })
 
-    const auth = await getAuth(request, { jwtKey: key.publicJwk })
+    const auth = await getAuth(request, {
+      issuer: 'https://test.xid.dev',
+      audience: 'client_test',
+      jwtKey: key.publicJwk,
+    })
 
     expect(auth.userId).toBeNull()
   })
 
   it('exchanges a Core opaque cookie when the same-origin endpoint is configured', async () => {
-    const key = await makeEs256Key('kid_opaque_exchange')
+    const key = await makeMlDsaKey('kid_opaque_exchange')
     const token = await mintAccessToken(key)
     const request = makeRequest('https://app.example.com/dashboard', {
       cookie: '__Host-xid.rt.sess_test=opaque-refresh',
     })
 
     const auth = await getAuth(request, {
+      issuer: 'https://test.xid.dev',
+      audience: 'client_test',
       jwtKey: key.publicJwk,
       sessionTokenExchange: {
         endpoint: '/v1/sessions/token',
@@ -110,7 +132,7 @@ describe('getAuth via application JWT cookie', () => {
 
 describe('getAuth via sessionStorage fallback', () => {
   it('returns authenticated AuthObject when token found in sessionStorage', async () => {
-    const key = await makeEs256Key('kid_ss')
+    const key = await makeMlDsaKey('kid_ss')
     const token = await mintAccessToken(key)
 
     const mockSessionStorage = {
@@ -123,6 +145,8 @@ describe('getAuth via sessionStorage fallback', () => {
 
     const request = makeRequest('https://app.example.com/dashboard')
     const auth = await getAuth(request, {
+      issuer: 'https://test.xid.dev',
+      audience: 'client_test',
       jwtKey: key.publicJwk,
       sessionStorage: mockSessionStorage,
     })
@@ -131,7 +155,7 @@ describe('getAuth via sessionStorage fallback', () => {
   })
 
   it('returns unauthenticated when sessionStorage has no token', async () => {
-    const key = await makeEs256Key('kid_ss_empty')
+    const key = await makeMlDsaKey('kid_ss_empty')
     const mockSessionStorage = {
       async getSession(_cookie: string | null | undefined) {
         return {
@@ -142,6 +166,8 @@ describe('getAuth via sessionStorage fallback', () => {
 
     const request = makeRequest('https://app.example.com/dashboard')
     const auth = await getAuth(request, {
+      issuer: 'https://test.xid.dev',
+      audience: 'client_test',
       jwtKey: key.publicJwk,
       sessionStorage: mockSessionStorage,
     })
@@ -150,7 +176,7 @@ describe('getAuth via sessionStorage fallback', () => {
   })
 
   it('returns unauthenticated when sessionStorage token is expired', async () => {
-    const key = await makeEs256Key('kid_ss_exp')
+    const key = await makeMlDsaKey('kid_ss_exp')
     const expired = await mintExpiredToken(key)
 
     const mockSessionStorage = {
@@ -163,6 +189,8 @@ describe('getAuth via sessionStorage fallback', () => {
 
     const request = makeRequest('https://app.example.com/dashboard')
     const auth = await getAuth(request, {
+      issuer: 'https://test.xid.dev',
+      audience: 'client_test',
       jwtKey: key.publicJwk,
       sessionStorage: mockSessionStorage,
     })
@@ -173,7 +201,7 @@ describe('getAuth via sessionStorage fallback', () => {
 
 describe('getAuth extracts org claims from token', () => {
   it('populates orgId/orgRole/orgPermissions from token claims', async () => {
-    const key = await makeEs256Key('kid_org')
+    const key = await makeMlDsaKey('kid_org')
     const token = await mintAccessToken(key, {
       active_org_id: 'org_abc',
       org_role: 'admin',
@@ -183,7 +211,11 @@ describe('getAuth extracts org claims from token', () => {
     const request = makeRequest('https://app.example.com/dashboard', {
       authorization: `Bearer ${token}`,
     })
-    const auth = await getAuth(request, { jwtKey: key.publicJwk })
+    const auth = await getAuth(request, {
+      issuer: 'https://test.xid.dev',
+      audience: 'client_test',
+      jwtKey: key.publicJwk,
+    })
 
     expect(auth.orgId).toBe('org_abc')
     expect(auth.orgRole).toBe('admin')
@@ -191,13 +223,17 @@ describe('getAuth extracts org claims from token', () => {
   })
 
   it('returns undefined orgId when no active_org_id in claims', async () => {
-    const key = await makeEs256Key('kid_no_org')
+    const key = await makeMlDsaKey('kid_no_org')
     const token = await mintAccessToken(key)
 
     const request = makeRequest('https://app.example.com/dashboard', {
       authorization: `Bearer ${token}`,
     })
-    const auth = await getAuth(request, { jwtKey: key.publicJwk })
+    const auth = await getAuth(request, {
+      issuer: 'https://test.xid.dev',
+      audience: 'client_test',
+      jwtKey: key.publicJwk,
+    })
 
     expect(auth.orgId).toBeUndefined()
     expect(auth.orgRole).toBeUndefined()
@@ -207,24 +243,32 @@ describe('getAuth extracts org claims from token', () => {
 
 describe('requireAuth', () => {
   it('returns AuthObject for authenticated request', async () => {
-    const key = await makeEs256Key('kid_require')
+    const key = await makeMlDsaKey('kid_require')
     const token = await mintAccessToken(key)
 
     const request = makeRequest('https://app.example.com/dashboard', {
       authorization: `Bearer ${token}`,
     })
-    const auth = await requireAuth(request, { jwtKey: key.publicJwk })
+    const auth = await requireAuth(request, {
+      issuer: 'https://test.xid.dev',
+      audience: 'client_test',
+      jwtKey: key.publicJwk,
+    })
 
     expect(auth.userId).toBe('user_test')
   })
 
   it('throws Response redirect with 302 for unauthenticated request', async () => {
-    const key = await makeEs256Key('kid_require_unauth')
+    const key = await makeMlDsaKey('kid_require_unauth')
     const request = makeRequest('https://app.example.com/dashboard')
 
     let thrown: unknown
     try {
-      await requireAuth(request, { jwtKey: key.publicJwk })
+      await requireAuth(request, {
+        issuer: 'https://test.xid.dev',
+        audience: 'client_test',
+        jwtKey: key.publicJwk,
+      })
     } catch (err) {
       thrown = err
     }
@@ -236,12 +280,16 @@ describe('requireAuth', () => {
   })
 
   it('includes return_to in redirect URL by default', async () => {
-    const key = await makeEs256Key('kid_require_return')
+    const key = await makeMlDsaKey('kid_require_return')
     const request = makeRequest('https://app.example.com/protected/page')
 
     let thrown: unknown
     try {
-      await requireAuth(request, { jwtKey: key.publicJwk })
+      await requireAuth(request, {
+        issuer: 'https://test.xid.dev',
+        audience: 'client_test',
+        jwtKey: key.publicJwk,
+      })
     } catch (err) {
       thrown = err
     }
@@ -253,12 +301,16 @@ describe('requireAuth', () => {
   })
 
   it('redirects to custom path when specified', async () => {
-    const key = await makeEs256Key('kid_require_custom')
+    const key = await makeMlDsaKey('kid_require_custom')
     const request = makeRequest('https://app.example.com/dashboard')
 
     let thrown: unknown
     try {
-      await requireAuth(request, { jwtKey: key.publicJwk }, { redirectPath: '/sign-in' })
+      await requireAuth(
+        request,
+        { issuer: 'https://test.xid.dev', audience: 'client_test', jwtKey: key.publicJwk },
+        { redirectPath: '/sign-in' },
+      )
     } catch (err) {
       thrown = err
     }
@@ -268,12 +320,16 @@ describe('requireAuth', () => {
   })
 
   it('omits return_to when preserveReturnTo is false', async () => {
-    const key = await makeEs256Key('kid_no_return')
+    const key = await makeMlDsaKey('kid_no_return')
     const request = makeRequest('https://app.example.com/dashboard')
 
     let thrown: unknown
     try {
-      await requireAuth(request, { jwtKey: key.publicJwk }, { preserveReturnTo: false })
+      await requireAuth(
+        request,
+        { issuer: 'https://test.xid.dev', audience: 'client_test', jwtKey: key.publicJwk },
+        { preserveReturnTo: false },
+      )
     } catch (err) {
       thrown = err
     }
@@ -284,13 +340,17 @@ describe('requireAuth', () => {
   })
 
   it('AuthObject type guard: auth.userId is string after requireAuth', async () => {
-    const key = await makeEs256Key('kid_type_guard')
+    const key = await makeMlDsaKey('kid_type_guard')
     const token = await mintAccessToken(key)
 
     const request = makeRequest('https://app.example.com/dashboard', {
       authorization: `Bearer ${token}`,
     })
-    const auth: AuthObject = await requireAuth(request, { jwtKey: key.publicJwk })
+    const auth: AuthObject = await requireAuth(request, {
+      issuer: 'https://test.xid.dev',
+      audience: 'client_test',
+      jwtKey: key.publicJwk,
+    })
 
     const userId: string = auth.userId
     expect(typeof userId).toBe('string')

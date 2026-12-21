@@ -32,7 +32,8 @@ type AuthenticateRequestFn = (
   req: Request,
   opts: {
     jwtKey: unknown
-    issuer?: string
+    issuer: string
+    audience: string
     authorizedParties?: readonly string[]
     jwtCookieName?: string
     sessionTokenExchange?: {
@@ -46,7 +47,8 @@ type AuthenticateRequestFn = (
 export type HandleXidOptions = {
   // 同 @xid-kit/backend JwtKey；通常 JSON.parse(process.env.XID_JWT_KEY)
   jwtKey: unknown
-  issuer?: string
+  issuer: string
+  audience: string
   authorizedParties?: readonly string[]
   // 应用侧 short-lived JWT cookie，无库内默认名
   jwtCookieName?: string
@@ -92,6 +94,7 @@ export function handleXid(options: HandleXidOptions) {
   const {
     jwtKey,
     issuer,
+    audience,
     authorizedParties,
     jwtCookieName,
     sessionTokenExchange,
@@ -120,7 +123,8 @@ export function handleXid(options: HandleXidOptions) {
 
     const requestState = await authenticateRequest(cleanRequest, {
       jwtKey,
-      ...(issuer ? { issuer } : {}),
+      issuer,
+      audience,
       ...(authorizedParties ? { authorizedParties } : {}),
       ...(jwtCookieName ? { jwtCookieName } : {}),
       ...(sessionTokenExchange ? { sessionTokenExchange } : {}),

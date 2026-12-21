@@ -1,44 +1,31 @@
 import { describe, it, expect } from 'vitest'
 
-import { exportPublicJwk, signJwt } from '@xid-kit/crypto'
-import type { PublicJwk } from '@xid-kit/crypto'
+import {
+  makeMlDsaKey as makeKey,
+  mintToken as signFixture,
+  type TestKey,
+} from '../../../core/src/__tests__/xid-jwt-fixture'
 
 import { createXidServerMiddleware, getXidAuth } from '../server-middleware'
 import type { H3Event } from '../types'
 import { XID_AUTH_CONTEXT_KEY } from '../types'
 
-type TestKey = { kid: string; signingKey: CryptoKey; publicJwk: PublicJwk }
-
-async function makeKey(kid: string): Promise<TestKey> {
-  const pair = (await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, [
-    'sign',
-    'verify',
-  ])) as CryptoKeyPair
-  const publicJwk = await exportPublicJwk(pair.publicKey, kid, 'ES256')
-  return { kid, signingKey: pair.privateKey, publicJwk }
-}
-
 async function mintToken(key: TestKey, sub = 'user_nuxt'): Promise<string> {
   const nowSec = Math.floor(Date.now() / 1000)
-  return signJwt(
-    {
-      header: { alg: 'ES256', kid: key.kid, typ: 'at+jwt' },
-      payload: {
-        iss: 'https://acme.xid.dev',
-        sub,
-        aud: 'client_abc',
-        azp: 'client_abc',
-        sid: 'sess_nuxt',
-        exp: nowSec + 3600,
-        iat: nowSec - 5,
-        nbf: nowSec - 5,
-        jti: 'jti_nuxt',
-        scope: 'openid',
-        client_id: 'client_abc',
-      },
-    },
-    key.signingKey,
-  )
+  return signFixture(key, {
+    iss: 'https://acme.xid.dev',
+    sub,
+    aud: 'client_abc',
+    azp: 'client_abc',
+    sid: 'sess_nuxt',
+    exp: nowSec + 3600,
+    iat: nowSec - 5,
+    nbf: nowSec - 5,
+    jti: 'jti_nuxt',
+    scope: 'openid',
+    client_id: 'client_abc',
+    tenant_id: 'tenant_1',
+  })
 }
 
 function makeEvent(url: string, cookieHeader?: string, bearerToken?: string): H3Event {
@@ -64,7 +51,11 @@ function makeEvent(url: string, cookieHeader?: string, bearerToken?: string): H3
 describe('createXidServerMiddleware', () => {
   it('injects unauthenticated auth when no token present', async () => {
     const key = await makeKey('kid1')
-    const mw = createXidServerMiddleware({ jwtKey: key.publicJwk })
+    const mw = createXidServerMiddleware({
+      issuer: 'https://acme.xid.dev',
+      audience: 'client_abc',
+      jwtKey: key.publicJwk,
+    })
 
     const event = makeEvent('https://app.com/api/data')
     await mw(event)
@@ -78,6 +69,8 @@ describe('createXidServerMiddleware', () => {
     const key = await makeKey('kid2')
     const token = await mintToken(key)
     const mw = createXidServerMiddleware({
+      issuer: 'https://acme.xid.dev',
+      audience: 'client_abc',
       jwtKey: key.publicJwk,
       jwtCookieName: '__Host-app.xid.jwt',
     })
@@ -94,6 +87,8 @@ describe('createXidServerMiddleware', () => {
     const token = await mintToken(key, 'user_exchange')
     let exchangeUrl = ''
     const mw = createXidServerMiddleware({
+      issuer: 'https://acme.xid.dev',
+      audience: 'client_abc',
       jwtKey: key.publicJwk,
       sessionTokenExchange: {
         endpoint: '/v1/sessions/token',
@@ -117,6 +112,8 @@ describe('createXidServerMiddleware', () => {
     const token = await mintToken(key, 'user_relative_exchange')
     let exchangeUrl = ''
     const mw = createXidServerMiddleware({
+      issuer: 'https://acme.xid.dev',
+      audience: 'client_abc',
       jwtKey: key.publicJwk,
       requestOrigin: 'https://app.example.com',
       sessionTokenExchange: {
@@ -141,6 +138,8 @@ describe('createXidServerMiddleware', () => {
     const key = await makeKey('kid_relative_reject')
     const fetcher = async () => Response.json({ token: 'must-not-run' })
     const mw = createXidServerMiddleware({
+      issuer: 'https://acme.xid.dev',
+      audience: 'client_abc',
       jwtKey: key.publicJwk,
       sessionTokenExchange: {
         endpoint: '/v1/sessions/token',
@@ -156,6 +155,8 @@ describe('createXidServerMiddleware', () => {
     const key = await makeKey('kid_bad_origin')
     expect(() =>
       createXidServerMiddleware({
+        issuer: 'https://acme.xid.dev',
+        audience: 'client_abc',
         jwtKey: key.publicJwk,
         requestOrigin: 'https://app.example.com/base',
       }),
@@ -165,7 +166,11 @@ describe('createXidServerMiddleware', () => {
   it('injects authenticated auth when valid JWT is in Authorization header', async () => {
     const key = await makeKey('kid3')
     const token = await mintToken(key, 'user_header')
-    const mw = createXidServerMiddleware({ jwtKey: key.publicJwk })
+    const mw = createXidServerMiddleware({
+      issuer: 'https://acme.xid.dev',
+      audience: 'client_abc',
+      jwtKey: key.publicJwk,
+    })
 
     const event = makeEvent('https://app.com/api/data', undefined, token)
     await mw(event)
@@ -177,6 +182,8 @@ describe('createXidServerMiddleware', () => {
   it('returns 401 for unauthenticated access to a protected route', async () => {
     const key = await makeKey('kid4')
     const mw = createXidServerMiddleware({
+      issuer: 'https://acme.xid.dev',
+      audience: 'client_abc',
       jwtKey: key.publicJwk,
       protectedRoutes: ['/api/admin'],
     })
@@ -192,6 +199,8 @@ describe('createXidServerMiddleware', () => {
     const key = await makeKey('kid5')
     const token = await mintToken(key)
     const mw = createXidServerMiddleware({
+      issuer: 'https://acme.xid.dev',
+      audience: 'client_abc',
       jwtKey: key.publicJwk,
       jwtCookieName: '__Host-app.xid.jwt',
       protectedRoutes: ['/api/admin'],
@@ -206,6 +215,8 @@ describe('createXidServerMiddleware', () => {
   it('uses custom onUnauthenticated callback when provided', async () => {
     const key = await makeKey('kid6')
     const mw = createXidServerMiddleware({
+      issuer: 'https://acme.xid.dev',
+      audience: 'client_abc',
       jwtKey: key.publicJwk,
       protectedRoutes: ['/api/secret'],
       onUnauthenticated: () => ({ statusCode: 403, message: 'Forbidden' }),

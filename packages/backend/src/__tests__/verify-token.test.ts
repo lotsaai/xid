@@ -1,208 +1,142 @@
-import { describe, expect, it } from 'vitest'
-
-import { importJwkForVerify } from '@xid-kit/crypto'
-
+import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { makeMlDsaKey, mintToken, type TestKey } from '../../../core/src/__tests__/xid-jwt-fixture'
 import { AppError } from '../errors'
 import { verifyToken } from '../verify-token'
-import { makeEs256Key, mintToken, type TestKey } from './test-keys'
 
 const NOW = 1_700_000_000
 const ISSUER = 'https://acme.xid.dev'
-
-function basePayload(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    iss: ISSUER,
-    sub: 'user_123',
-    aud: 'client_abc',
-    azp: 'client_abc',
-    sid: 'sess_xyz',
-    exp: NOW + 60,
-    iat: NOW - 5,
-    nbf: NOW - 5,
-    jti: 'jti_1',
-    scope: 'openid',
-    client_id: 'client_abc',
-    ...overrides,
-  }
+const AUDIENCE = 'client_abc'
+const options = { issuer: ISSUER, audience: AUDIENCE, now: NOW }
+const claims = {
+  iss: ISSUER,
+  sub: 'user_123',
+  aud: AUDIENCE,
+  azp: AUDIENCE,
+  sid: 'sess_xyz',
+  exp: NOW + 60,
+  iat: NOW - 5,
+  nbf: NOW - 5,
+  jti: 'jti_1',
+  scope: 'openid',
+  client_id: AUDIENCE,
+  tenant_id: 'tenant_1',
 }
-
-async function setup(): Promise<TestKey> {
-  return makeEs256Key('kid_1')
-}
+let key: TestKey
+beforeAll(async () => {
+  key = await makeMlDsaKey('kid_1')
+})
 
 describe('verifyToken', () => {
-  it('verifies a valid ES256 token networkless and returns claims', async () => {
-    const key = await setup()
-    const token = await mintToken(key, basePayload())
+  it.each(['at+jwt', 'application/at+jwt'])(
+    'verifies native ML-DSA-65 %s across rotating keys',
+    async (typ) => {
+      const old = await makeMlDsaKey('old')
+      const token = await mintToken(key, claims, typ)
+      const result = await verifyToken(token, {
+        ...options,
+        jwtKey: { keys: [old.publicJwk, key.publicJwk] },
+        authorizedParties: [AUDIENCE],
+      })
+      expect(result).toEqual({ ok: true, value: claims })
+    },
+  )
 
-    const result = await verifyToken(token, { jwtKey: key.publicJwk, issuer: ISSUER, now: NOW })
+  it.each([
+    [{ exp: NOW - 120, iat: NOW - 180, nbf: NOW - 180 }, 'expired'],
+    [{ nbf: NOW + 600, exp: NOW + 660 }, 'not_yet_valid'],
+    [{ iat: NOW + 90, exp: NOW + 100 }, 'issued_in_future'],
+    [{ exp: undefined }, 'invalid_claims'],
+    [{ nbf: undefined }, 'invalid_claims'],
+    [{ iat: '1700000000' }, 'invalid_claims'],
+    [{ iss: 'https://foreign.example' }, 'issuer_mismatch'],
+    [{ aud: 'other_client' }, 'audience_mismatch'],
+    [{ aud: [AUDIENCE, 42] }, 'invalid_claims'],
+    [{ azp: 'rogue_client' }, 'azp_mismatch'],
+    [{ org_role: 'viewer' }, 'invalid_org_role'],
+    [{ sid: 1 }, 'invalid_claims'],
+    [{ sub: '' }, 'invalid_claims'],
+    [{ jti: '' }, 'invalid_claims'],
+    [{ tenant_id: undefined }, 'invalid_claims'],
+  ])('rejects signed claim overrides %j: %s', async (overrides, error) => {
+    const token = await mintToken(key, { ...claims, ...overrides })
+    expect(
+      await verifyToken(token, {
+        ...options,
+        jwtKey: key.publicJwk,
+        authorizedParties: [AUDIENCE],
+      }),
+    ).toEqual({ ok: false, error })
+  })
 
-    expect(result.ok).toBe(true)
-    if (result.ok) {
-      expect(result.value.sub).toBe('user_123')
-      expect(result.value.sid).toBe('sess_xyz')
+  it('requires configured issuer and audience, not the unverified token values', async () => {
+    const token = await mintToken(key, claims)
+    expect(await verifyToken(token, { ...options, jwtKey: key.publicJwk, issuer: '' })).toEqual({
+      ok: false,
+      error: 'issuer_mismatch',
+    })
+    expect(await verifyToken(token, { ...options, jwtKey: key.publicJwk, audience: '' })).toEqual({
+      ok: false,
+      error: 'audience_mismatch',
+    })
+  })
+
+  it('keeps the authorized-party allowlist', async () => {
+    expect(
+      await verifyToken(await mintToken(key, claims), {
+        ...options,
+        jwtKey: key.publicJwk,
+        authorizedParties: ['other'],
+      }),
+    ).toEqual({ ok: false, error: 'azp_mismatch' })
+  })
+
+  it('rejects type confusion, extra JWT headers, a bad signature, and a malformed token', async () => {
+    const foreign = await makeMlDsaKey(key.kid)
+    const tokens = [
+      [await mintToken(key, claims, 'JWT'), 'typ_mismatch'],
+      [await mintToken(key, claims, 'at+jwt', { jku: 'https://untrusted.example' }), 'malformed'],
+      [await mintToken(foreign, claims), 'bad_signature'],
+      ['not.a.jwt', 'malformed'],
+    ]
+    for (const [token, error] of tokens) {
+      expect(await verifyToken(token!, { ...options, jwtKey: key.publicJwk })).toEqual({
+        ok: false,
+        error,
+      })
     }
   })
 
-  it('rejects an expired token', async () => {
-    const key = await setup()
-    const token = await mintToken(key, basePayload({ exp: NOW - 120 }))
-
-    const result = await verifyToken(token, { jwtKey: key.publicJwk, now: NOW })
-
-    expect(result).toEqual({ ok: false, error: 'expired' })
-  })
-
-  it('rejects a not-yet-valid token', async () => {
-    const key = await setup()
-    const token = await mintToken(key, basePayload({ nbf: NOW + 600 }))
-
-    const result = await verifyToken(token, { jwtKey: key.publicJwk, now: NOW })
-
-    expect(result).toEqual({ ok: false, error: 'not_yet_valid' })
-  })
-
-  it('rejects a token signed by a different key (bad signature)', async () => {
-    const key = await setup()
-    const attacker = await makeEs256Key('kid_1')
-    const token = await mintToken(attacker, basePayload())
-
-    const result = await verifyToken(token, { jwtKey: key.publicJwk, now: NOW })
-
-    expect(result).toEqual({ ok: false, error: 'bad_signature' })
-  })
-
-  it('rejects on issuer mismatch when issuer is expected', async () => {
-    const key = await setup()
-    const token = await mintToken(key, basePayload({ iss: 'https://evil.xid.dev' }))
-
-    const result = await verifyToken(token, { jwtKey: key.publicJwk, issuer: ISSUER, now: NOW })
-
-    expect(result).toEqual({ ok: false, error: 'issuer_mismatch' })
-  })
-
-  it('rejects on audience mismatch when audience is expected', async () => {
-    const key = await setup()
-    const token = await mintToken(key, basePayload())
-
-    const result = await verifyToken(token, {
-      jwtKey: key.publicJwk,
-      audience: 'other_client',
-      now: NOW,
+  it('requires exact kid and a public key even when a CryptoKey is pinned', async () => {
+    const token = await mintToken(key, claims)
+    const jwtKey = { alg: 'ML-DSA-65', kid: key.kid, publicKey: key.publicKey } as const
+    expect((await verifyToken(token, { ...options, jwtKey })).ok).toBe(true)
+    expect(await verifyToken(token, { ...options, jwtKey: { ...jwtKey, kid: 'other' } })).toEqual({
+      ok: false,
+      error: 'unknown_kid',
     })
-
-    expect(result).toEqual({ ok: false, error: 'audience_mismatch' })
+    expect(
+      await verifyToken(token, { ...options, jwtKey: { ...jwtKey, publicKey: key.signingKey } }),
+    ).toEqual({ ok: false, error: 'invalid_key' })
+    expect(
+      await verifyToken(token, { ...options, jwtKey: { keys: [key.publicJwk, key.publicJwk] } }),
+    ).toEqual({ ok: false, error: 'invalid_key' })
   })
 
-  it('rejects when azp is not in authorizedParties', async () => {
-    const key = await setup()
-    const token = await mintToken(key, basePayload({ azp: 'rogue_client' }))
-
-    const result = await verifyToken(token, {
-      jwtKey: key.publicJwk,
-      authorizedParties: ['client_abc'],
-      now: NOW,
-    })
-
-    expect(result).toEqual({ ok: false, error: 'azp_mismatch' })
-  })
-
-  it('rejects a signed JWT with non access-token typ', async () => {
-    const key = await setup()
-    const token = await mintToken(key, basePayload(), 'JWT')
-
-    const result = await verifyToken(token, { jwtKey: key.publicJwk, now: NOW })
-
-    expect(result).toEqual({ ok: false, error: 'typ_mismatch' })
-  })
-
-  it('accepts the explicit application access-token typ', async () => {
-    const key = await setup()
-    const token = await mintToken(key, basePayload(), 'application/at+jwt')
-
-    const result = await verifyToken(token, { jwtKey: key.publicJwk, now: NOW })
-
-    expect(result.ok).toBe(true)
-  })
-
-  it('accepts when azp is in authorizedParties', async () => {
-    const key = await setup()
-    const token = await mintToken(key, basePayload({ azp: 'client_abc' }))
-
-    const result = await verifyToken(token, {
-      jwtKey: key.publicJwk,
-      authorizedParties: ['client_abc', 'client_def'],
-      now: NOW,
-    })
-
-    expect(result.ok).toBe(true)
-  })
-
-  it('rejects a signed access token with a Project role in org_role', async () => {
-    const key = await setup()
-    const token = await mintToken(key, basePayload({ org_role: 'viewer' }))
-
-    const result = await verifyToken(token, { jwtKey: key.publicJwk, now: NOW })
-
-    expect(result).toEqual({ ok: false, error: 'invalid_org_role' })
-  })
-
-  it('selects the correct public key by kid from a JWKS', async () => {
-    const key1 = await makeEs256Key('kid_1')
-    const key2 = await makeEs256Key('kid_2')
-    const token = await mintToken(key2, basePayload())
-
-    const result = await verifyToken(token, {
-      jwtKey: { keys: [key1.publicJwk, key2.publicJwk] },
-      now: NOW,
-    })
-
-    expect(result.ok).toBe(true)
-  })
-
-  it('rejects a malformed token', async () => {
-    const key = await setup()
-
-    const result = await verifyToken('not.a.jwt', { jwtKey: key.publicJwk, now: NOW })
-
-    expect(result).toEqual({ ok: false, error: 'malformed' })
-  })
-
-  it('throws AppError when jwtKey is missing', async () => {
-    const key = await setup()
-    const token = await mintToken(key, basePayload())
-
+  it('fails closed when trust material or native verification is unavailable', async () => {
+    const token = await mintToken(key, claims)
     await expect(
-      verifyToken(token, { jwtKey: undefined as unknown as never, now: NOW }),
+      verifyToken(token, { ...options, jwtKey: undefined as never }),
     ).rejects.toBeInstanceOf(AppError)
-  })
-
-  // 单钥 CryptoKey 无 kid 时仍须能验签带真实 kid 的 token(单钥集忽略 kid)。
-  it('verifies a token with a real kid against a single imported CryptoKey (kid ignored)', async () => {
-    const key = await makeEs256Key('kid_real')
-    const token = await mintToken(key, basePayload())
-    const publicKey = await importJwkForVerify(key.publicJwk)
-
-    const result = await verifyToken(token, {
-      jwtKey: { alg: 'ES256', publicKey },
-      issuer: ISSUER,
-      now: NOW,
-    })
-
-    expect(result.ok).toBe(true)
-    if (result.ok) {
-      expect(result.value.sub).toBe('user_123')
+    const nativeImport = vi
+      .spyOn(crypto.subtle, 'importKey')
+      .mockRejectedValue(new DOMException('unsupported runtime', 'NotSupportedError'))
+    try {
+      expect(await verifyToken(token, { ...options, jwtKey: key.publicJwk })).toEqual({
+        ok: false,
+        error: 'verifier_unavailable',
+      })
+    } finally {
+      nativeImport.mockRestore()
     }
-  })
-
-  it('rejects a token signed by a different key even with single imported CryptoKey', async () => {
-    const key = await makeEs256Key('kid_real')
-    const attacker = await makeEs256Key('kid_real')
-    const token = await mintToken(attacker, basePayload())
-    const publicKey = await importJwkForVerify(key.publicJwk)
-
-    const result = await verifyToken(token, { jwtKey: { alg: 'ES256', publicKey }, now: NOW })
-
-    expect(result).toEqual({ ok: false, error: 'bad_signature' })
   })
 })

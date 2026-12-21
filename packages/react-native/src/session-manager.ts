@@ -1,24 +1,38 @@
+import { verifyNativeIdToken, type VerifyNativeIdTokenInput } from './id-token'
 import type { TokenCache } from './token-cache'
 import { clearTokenSet, isSessionPending, readTokenSet, saveTokenSet } from './token-exchange'
 import type { StoredTokenSet, TokenSet } from './token-exchange'
 
 const sessionMutationTails = new Map<TokenCache | string, Promise<void>>()
 
-type SessionManagerOptions = {
+type SessionManagerOptions = Omit<VerifyNativeIdTokenInput, 'expectedNonce'> & {
   tokenCache: TokenCache
 }
 
 export class XidSessionManager {
   readonly #tokenCache: TokenCache
 
-  constructor(options: SessionManagerOptions) {
-    this.#tokenCache = options.tokenCache
+  readonly #trust: Omit<VerifyNativeIdTokenInput, 'expectedNonce'>
+
+  constructor({ tokenCache, ...trust }: SessionManagerOptions) {
+    this.#tokenCache = tokenCache
+    this.#trust = trust
   }
 
   async restore(): Promise<StoredTokenSet | null> {
     return this.#withExclusiveMutation(async () => {
       const stored = await readTokenSet(this.#tokenCache)
-      if (stored && stored.expiresAt > Date.now()) return stored
+      if (stored?.idToken && stored.expiresAt > Date.now()) {
+        try {
+          const claims = await verifyNativeIdToken(stored.idToken, this.#trust)
+          if (claims.sub === stored.claims?.sub && claims.sid === stored.claims.sid) {
+            return { ...stored, claims }
+          }
+        } catch {
+          await this.#clearUnsafe()
+          return null
+        }
+      }
       if (stored || (await isSessionPending(this.#tokenCache))) {
         await this.#clearUnsafe()
       }
@@ -32,7 +46,10 @@ export class XidSessionManager {
 
   async commitAuthorizationSession(tokens: TokenSet): Promise<StoredTokenSet> {
     return this.#withExclusiveMutation(async () => {
-      await saveTokenSet(this.#tokenCache, tokens)
+      if (!tokens.idToken)
+        throw new Error('[xid-kit/react-native] Authorization session requires an ID token.')
+      const claims = await verifyNativeIdToken(tokens.idToken, this.#trust)
+      await saveTokenSet(this.#tokenCache, { ...tokens, claims })
       const stored = await readTokenSet(this.#tokenCache)
       if (!stored) {
         throw new Error('[xid-kit/react-native] Unable to commit the authorization session.')

@@ -1,7 +1,21 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { authenticateRequest } from '../authenticate-request'
-import { makeEs256Key, mintToken, type TestKey } from './test-keys'
+import {
+  authenticateRequest as authenticate,
+  type AuthenticateRequestOptions,
+} from '../authenticate-request'
+import { makeMlDsaKey, mintToken, type TestKey } from './test-keys'
+
+function authenticateRequest(
+  request: Request,
+  options: Omit<AuthenticateRequestOptions, 'issuer' | 'audience'>,
+) {
+  return authenticate(request, {
+    issuer: 'https://acme.xid.dev',
+    audience: 'client_abc',
+    ...options,
+  })
+}
 
 const NOW = 1_700_000_000
 
@@ -18,13 +32,28 @@ function payload(overrides: Record<string, unknown> = {}): Record<string, unknow
     jti: 'jti_1',
     scope: 'openid',
     client_id: 'client_abc',
+    tenant_id: 'tenant_1',
     ...overrides,
   }
 }
 
 describe('authenticateRequest', () => {
+  it.each([{ jkt: 'dpop' }, { 'x5t#S256': 'mtls' }, null])(
+    'rejects a bound access token without checking the sender proof: %j',
+    async (cnf) => {
+      const key = await makeMlDsaKey('sender-bound')
+      const token = await mintToken(key, payload({ cnf }))
+      const request = new Request('https://app.example.com', {
+        headers: { authorization: `Bearer ${token}` },
+      })
+      expect(await authenticateRequest(request, { jwtKey: key.publicJwk, now: NOW })).toEqual({
+        isSignedIn: false,
+        reason: 'sender_proof_required',
+      })
+    },
+  )
   it('authenticates from Authorization Bearer header', async () => {
-    const key: TestKey = await makeEs256Key('kid_1')
+    const key: TestKey = await makeMlDsaKey('kid_1')
     const token = await mintToken(key, payload())
     const request = new Request('https://app.example.com/api', {
       headers: { authorization: `Bearer ${token}` },
@@ -40,7 +69,7 @@ describe('authenticateRequest', () => {
   })
 
   it('does not treat the legacy __session cookie as a JWT by default', async () => {
-    const key = await makeEs256Key('kid_1')
+    const key = await makeMlDsaKey('kid_1')
     const token = await mintToken(key, payload())
     const request = new Request('https://app.example.com/api', {
       headers: { cookie: `__session=${token}; other=1` },
@@ -52,7 +81,7 @@ describe('authenticateRequest', () => {
   })
 
   it('honors an explicitly configured application JWT cookie', async () => {
-    const key = await makeEs256Key('kid_1')
+    const key = await makeMlDsaKey('kid_1')
     const token = await mintToken(key, payload())
     const request = new Request('https://app.example.com/api', {
       headers: { cookie: `__Host-app.xid.jwt=${token}` },
@@ -68,8 +97,8 @@ describe('authenticateRequest', () => {
   })
 
   it('prefers the Authorization header over the application JWT cookie', async () => {
-    const headerKey = await makeEs256Key('kid_header')
-    const cookieKey = await makeEs256Key('kid_cookie')
+    const headerKey = await makeMlDsaKey('kid_header')
+    const cookieKey = await makeMlDsaKey('kid_cookie')
     const headerToken = await mintToken(headerKey, payload({ sub: 'header_user' }))
     const cookieToken = await mintToken(cookieKey, payload({ sub: 'cookie_user' }))
     const request = new Request('https://app.example.com/api', {
@@ -92,7 +121,7 @@ describe('authenticateRequest', () => {
   })
 
   it('exchanges an opaque Core cookie at an exact same-origin endpoint before verifying', async () => {
-    const key = await makeEs256Key('kid_exchange')
+    const key = await makeMlDsaKey('kid_exchange')
     const token = await mintToken(key, payload({ sub: 'exchanged_user' }))
     const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       expect(String(input)).toBe('https://app.example.com/v1/sessions/token')
@@ -127,7 +156,7 @@ describe('authenticateRequest', () => {
   })
 
   it('never sends Core cookies to a cross-origin exchange endpoint', async () => {
-    const key = await makeEs256Key('kid_exchange_origin')
+    const key = await makeMlDsaKey('kid_exchange_origin')
     const fetcher = vi.fn()
     const request = new Request('https://app.example.com/api', {
       headers: { cookie: '__Host-xid.rt.sess_xyz=opaque-refresh' },
@@ -154,7 +183,7 @@ describe('authenticateRequest', () => {
   ])(
     'never sends Core cookies to an invalid same-origin exchange endpoint: %s',
     async (endpoint) => {
-      const key = await makeEs256Key('kid_exchange_endpoint')
+      const key = await makeMlDsaKey('kid_exchange_endpoint')
       const fetcher = vi.fn()
       const request = new Request('https://app.example.com/api', {
         headers: { cookie: '__Host-xid.rt.sess_xyz=opaque-refresh' },
@@ -175,7 +204,7 @@ describe('authenticateRequest', () => {
   )
 
   it('returns session_rejected when Core rejects the opaque session', async () => {
-    const key = await makeEs256Key('kid_exchange_rejected')
+    const key = await makeMlDsaKey('kid_exchange_rejected')
     const request = new Request('https://app.example.com/api', {
       headers: { cookie: '__Host-xid.rt.sess_xyz=opaque-refresh' },
     })
@@ -192,7 +221,7 @@ describe('authenticateRequest', () => {
   })
 
   it('fails closed when Core returns a malformed session-token response', async () => {
-    const key = await makeEs256Key('kid_exchange_invalid')
+    const key = await makeMlDsaKey('kid_exchange_invalid')
     const request = new Request('https://app.example.com/api', {
       headers: { cookie: '__Host-xid.rt.sess_xyz=opaque-refresh' },
     })
@@ -209,7 +238,7 @@ describe('authenticateRequest', () => {
   })
 
   it('fails closed when Core returns extra session-token response fields', async () => {
-    const key = await makeEs256Key('kid_exchange_extra_field')
+    const key = await makeMlDsaKey('kid_exchange_extra_field')
     const request = new Request('https://app.example.com/api', {
       headers: { cookie: '__Host-xid.rt.sess_xyz=opaque-refresh' },
     })
@@ -228,7 +257,7 @@ describe('authenticateRequest', () => {
   })
 
   it('fails closed when Core returns a whitespace-only session token', async () => {
-    const key = await makeEs256Key('kid_exchange_empty_token')
+    const key = await makeMlDsaKey('kid_exchange_empty_token')
     const request = new Request('https://app.example.com/api', {
       headers: { cookie: '__Host-xid.rt.sess_xyz=opaque-refresh' },
     })
@@ -245,7 +274,7 @@ describe('authenticateRequest', () => {
   })
 
   it('returns no_token when neither header nor cookie carries a token', async () => {
-    const key = await makeEs256Key('kid_1')
+    const key = await makeMlDsaKey('kid_1')
     const request = new Request('https://app.example.com/api')
 
     const state = await authenticateRequest(request, { jwtKey: key.publicJwk, now: NOW })
@@ -254,8 +283,8 @@ describe('authenticateRequest', () => {
   })
 
   it('returns the verification failure reason for an expired token', async () => {
-    const key = await makeEs256Key('kid_1')
-    const token = await mintToken(key, payload({ exp: NOW - 120 }))
+    const key = await makeMlDsaKey('kid_1')
+    const token = await mintToken(key, payload({ iat: NOW - 180, nbf: NOW - 180, exp: NOW - 120 }))
     const request = new Request('https://app.example.com/api', {
       headers: { authorization: `Bearer ${token}` },
     })
@@ -266,7 +295,7 @@ describe('authenticateRequest', () => {
   })
 
   it('ignores a non-Bearer Authorization scheme', async () => {
-    const key = await makeEs256Key('kid_1')
+    const key = await makeMlDsaKey('kid_1')
     const request = new Request('https://app.example.com/api', {
       headers: { authorization: 'Basic dXNlcjpwYXNz' },
     })

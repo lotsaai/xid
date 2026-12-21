@@ -15,8 +15,8 @@ const BEARER_PREFIX = 'Bearer '
 
 export type AuthenticateRequestOptions = {
   jwtKey: JwtKey
-  issuer?: string
-  audience?: string
+  issuer: string
+  audience: string
   authorizedParties?: readonly string[]
   clockToleranceSec?: number
   now?: number
@@ -35,7 +35,7 @@ export type SignedInState = {
 
 export type SignedOutState = {
   isSignedIn: false
-  reason: 'no_token' | SessionTokenExchangeError | VerifyTokenError
+  reason: 'no_token' | 'sender_proof_required' | SessionTokenExchangeError | VerifyTokenError
 }
 
 export type RequestState = SignedInState | SignedOutState
@@ -102,6 +102,7 @@ export async function authenticateRequest(
   }
 
   const claims = result.value
+  if (claims.cnf !== undefined) return { isSignedIn: false, reason: 'sender_proof_required' }
   return {
     isSignedIn: true,
     userId: claims.sub,

@@ -22,7 +22,8 @@ const UNAUTHENTICATED: AuthResult = {
 
 export type XidServerMiddlewareOptions = {
   jwtKey: JwtKey
-  issuer?: string
+  issuer: string
+  audience: string
   authorizedParties?: readonly string[]
   // 应用侧 short-lived JWT cookie 名；无默认值，须显式配置。
   jwtCookieName?: string
@@ -107,6 +108,7 @@ export function createXidServerMiddleware(options: XidServerMiddlewareOptions) {
   const {
     jwtKey,
     issuer,
+    audience,
     authorizedParties,
     jwtCookieName,
     sessionTokenExchange,
@@ -120,7 +122,8 @@ export function createXidServerMiddleware(options: XidServerMiddlewareOptions) {
     const webReq = toWebRequest(event, trustedOrigin, sessionTokenExchange !== undefined)
     const requestState = await authenticateRequest(webReq, {
       jwtKey,
-      ...(issuer ? { issuer } : {}),
+      issuer,
+      audience,
       ...(authorizedParties ? { authorizedParties } : {}),
       ...(jwtCookieName ? { jwtCookieName } : {}),
       ...(sessionTokenExchange ? { sessionTokenExchange } : {}),

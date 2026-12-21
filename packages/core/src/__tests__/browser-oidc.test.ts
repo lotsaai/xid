@@ -1,9 +1,9 @@
-import { exportPublicJwk, signJwt, type PublicJwk } from '@xid-kit/crypto'
 import { computeS256Challenge } from '@xid-kit/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { XidClient } from '../client'
 import type { XidTokenCache } from '../types'
+import { makeMlDsaKey, mintClassicalToken, mintToken } from './xid-jwt-fixture'
 
 const NOW_SECONDS = 1_900_000_000
 let fixtureSequence = 0
@@ -35,7 +35,12 @@ type FetchCall = {
 }
 
 async function oidcFixture(
-  input: { refreshToken?: string; tokenNonce?: string; userInfoOrgRole?: unknown } = {},
+  input: {
+    refreshToken?: string
+    tokenNonce?: string
+    userInfoOrgRole?: unknown
+    alg?: 'ES256' | 'ES384'
+  } = {},
 ) {
   fixtureSequence += 1
   const issuer = `https://tenant-${fixtureSequence}.example`
@@ -43,12 +48,9 @@ async function oidcFixture(
   const redirectUri = 'https://app.example/callback?tenant=one'
   const cache = new MemoryCache(`fixture-${fixtureSequence}`)
   const calls: FetchCall[] = []
-  const pair = (await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, [
-    'sign',
-    'verify',
-  ])) as CryptoKeyPair
-  const publicJwk: PublicJwk = await exportPublicJwk(pair.publicKey, 'kid-browser', 'ES256')
+  const key = await makeMlDsaKey('kid-browser')
   let idToken = ''
+  let classicalJwk: unknown
 
   const fetcher = (async (request: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = new URL(typeof request === 'string' ? request : request.toString())
@@ -61,7 +63,11 @@ async function oidcFixture(
         ...(input.refreshToken ? { refresh_token: input.refreshToken } : {}),
       })
     }
-    if (url.pathname === '/jwks') return Response.json({ keys: [publicJwk] })
+    if (url.pathname === '/.well-known/openid-configuration') {
+      return Response.json({ issuer, jwks_uri: `${issuer}/jwks` })
+    }
+    if (url.pathname === '/jwks')
+      return Response.json({ keys: classicalJwk ? [classicalJwk, key.publicJwk] : [key.publicJwk] })
     if (url.pathname === '/userinfo') {
       return Response.json({
         sub: 'user_1',
@@ -98,21 +104,22 @@ async function oidcFixture(
     client,
     fetcher,
     async setIdToken(nonce: string) {
-      idToken = await signJwt(
-        {
-          header: { alg: 'ES256', kid: 'kid-browser' },
-          payload: {
-            iss: issuer,
-            sub: 'user_1',
-            aud: clientId,
-            exp: NOW_SECONDS + 300,
-            iat: NOW_SECONDS,
-            nonce: input.tokenNonce ?? nonce,
-            sid: 'session_1',
-          },
-        },
-        pair.privateKey,
-      )
+      const claims = {
+        iss: issuer,
+        sub: 'user_1',
+        aud: clientId,
+        exp: NOW_SECONDS + 300,
+        iat: NOW_SECONDS,
+        nonce: input.tokenNonce ?? nonce,
+        sid: 'session_1',
+      }
+      if (input.alg) {
+        const signed = await mintClassicalToken(input.alg, claims, 'JWT')
+        classicalJwk = signed.publicJwk
+        idToken = signed.token
+      } else {
+        idToken = await mintToken(key, claims, 'JWT')
+      }
     },
   }
 }
@@ -177,6 +184,22 @@ afterEach(() => {
 })
 
 describe('XidClient OIDC browser mode', () => {
+  it.each(['ES256', 'ES384'] as const)(
+    'does not establish a session with a genuine %s ID token',
+    async (alg) => {
+      const fixture = await oidcFixture({ alg })
+      const result = await fixture.client.createAuthorizationUrl()
+      if (!result.ok) throw new Error('Expected an authorization URL')
+      const authorization = new URL(result.value)
+      await fixture.setIdToken(authorization.searchParams.get('nonce') ?? '')
+      const callback = await fixture.client.handleRedirectCallback(
+        successfulCallback(fixture.redirectUri, authorization),
+      )
+      expect(callback).toMatchObject({ ok: false, error: { code: 'invalid_grant' } })
+      expect(fixture.calls.map(({ url }) => url.pathname)).toEqual(['/token'])
+      expect(fixture.cache.values.has('oidc.session.v1')).toBe(false)
+    },
+  )
   it('runs authorization code plus PKCE and restores a verified session', async () => {
     const fixture = await oidcFixture()
     const authorization = await fixture.client.createAuthorizationUrl({

@@ -1,7 +1,7 @@
 // Astro 适配层公共契约;Auth 形状对标 @xid-kit/nextjs AuthResult。
 
 import type { AccessTokenClaims, OrganizationMembershipRole } from '@xid-kit/types'
-import type { JwtKey, SessionTokenExchangeOptions } from '@xid-kit/backend'
+import type { JwtKey, SessionTokenExchangeOptions, XidPublicJwk } from '@xid-kit/backend'
 import type { OidcXidClientOptions, SameOriginXidClientOptions } from '@xid-kit/core'
 
 export const XID_AUTH_LOCALS_KEY = 'xidAuth' as const
@@ -29,7 +29,8 @@ export type AuthResult = AuthObject | UnauthenticatedAuthObject
 
 export type XidMiddlewareOptions = {
   jwtKey: JwtKey
-  issuer?: string
+  issuer: string
+  audience: string
   authorizedParties?: readonly string[]
   // 应用自有 short-lived JWT cookie,无默认值。
   jwtCookieName?: string
@@ -41,7 +42,7 @@ export type XidMiddlewareOptions = {
 }
 
 // integration 配置在构建期序列化进 middleware bundle;CryptoKey/fetcher/AbortSignal 不能跨边界。
-export type SerializableJwtKey = Exclude<JwtKey, { readonly publicKey: CryptoKey }>
+export type SerializableJwtKey = XidPublicJwk | { readonly keys: readonly XidPublicJwk[] }
 export type XidIntegrationSessionTokenExchangeOptions = Pick<
   SessionTokenExchangeOptions,
   'endpoint'
@@ -56,6 +57,7 @@ export type XidIntegrationOptions = {
   browser?: XidIntegrationBrowserOptions
   jwtKey?: SerializableJwtKey
   issuer?: string
+  audience?: string
   authorizedParties?: readonly string[]
   jwtCookieName?: string
   sessionTokenExchange?: XidIntegrationSessionTokenExchangeOptions

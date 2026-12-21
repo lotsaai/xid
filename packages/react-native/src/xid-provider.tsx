@@ -29,7 +29,10 @@ export function XidProvider({
   fetcher = fetch,
   children,
 }: XidProviderProps): ReactNode {
-  const manager = useMemo(() => new XidSessionManager({ tokenCache }), [tokenCache])
+  const manager = useMemo(
+    () => new XidSessionManager({ tokenCache, issuer, clientId, fetcher }),
+    [tokenCache, issuer, clientId, fetcher],
+  )
   const [session, setSession] = useState<StoredTokenSet | null>(null)
   const [isLoaded, setIsLoaded] = useState(false)
 

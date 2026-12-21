@@ -60,6 +60,7 @@ export function createXidMiddleware(options: XidMiddlewareOptions): AstroMiddlew
   const {
     jwtKey,
     issuer,
+    audience,
     authorizedParties,
     jwtCookieName,
     sessionTokenExchange,
@@ -74,7 +75,8 @@ export function createXidMiddleware(options: XidMiddlewareOptions): AstroMiddlew
   ): Promise<Response> {
     const requestState = await authenticateRequest(context.request, {
       jwtKey,
-      ...(issuer ? { issuer } : {}),
+      issuer,
+      audience,
       ...(authorizedParties ? { authorizedParties } : {}),
       ...(jwtCookieName ? { jwtCookieName } : {}),
       ...(sessionTokenExchange ? { sessionTokenExchange } : {}),

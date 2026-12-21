@@ -40,18 +40,17 @@ const SIGNED_OUT_STATE = {
 
 // 满足 JwtKey 结构即可,mock 路径不会真正验签。
 const mockJwtKey: JwtKey = {
-  kty: 'EC',
-  crv: 'P-256',
-  x: 'mock-x',
-  y: 'mock-y',
+  kty: 'AKP',
+  pub: 'mock-pub',
   kid: 'kid_test',
   use: 'sig',
-  alg: 'ES256',
+  alg: 'ML-DSA-65',
 }
 
 const MIDDLEWARE_OPTIONS: XidMiddlewareOptions = {
   jwtKey: mockJwtKey,
   issuer: 'https://test.xid.dev',
+  audience: 'client_test',
 }
 
 function makeContext(pathname: string, token?: string) {
@@ -242,6 +241,7 @@ describe('createXidMiddleware - passes options to authenticateRequest', () => {
     const opts: XidMiddlewareOptions = {
       jwtKey: customKey,
       issuer: 'https://custom.xid.dev',
+      audience: 'api_custom',
       authorizedParties: ['app_abc'],
       jwtCookieName: '__Host-app.xid.jwt',
       sessionTokenExchange,
@@ -255,6 +255,7 @@ describe('createXidMiddleware - passes options to authenticateRequest', () => {
       expect.objectContaining({
         jwtKey: customKey,
         issuer: 'https://custom.xid.dev',
+        audience: 'api_custom',
         authorizedParties: ['app_abc'],
         jwtCookieName: '__Host-app.xid.jwt',
         sessionTokenExchange,
@@ -265,7 +266,7 @@ describe('createXidMiddleware - passes options to authenticateRequest', () => {
   it('omits optional fields from authenticateRequest call when not provided', async () => {
     ;(authenticateRequest as MockedAuthReq).mockResolvedValue(SIGNED_OUT_STATE)
 
-    const handler = createXidMiddleware({ jwtKey: mockJwtKey })
+    const handler = createXidMiddleware(MIDDLEWARE_OPTIONS)
     const ctx = makeContext('/')
     await handler(ctx, mockNext)
 
@@ -274,7 +275,8 @@ describe('createXidMiddleware - passes options to authenticateRequest', () => {
       unknown
     >
     expect(callArgs['jwtKey']).toBe(mockJwtKey)
-    expect(Object.keys(callArgs)).not.toContain('issuer')
+    expect(callArgs['issuer']).toBe(MIDDLEWARE_OPTIONS.issuer)
+    expect(callArgs['audience']).toBe(MIDDLEWARE_OPTIONS.audience)
     expect(Object.keys(callArgs)).not.toContain('authorizedParties')
     expect(Object.keys(callArgs)).not.toContain('jwtCookieName')
     expect(Object.keys(callArgs)).not.toContain('sessionTokenExchange')

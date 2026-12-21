@@ -1,20 +1,7 @@
-import {
-  importJwkForVerify,
-  verifyJwt,
-  type JwtClaims,
-  type PublicJwk,
-  type VerifyKeySet,
-} from '@xid-kit/crypto'
+import { verifyXidJwt, XidJwksCache, xidIssuerOrigin } from '@xid-kit/core'
+import type { JwtClaims } from '@xid-kit/crypto'
 
-const JWKS_CACHE_TTL_MILLISECONDS = 3_600_000
-const SIGNING_ALGORITHMS = new Set(['ES256', 'RS256', 'PS256'])
-
-type CachedKeySet = {
-  expiresAt: number
-  keySet: VerifyKeySet
-}
-
-const keySetCache = new Map<string, CachedKeySet>()
+const caches = new WeakMap<typeof fetch, { issuer: string; jwks: XidJwksCache }>()
 
 export type NativeIdTokenClaims = JwtClaims & {
   iss: string
@@ -46,113 +33,39 @@ export type VerifyNativeIdTokenInput = {
   fetcher?: typeof fetch
 }
 
-// 不用尾斜杠正则：CodeQL 会将 `/\/+$/` 标为多项式 ReDoS（长串 `/` 时）。
-function stripTrailingSlashes(value: string): string {
-  let end = value.length
-  while (end > 0 && value.charCodeAt(end - 1) === 47 /* '/' */) {
-    end -= 1
-  }
-  return end === value.length ? value : value.slice(0, end)
-}
-
 export async function verifyNativeIdToken(
   idToken: string,
   input: VerifyNativeIdTokenInput,
 ): Promise<NativeIdTokenClaims> {
-  const issuer = stripTrailingSlashes(input.issuer)
-  const jwksUri = new URL('/jwks', `${issuer}/`).toString()
-  let keySet = await loadKeySet(jwksUri, input.fetcher ?? fetch, false)
-  let result = await verifyJwt(idToken, keySet, {
-    expectedIssuer: issuer,
-    expectedAudience: input.clientId,
-  })
-  if (!result.ok && result.error.reason === 'unknown_kid') {
-    keySet = await loadKeySet(jwksUri, input.fetcher ?? fetch, true)
-    result = await verifyJwt(idToken, keySet, {
-      expectedIssuer: issuer,
-      expectedAudience: input.clientId,
-    })
+  const issuer = xidIssuerOrigin(input.issuer)
+  const fetcher = input.fetcher ?? fetch
+  let cache = caches.get(fetcher)
+  if (cache?.issuer !== issuer) {
+    cache = { issuer, jwks: new XidJwksCache({ issuer, fetchFn: fetcher }) }
+    caches.set(fetcher, cache)
   }
+  const { jwks } = cache
+  const result = await verifyXidJwt(idToken, (kid) => jwks.getKeys(undefined, kid), {
+    kind: 'id',
+    issuer,
+    audience: input.clientId,
+  })
   if (!result.ok) {
-    throw new Error(`[xid-kit/react-native] ID token verification failed: ${result.error.reason}`)
+    throw new Error(`[xid-kit/react-native] ID token verification failed: ${result.error}`)
   }
 
-  const claims = result.value.payload
+  const claims = result.value
   if (
-    typeof claims.iss !== 'string' ||
-    typeof claims.sub !== 'string' ||
-    claims.sub.length === 0 ||
-    (typeof claims.aud !== 'string' && !Array.isArray(claims.aud)) ||
-    typeof claims.exp !== 'number' ||
-    typeof claims.iat !== 'number'
+    (claims.nonce !== undefined && typeof claims.nonce !== 'string') ||
+    (input.expectedNonce !== undefined && claims.nonce !== input.expectedNonce)
   ) {
-    throw new Error('[xid-kit/react-native] ID token is missing required OIDC claims.')
-  }
-  if (input.expectedNonce !== undefined && claims.nonce !== input.expectedNonce) {
     throw new Error('[xid-kit/react-native] ID token nonce mismatch.')
   }
-  if (Array.isArray(claims.aud) && claims.aud.length > 1 && claims.azp !== input.clientId) {
+  if (
+    (Array.isArray(claims.aud) && claims.aud.length > 1 && claims.azp !== input.clientId) ||
+    (claims.azp !== undefined && claims.azp !== input.clientId)
+  ) {
     throw new Error('[xid-kit/react-native] ID token azp mismatch.')
   }
-
   return claims as NativeIdTokenClaims
-}
-
-async function loadKeySet(
-  jwksUri: string,
-  fetcher: typeof fetch,
-  forceRefresh: boolean,
-): Promise<VerifyKeySet> {
-  const cached = keySetCache.get(jwksUri)
-  if (!forceRefresh && cached && cached.expiresAt > Date.now()) {
-    return cached.keySet
-  }
-
-  const response = await fetcher(jwksUri, {
-    method: 'GET',
-    headers: { Accept: 'application/json' },
-  })
-  if (!response.ok) {
-    throw new Error(`[xid-kit/react-native] JWKS fetch failed (${response.status}).`)
-  }
-  const document = (await response.json()) as { keys?: unknown }
-  if (!Array.isArray(document.keys)) {
-    throw new Error('[xid-kit/react-native] JWKS response is missing keys.')
-  }
-
-  const keys = await Promise.all(
-    document.keys.map(async (raw): Promise<VerifyKeySet['keys'][number] | null> => {
-      if (!isPublicSigningJwk(raw)) return null
-      try {
-        const publicKey = await importJwkForVerify(raw)
-        return { kid: raw.kid, alg: raw.alg, publicKey }
-      } catch {
-        return null
-      }
-    }),
-  )
-  const usableKeys = keys.filter((key): key is VerifyKeySet['keys'][number] => key !== null)
-  if (usableKeys.length === 0) {
-    throw new Error('[xid-kit/react-native] JWKS contains no usable signing keys.')
-  }
-
-  const keySet: VerifyKeySet = { keys: usableKeys }
-  keySetCache.set(jwksUri, {
-    expiresAt: Date.now() + JWKS_CACHE_TTL_MILLISECONDS,
-    keySet,
-  })
-  return keySet
-}
-
-function isPublicSigningJwk(value: unknown): value is PublicJwk {
-  if (typeof value !== 'object' || value === null) return false
-  const jwk = value as Record<string, unknown>
-  return (
-    typeof jwk['kid'] === 'string' &&
-    jwk['kid'].length > 0 &&
-    typeof jwk['alg'] === 'string' &&
-    SIGNING_ALGORITHMS.has(jwk['alg']) &&
-    jwk['use'] === 'sig' &&
-    typeof jwk['kty'] === 'string'
-  )
 }

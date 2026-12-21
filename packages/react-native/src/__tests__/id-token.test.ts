@@ -1,50 +1,42 @@
-import { exportPublicJwk, signJwt, type PublicJwk } from '@xid-kit/crypto'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { verifyNativeIdToken } from '../id-token'
+import { makeMlDsaKey, mintToken, type TestKey } from '../../../core/src/__tests__/xid-jwt-fixture'
 
 const CLIENT_ID = 'client_native'
 const KID = 'kid_native'
 
-let signingKey: CryptoKey
-let publicJwk: PublicJwk
+let key: TestKey
 
 beforeAll(async () => {
-  const pair = (await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, [
-    'sign',
-    'verify',
-  ])) as CryptoKeyPair
-  signingKey = pair.privateKey
-  publicJwk = await exportPublicJwk(pair.publicKey, KID, 'ES256')
+  key = await makeMlDsaKey(KID)
 })
 
 async function mintIdToken(issuer: string, claims: Record<string, unknown> = {}): Promise<string> {
   const now = Math.floor(Date.now() / 1000)
-  return signJwt(
+  return mintToken(
+    key,
     {
-      header: { alg: 'ES256', kid: KID },
-      payload: {
-        iss: issuer,
-        sub: 'user_native',
-        aud: CLIENT_ID,
-        exp: now + 3600,
-        iat: now,
-        nonce: 'nonce_expected',
-        ...claims,
-      },
+      iss: issuer,
+      sub: 'user_native',
+      aud: CLIENT_ID,
+      exp: now + 3600,
+      iat: now,
+      nonce: 'nonce_expected',
+      ...claims,
     },
-    signingKey,
+    'JWT',
   )
 }
 
 function jwksFetcher(): typeof fetch {
-  return vi.fn(
-    async () =>
-      new Response(JSON.stringify({ keys: [publicJwk] }), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      }),
-  )
+  return vi.fn(async (request) => {
+    const url = new URL(String(request))
+    if (url.pathname === '/.well-known/openid-configuration') {
+      return Response.json({ issuer: url.origin, jwks_uri: `${url.origin}/jwks` })
+    }
+    return Response.json({ keys: [key.publicJwk] })
+  })
 }
 
 describe('verifyNativeIdToken', () => {

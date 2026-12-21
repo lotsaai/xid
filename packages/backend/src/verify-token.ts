@@ -1,25 +1,16 @@
-// networkless:必须传 jwtKey 本地验签,禁止静默回源;可预期失败走 Result。
-
+import { verifyXidJwt, type XidJwtError } from '@xid-kit/core'
 import { isOrganizationMembershipRole, type AccessTokenClaims, type Result } from '@xid-kit/types'
-import type { JwtVerifyError } from '@xid-kit/crypto'
-import { verifyJwt } from '@xid-kit/crypto'
 
 import { AppError } from './errors'
 import type { JwtKey } from './jwks'
 import { toVerifyKeySet } from './jwks'
 
-export type VerifyTokenError =
-  | JwtVerifyError['reason']
-  | 'typ_mismatch'
-  | 'azp_mismatch'
-  | 'invalid_org_role'
+export type VerifyTokenError = XidJwtError | 'azp_mismatch' | 'invalid_org_role'
 
 export type VerifyTokenOptions = {
-  // 必传;缺失直接 throw,不静默回源。
   jwtKey: JwtKey
-  issuer?: string
-  audience?: string
-  // 防 access token 被其它 client 重用。
+  issuer: string
+  audience: string
   authorizedParties?: readonly string[]
   clockToleranceSec?: number
   now?: number
@@ -35,10 +26,6 @@ function checkAuthorizedParties(
   return typeof claims.azp === 'string' && authorizedParties.includes(claims.azp)
 }
 
-function isAccessTokenJwtTyp(typ: string | undefined): boolean {
-  return typ === 'at+jwt' || typ === 'application/at+jwt'
-}
-
 export async function verifyToken(
   token: string,
   options: VerifyTokenOptions,
@@ -50,28 +37,29 @@ export async function verifyToken(
     )
   }
 
-  const keySet = await toVerifyKeySet(options.jwtKey)
-  const verified = await verifyJwt(token, keySet, {
+  const verified = await verifyXidJwt(token, (kid) => toVerifyKeySet(options.jwtKey, kid), {
+    kind: 'access',
     now: options.now,
     clockToleranceSec: options.clockToleranceSec,
-    expectedIssuer: options.issuer,
-    expectedAudience: options.audience,
+    issuer: options.issuer,
+    audience: options.audience,
   })
-  if (!verified.ok) {
-    return { ok: false, error: verified.error.reason }
-  }
-
-  if (!isAccessTokenJwtTyp(verified.value.header.typ)) {
-    return { ok: false, error: 'typ_mismatch' }
-  }
+  if (!verified.ok) return verified
+  const { client_id, tenant_id, jti, scope, org_role, azp } = verified.value
   if (
-    verified.value.payload.org_role !== undefined &&
-    !isOrganizationMembershipRole(verified.value.payload.org_role)
+    typeof scope !== 'string' ||
+    [client_id, tenant_id, jti].some((value) => typeof value !== 'string' || !value)
   ) {
+    return { ok: false, error: 'invalid_claims' }
+  }
+  if (org_role !== undefined && !isOrganizationMembershipRole(org_role)) {
     return { ok: false, error: 'invalid_org_role' }
   }
-  const claims = verified.value.payload as AccessTokenClaims
-  if (!checkAuthorizedParties(claims, options.authorizedParties)) {
+  const claims = verified.value as AccessTokenClaims
+  if (
+    (azp !== undefined && azp !== client_id) ||
+    !checkAuthorizedParties(claims, options.authorizedParties)
+  ) {
     return { ok: false, error: 'azp_mismatch' }
   }
 

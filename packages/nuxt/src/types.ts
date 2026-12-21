@@ -36,6 +36,7 @@ export type XidNuxtModuleOptions = {
   // 缺省则 server middleware 不验签。
   jwtKey?: string
   issuer?: string
+  audience?: string
   protectedRoutes?: readonly string[]
   signInUrl?: string
   // 应用侧 short-lived JWT cookie 名；无默认值。
