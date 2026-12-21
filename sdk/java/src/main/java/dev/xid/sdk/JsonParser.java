@@ -95,7 +95,7 @@ final class JsonParser {
             if (map.containsKey(key)) throw new IllegalArgumentException("Duplicate JSON object member");
             map.put(key, parseValue(depth + 1));
             skipWhitespace();
-            char sep = src.charAt(pos);
+            char sep = peek();
             if (sep == '}') { pos++; break; }
             if (sep == ',') { pos++; continue; }
             throw new IllegalArgumentException("Expected ',' or '}' at pos=" + pos);
@@ -114,7 +114,7 @@ final class JsonParser {
         while (true) {
             list.add(parseValue(depth + 1));
             skipWhitespace();
-            char sep = src.charAt(pos);
+            char sep = peek();
             if (sep == ']') { pos++; break; }
             if (sep == ',') { pos++; continue; }
             throw new IllegalArgumentException("Expected ',' or ']' at pos=" + pos);

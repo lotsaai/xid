@@ -115,6 +115,8 @@ public final class TokenVerifierTest {
         reject(fixture.verifier, "not.a.jwt", XidTokenException.Reason.MALFORMED);
         reject(fixture.verifier, mint(first, "first", "[1]"), XidTokenException.Reason.MALFORMED);
         reject(fixture.verifier, mint(first, "first", "[".repeat(70) + "]".repeat(70)), XidTokenException.Reason.MALFORMED);
+        reject(fixture.verifier, sign(first, ALG, "{\"alg\":\"ML-DSA-65\"", PAYLOAD), XidTokenException.Reason.MALFORMED);
+        reject(fixture.verifier, mint(first, "first", "{\"aud\":[1"), XidTokenException.Reason.MALFORMED);
         reject(fixture.verifier, encode(header("none", "at+jwt", "first")) + "." + encode(PAYLOAD) + ".",
                 XidTokenException.Reason.INVALID_SIGNATURE);
         assert fixture.fetches == 0;
@@ -189,6 +191,8 @@ public final class TokenVerifierTest {
         String current = PAYLOAD.replace("1800003600", Long.toString(now.plusSeconds(3600).getEpochSecond()))
                 .replace("1800000000", Long.toString(now.getEpochSecond()));
         assert client.authenticateRequest("Bearer " + mint(first, "first", current), null).isAuthenticated();
+        assert client.authenticateRequest("Bearer " + sign(first, ALG, "{\"alg\":\"ML-DSA-65\"", current), null)
+                .getStatus() == AuthResult.Status.INVALID;
         for (String confirmation : List.of("null", "{\"jkt\":\"test\"}", "{\"x5t#S256\":\"test\"}")) {
             String token = mint(first, "first", append(current, "\"cnf\":" + confirmation));
             assert client.verifyToken(token).getRaw().containsKey("cnf");
