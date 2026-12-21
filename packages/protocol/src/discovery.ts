@@ -5,8 +5,18 @@ import type { PqSigningAlg, SigningAlg, TenantContext } from '@xid-kit/types'
 import { ALLOWED_DPOP_ALGS } from './dpop'
 import { STANDARD_OIDC_SCOPES } from './scopes'
 
-const RESPONSE_TYPES = ['code', 'code id_token'] as const
-const RESPONSE_MODES = ['query', 'fragment', 'form_post', 'query.jwt', 'fragment.jwt'] as const
+// Only code: hybrid and implicit need c_hash/at_hash, which ML-DSA-65 has no hash for.
+const RESPONSE_TYPES = ['code'] as const
+// JARM 2.3: every signed mode, including the default-encoding jwt.
+const RESPONSE_MODES = [
+  'query',
+  'fragment',
+  'form_post',
+  'query.jwt',
+  'fragment.jwt',
+  'form_post.jwt',
+  'jwt',
+] as const
 const GRANT_TYPES = [
   'authorization_code',
   'client_credentials',
@@ -40,8 +50,6 @@ const CLAIMS = [
   'amr',
   'sid',
   'azp',
-  'at_hash',
-  'c_hash',
   'email',
   'email_verified',
   'name',
@@ -77,6 +85,7 @@ export type DiscoveryMetadata = {
   token_endpoint_auth_methods_supported: readonly string[]
   tls_client_certificate_bound_access_tokens: boolean
   id_token_signing_alg_values_supported: readonly PqSigningAlg[]
+  authorization_signing_alg_values_supported: readonly PqSigningAlg[]
   code_challenge_methods_supported: readonly string[]
   claims_supported: readonly string[]
   dpop_signing_alg_values_supported: readonly SigningAlg[]
@@ -141,6 +150,7 @@ export function buildDiscoveryMetadata(input: {
         : TOKEN_AUTH_METHODS,
     tls_client_certificate_bound_access_tokens: input.mtlsSupported !== false,
     id_token_signing_alg_values_supported: issuerSigningAlgsOf(input.ctx),
+    authorization_signing_alg_values_supported: issuerSigningAlgsOf(input.ctx),
     code_challenge_methods_supported: CODE_CHALLENGE_METHODS,
     claims_supported: CLAIMS,
     // DPoP 验签白名单与服务器签发密钥集无关。

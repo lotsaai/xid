@@ -1,49 +1,61 @@
-// /authorize 回跳渲染(03 章 10.6):response_mode = query / fragment / form_post。
-// state 原样回传;错误也走同一回跳通道(client_id/redirect_uri 校验通过后,见 10.7)。
+// /authorize 回跳渲染(03 章 10.6):response_mode = query / fragment / form_post, plus the four JARM
+// 2.3 modes. state 原样回传;错误也走同一回跳通道(client_id/redirect_uri 校验通过后,见 10.7)。
+// JARM responses are signed only with the active ML-DSA-65 key; there is no classical or unsigned
+// fallback.
 
-import { signJwt } from '@xid-kit/crypto'
+import { signMlDsaJwt } from '@xid-kit/crypto'
 import type { TenantContext } from '@xid-kit/types'
 import type { Context } from 'hono'
 import type { XidHonoEnv } from '../lib/types'
-import type { ActiveSigner } from './shared'
+import type { PqSigner } from './shared'
 
-export type ResponseMode = 'query' | 'fragment' | 'form_post' | 'query.jwt' | 'fragment.jwt'
+export const RESPONSE_MODES = [
+  'query',
+  'fragment',
+  'form_post',
+  'query.jwt',
+  'fragment.jwt',
+  'form_post.jwt',
+  'jwt',
+] as const
 
-export function resolveResponseMode(raw: string | undefined, responseType: string): ResponseMode {
-  if (
-    raw === 'query' ||
-    raw === 'fragment' ||
-    raw === 'form_post' ||
-    raw === 'query.jwt' ||
-    raw === 'fragment.jwt'
-  ) {
-    return raw
-  }
-  // 默认:code 流用 query,含 id_token 的 hybrid/implicit 用 fragment(10.6)。
-  return responseType.split(' ').includes('id_token') ? 'fragment' : 'query'
+export type ResponseMode = (typeof RESPONSE_MODES)[number]
+
+// RFC 8725 3.11 explicit type, so a response JWT is never accepted as an ID, access or link token.
+export const AUTHORIZATION_RESPONSE_TYP = 'oauth-authz-resp+jwt'
+const AUTHORIZATION_RESPONSE_TTL_SEC = 60
+
+export function resolveResponseMode(raw: string | undefined): ResponseMode {
+  const mode = (RESPONSE_MODES as readonly string[]).includes(raw ?? '')
+    ? (raw as ResponseMode)
+    : null
+  // Only response_type=code is supported: its default is query, and JARM 2.3.4 maps jwt to query.jwt.
+  if (mode === null) return 'query'
+  return mode === 'jwt' ? 'query.jwt' : mode
 }
 
 export function isJwtResponseMode(mode: ResponseMode): boolean {
-  return mode === 'query.jwt' || mode === 'fragment.jwt'
+  return mode.endsWith('.jwt') || mode === 'jwt'
 }
 
 export async function signAuthorizationResponseJwt(input: {
   ctx: TenantContext
-  signer: ActiveSigner
+  signer: PqSigner
   clientId: string
   params: Record<string, string>
   now: number
 }): Promise<string> {
-  return signJwt(
+  return signMlDsaJwt(
     {
-      header: { alg: input.signer.alg, kid: input.signer.kid },
+      kid: input.signer.kid,
+      typ: AUTHORIZATION_RESPONSE_TYP,
       payload: {
+        ...input.params,
         iss: input.ctx.issuer,
         aud: input.clientId,
-        exp: input.now + 60,
+        exp: input.now + AUTHORIZATION_RESPONSE_TTL_SEC,
         iat: input.now,
         jti: crypto.randomUUID(),
-        ...input.params,
       },
     },
     input.signer.privateKey,
@@ -68,13 +80,14 @@ function buildFormPost(redirectUri: string, params: Record<string, string>): str
   )}">${inputs}</form></body></html>`
 }
 
-// 按 response_mode 回跳(成功 code 或错误参数共用)。params 已含 state(若有)。
+// 按 response_mode 回跳(成功 code 或错误参数共用)。params 已含 state(若有);JARM modes carry only
+// the signed response parameter.
 export function respondToRp(
   c: Context<XidHonoEnv>,
   input: { redirectUri: string; mode: ResponseMode; params: Record<string, string> },
 ): Response {
-  const mode = input.mode.endsWith('.jwt') ? (input.mode.slice(0, -4) as ResponseMode) : input.mode
-  if (input.mode === 'form_post') {
+  const mode = input.mode === 'jwt' ? 'query' : input.mode.replace(/\.jwt$/, '')
+  if (mode === 'form_post') {
     return c.body(buildFormPost(input.redirectUri, input.params), 200, {
       'content-type': 'text/html; charset=utf-8',
       'cache-control': 'no-store',

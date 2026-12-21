@@ -4,12 +4,11 @@
 // 铁律:client/redirect_uri 精确匹配;PKCE 绑定;tenant 从 c.get('tenant'),consent 走租户查询层。
 
 import {
-  buildIdTokenClaims,
   evaluateAuthorize,
   generateAuthorizationCode,
   hasScope,
-  leftHalfHash,
-  signClaims,
+  ML_DSA_HASHLESS_RESPONSE_TYPE,
+  requiresAuthorizationEndpointHash,
 } from '@xid-kit/protocol'
 import type { AuthorizeRequest, ClientRegistration } from '@xid-kit/protocol'
 import { createTenantDb, schema } from '@xid-kit/db'
@@ -19,10 +18,11 @@ import type { Context, Hono } from 'hono'
 import * as v from 'valibot'
 import type { SessionData, XidHonoEnv } from '../lib/types'
 import { clientRequiresBba, clientRequiresFapi } from './client-policy'
-import { findClient, loadActiveSigner, resolveAccessTtlSec } from './shared'
+import { findClient, loadPqSigner } from './shared'
 import type { ClientRow } from './shared'
 import {
   isJwtResponseMode,
+  RESPONSE_MODES,
   resolveResponseMode,
   respondToRp,
   signAuthorizationResponseJwt,
@@ -67,20 +67,14 @@ import {
   type AuthorizeRbacContext,
 } from './authorize-org-context'
 
-const SUPPORTED_RESPONSE_TYPES = ['code', 'code id_token'] as const
-const SUPPORTED_RESPONSE_MODES = [
-  'query',
-  'fragment',
-  'form_post',
-  'query.jwt',
-  'fragment.jwt',
-] as const
+const SUPPORTED_RESPONSE_TYPES = ['code'] as const
+const JARM_SIGNER_UNAVAILABLE = 'signed authorization response signer is unavailable'
 const CONSENT_DENIED_DESCRIPTION = 'The user denied the authorization request.'
 
 // 白名单收口到 picklist(收窄出 literal union);拒绝路径的错误码仍由
 // localErrorPage / evaluateAuthorize 决定,schema 只做支持性判断。
 const responseTypeSchema = v.picklist(SUPPORTED_RESPONSE_TYPES)
-const responseModeSchema = v.picklist(SUPPORTED_RESPONSE_MODES)
+const responseModeSchema = v.picklist(RESPONSE_MODES)
 
 type ResolvedAuthorizationDetails = {
   details: readonly AuthorizationDetails[]
@@ -258,6 +252,12 @@ async function emitCode(
   },
 ): Promise<Response> {
   const ctx = c.get('tenant')
+  const mode = resolveResponseMode(input.params['response_mode'])
+  // Load the JARM signer before the code row exists, so a missing key leaves no redeemable code.
+  const signer = isJwtResponseMode(mode) ? await loadPqSigner(ctx, c.env.KEK) : null
+  if (isJwtResponseMode(mode) && !signer) {
+    return localErrorPage(c, 'temporarily_unavailable', JARM_SIGNER_UNAVAILABLE, 503)
+  }
   const now = Math.floor(Date.now() / 1000)
   const generated = generateAuthorizationCode(now, AUTH_CODE_TTL_SEC)
   const db = createTenantDb(c.env.DB, ctx)
@@ -286,22 +286,9 @@ async function emitCode(
     consumedAt: null,
     expiresAt: new Date(generated.expiresAt * 1000),
   })
-  const mode = resolveResponseMode(input.params['response_mode'], input.req.responseType)
   const out: RawParams = { code: generated.code, iss: ctx.issuer }
-  if (input.req.responseType === 'code id_token') {
-    out['id_token'] = await issueHybridIdToken(c, {
-      code: generated.code,
-      req: input.req,
-      client: input.client,
-      userId: input.userId,
-      sessionId: input.sessionId,
-      session: input.session,
-      now,
-    })
-  }
   if (input.req.state !== undefined) out['state'] = input.req.state
-  if (isJwtResponseMode(mode)) {
-    const signer = await loadActiveSigner(ctx, c.env.KEK)
+  if (signer) {
     const response = await signAuthorizationResponseJwt({
       ctx,
       signer,
@@ -312,40 +299,6 @@ async function emitCode(
     return respondToRp(c, { redirectUri: input.req.redirectUri, mode, params: { response } })
   }
   return respondToRp(c, { redirectUri: input.req.redirectUri, mode, params: out })
-}
-
-async function issueHybridIdToken(
-  c: Context<XidHonoEnv>,
-  input: {
-    code: string
-    req: AuthorizeRequest
-    client: ClientRow
-    userId: string
-    sessionId: string
-    session: Pick<SessionData, 'acr' | 'amr'> & { authTime: number }
-    now: number
-  },
-): Promise<string> {
-  const ctx = c.get('tenant')
-  const signer = await loadActiveSigner(ctx, c.env.KEK)
-  const cHash = await leftHalfHash(input.code)
-  const claims = buildIdTokenClaims({
-    ctx,
-    subject: { userId: input.userId },
-    clientId: input.req.clientId,
-    authContext: {
-      ...(input.req.nonce !== undefined ? { nonce: input.req.nonce } : {}),
-      authTime: input.session.authTime,
-      ...(input.session.acr ? { acr: input.session.acr } : {}),
-      ...(input.session.amr ? { amr: input.session.amr } : {}),
-      sid: input.sessionId,
-    },
-    scope: input.req.scope,
-    now: input.now,
-    ttlSec: resolveAccessTtlSec(ctx, input.client.accessTokenTtlSec),
-    cHash,
-  })
-  return signClaims(ctx, signer.privateKey, claims)
 }
 
 async function resolveAuthorizationDetails(
@@ -390,7 +343,7 @@ async function emitRedirectError(
   },
 ): Promise<Response> {
   const ctx = c.get('tenant')
-  const mode = resolveResponseMode(input.responseMode, input.req.responseType)
+  const mode = resolveResponseMode(input.responseMode)
   const out: RawParams = {
     error: input.error,
     error_description: input.description,
@@ -399,7 +352,9 @@ async function emitRedirectError(
   const state = 'state' in input ? input.state : input.req.state
   if (state !== undefined) out['state'] = state
   if (isJwtResponseMode(mode)) {
-    const signer = await loadActiveSigner(ctx, c.env.KEK)
+    // A client that asked for a signed response never gets a plain error instead.
+    const signer = await loadPqSigner(ctx, c.env.KEK)
+    if (!signer) return localErrorPage(c, 'temporarily_unavailable', JARM_SIGNER_UNAVAILABLE, 503)
     const response = await signAuthorizationResponseJwt({
       ctx,
       signer,
@@ -443,6 +398,30 @@ function checkClientProfile(
   return null
 }
 
+// Hybrid and implicit response types need c_hash/at_hash, which ML-DSA-65 has no hash for. Reject
+// them before sign-in staging, consent or code issuance; redirect only to a registered redirect_uri.
+function rejectHashBoundResponseType(
+  c: Context<XidHonoEnv>,
+  client: ClientRow,
+  params: RawParams,
+): Promise<Response> | null {
+  const req = toAuthorizeRequest(params)
+  if (!requiresAuthorizationEndpointHash(req.responseType)) return null
+  if (!client.redirectUris.includes(req.redirectUri)) {
+    return localErrorPage(
+      c,
+      'invalid_request',
+      'redirect_uri does not exactly match a registered URI',
+    )
+  }
+  return emitRedirectError(c, {
+    req,
+    responseMode: params['response_mode'],
+    error: 'unsupported_response_type',
+    description: ML_DSA_HASHLESS_RESPONSE_TYPE,
+  })
+}
+
 // 主 handler:PAR 替换 -> 查 client -> evaluateAuthorize -> 按 directive 分发。
 async function runAuthorize(
   c: Context<XidHonoEnv>,
@@ -479,6 +458,8 @@ async function runAuthorize(
   if (!responseModeSupported(resolved)) {
     return localErrorPage(c, 'invalid_request', 'response_mode is not supported')
   }
+  const hashBound = rejectHashBoundResponseType(c, client, resolved)
+  if (hashBound) return hashBound
   if (!validXidIntent(resolved)) {
     return localErrorPage(c, 'invalid_request', 'xid_intent is not supported')
   }

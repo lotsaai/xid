@@ -5,6 +5,8 @@ import {
   generateAuthorizationCode,
   validateAuthorizationCode,
   AUTH_CODE_PREFIX,
+  ML_DSA_HASHLESS_RESPONSE_TYPE,
+  requiresAuthorizationEndpointHash,
   type AuthorizeRequest,
   type ClientRegistration,
   type SessionState,
@@ -120,30 +122,33 @@ describe('evaluateAuthorize param validation', () => {
     if (d.kind === 'redirect_error') expect(d.error.code).toBe('invalid_request')
   })
 
-  it('redirect_error invalid_request when hybrid response_type omits nonce', () => {
-    const d = evaluateAuthorize({
-      req: req({ responseType: 'code id_token', nonce: undefined }),
-      client: publicClient({ allowedResponseTypes: ['code', 'code id_token'] }),
-      session: loggedIn,
-      consent: granted,
-      now: NOW,
-    })
-    expect(d.kind).toBe('redirect_error')
-    if (d.kind === 'redirect_error') {
-      expect(d.error.code).toBe('invalid_request')
-      expect(d.state).toBe('xyz')
-    }
-  })
+  it.each(['code id_token', 'id_token', 'id_token token', 'code token', 'code id_token token'])(
+    'redirect_error unsupported_response_type for hash-bound %s before session or consent',
+    (responseType) => {
+      const d = evaluateAuthorize({
+        req: req({ responseType, nonce: 'n-hybrid' }),
+        client: publicClient(),
+        session: { authenticated: false, authTime: null },
+        consent: { scopeAlreadyGranted: false },
+        now: NOW,
+      })
+      expect(d).toEqual({
+        kind: 'redirect_error',
+        error: {
+          code: 'unsupported_response_type',
+          message: ML_DSA_HASHLESS_RESPONSE_TYPE,
+          httpStatus: 302,
+        },
+        state: 'xyz',
+      })
+    },
+  )
 
-  it('passes nonce check when hybrid response_type includes nonce', () => {
-    const d = evaluateAuthorize({
-      req: req({ responseType: 'code id_token', nonce: 'n-hybrid' }),
-      client: publicClient({ allowedResponseTypes: ['code', 'code id_token'] }),
-      session: loggedIn,
-      consent: granted,
-      now: NOW,
-    })
-    expect(d.kind).toBe('emit_code')
+  it('requiresAuthorizationEndpointHash flags only id_token or token response types', () => {
+    expect(requiresAuthorizationEndpointHash('code')).toBe(false)
+    expect(requiresAuthorizationEndpointHash('code id_token')).toBe(true)
+    expect(requiresAuthorizationEndpointHash('token')).toBe(true)
+    expect(requiresAuthorizationEndpointHash('id_tokenx')).toBe(false)
   })
 
   it('accepts valid claims parameter for OIDC ACR request', () => {

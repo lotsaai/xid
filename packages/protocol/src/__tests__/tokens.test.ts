@@ -6,7 +6,6 @@ import {
   buildAccessTokenClaims,
   signClaims,
   signAccessTokenClaims,
-  leftHalfHash,
   type AccessTokenOptions,
 } from '../tokens'
 import type { OrganizationMembershipRole } from '@xid-kit/types'
@@ -235,14 +234,5 @@ describe('signClaims round-trip', () => {
       expect(result.value.header.typ).toBe('at+jwt')
       expect(result.value.payload.client_id).toBe('c1')
     }
-  })
-})
-
-describe('leftHalfHash', () => {
-  it('produces base64url without padding', async () => {
-    const h = await leftHalfHash('some-access-token')
-    expect(h).not.toContain('=')
-    expect(h).not.toContain('+')
-    expect(h).not.toContain('/')
   })
 })

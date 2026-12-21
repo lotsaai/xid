@@ -1,26 +1,28 @@
 import { describe, it, expect } from 'vitest'
-import { verifyJwt } from '@xid-kit/crypto'
 import { Hono } from 'hono'
 
 import {
+  AUTHORIZATION_RESPONSE_TYP,
   isJwtResponseMode,
   resolveResponseMode,
   respondToRp,
   signAuthorizationResponseJwt,
 } from '../authorize-respond'
 import type { XidHonoEnv } from '../../lib/types'
-import { loadActiveSigner } from '../shared'
-import { buildTestTenant } from './helpers'
+import { loadPqSigner } from '../shared'
+import { buildTestTenant, verifyPqJwt } from './helpers'
 
 describe('resolveResponseMode', () => {
-  it('defaults code flow to query and hybrid to fragment', () => {
-    expect(resolveResponseMode(undefined, 'code')).toBe('query')
-    expect(resolveResponseMode(undefined, 'code id_token')).toBe('fragment')
+  it('defaults the code flow to query and unknown values to query', () => {
+    expect(resolveResponseMode(undefined)).toBe('query')
+    expect(resolveResponseMode('bogus')).toBe('query')
   })
 
-  it('honors explicit response_mode values', () => {
-    expect(resolveResponseMode('form_post', 'code')).toBe('form_post')
-    expect(resolveResponseMode('query.jwt', 'code')).toBe('query.jwt')
+  it('honors explicit response_mode values and maps jwt to query.jwt for code', () => {
+    expect(resolveResponseMode('form_post')).toBe('form_post')
+    expect(resolveResponseMode('query.jwt')).toBe('query.jwt')
+    expect(resolveResponseMode('form_post.jwt')).toBe('form_post.jwt')
+    expect(resolveResponseMode('jwt')).toBe('query.jwt')
   })
 })
 
@@ -28,13 +30,16 @@ describe('isJwtResponseMode', () => {
   it('detects JWT response modes', () => {
     expect(isJwtResponseMode('query.jwt')).toBe(true)
     expect(isJwtResponseMode('fragment.jwt')).toBe(true)
+    expect(isJwtResponseMode('form_post.jwt')).toBe(true)
+    expect(isJwtResponseMode('jwt')).toBe(true)
     expect(isJwtResponseMode('query')).toBe(false)
+    expect(isJwtResponseMode('form_post')).toBe(false)
   })
 })
 
 describe('respondToRp', () => {
   function makeRespondApp(
-    mode: 'query' | 'fragment' | 'form_post',
+    mode: 'query' | 'fragment' | 'form_post' | 'form_post.jwt',
     params: Record<string, string>,
   ) {
     const app = new Hono<XidHonoEnv>()
@@ -74,38 +79,51 @@ describe('respondToRp', () => {
   })
 })
 
+describe('respondToRp JARM form_post.jwt', () => {
+  it('posts only the response parameter', async () => {
+    const app = new Hono<XidHonoEnv>()
+    app.get('/', (c) =>
+      respondToRp(c, {
+        redirectUri: 'https://rp.example/cb',
+        mode: 'form_post.jwt',
+        params: { response: 'a.b.c' },
+      }),
+    )
+    const res = await app.request('/')
+    expect(res.status).toBe(200)
+    const html = await res.text()
+    expect(html).toContain('name="response" value="a.b.c"')
+    expect(html).not.toContain('name="code"')
+  })
+})
+
 describe('signAuthorizationResponseJwt', () => {
-  it('signs authorization response params with tenant active key', async () => {
+  it('signs authorization response params with the active ML-DSA-65 key', async () => {
     const { ctx, kekB64 } = await buildTestTenant()
-    const signer = await loadActiveSigner(ctx, kekB64)
+    const signer = await loadPqSigner(ctx, kekB64)
+    if (!signer) throw new Error('no ML-DSA-65 signer')
     const now = Math.floor(Date.now() / 1000)
     const jwt = await signAuthorizationResponseJwt({
       ctx,
       signer,
       clientId: 'cli_app',
-      params: { code: 'ac_1', state: 'st_1' },
+      params: { code: 'ac_1', state: 'st_1', iss: 'https://attacker.example', aud: 'other' },
       now,
     })
-    const verified = await verifyJwt(jwt, {
-      keys: [
-        {
-          kid: signer.kid,
-          alg: signer.alg,
-          publicKey: await crypto.subtle.importKey(
-            'jwk',
-            ctx.signingKeys.keys[0]!.publicKeyJwk,
-            { name: 'ECDSA', namedCurve: 'P-256' },
-            false,
-            ['verify'],
-          ),
-        },
-      ],
+    const verified = await verifyPqJwt(ctx, jwt)
+    expect(verified?.header).toEqual({
+      alg: 'ML-DSA-65',
+      kid: signer.kid,
+      typ: AUTHORIZATION_RESPONSE_TYP,
     })
-    expect(verified.ok).toBe(true)
-    if (verified.ok) {
-      expect(verified.value.payload['code']).toBe('ac_1')
-      expect(verified.value.payload['aud']).toBe('cli_app')
-      expect(verified.value.payload['iss']).toBe(ctx.issuer)
-    }
+    expect(verified?.payload).toMatchObject({
+      code: 'ac_1',
+      state: 'st_1',
+      iss: ctx.issuer,
+      aud: 'cli_app',
+      iat: now,
+      exp: now + 60,
+    })
+    expect(verified?.header['kid']).not.toBe(ctx.signingKeys.activeKid)
   })
 })

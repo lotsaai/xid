@@ -209,15 +209,32 @@ describe('POST /register', () => {
     expect(res.status).toBe(400)
   })
 
-  it('接受 hybrid response_type 并回显', async () => {
+  it('rejects hybrid response_type, which has no c_hash for ML-DSA-65', async () => {
     const { app, env } = makeEmptyApp()
     const res = await postRegister(app, env, {
       response_types: ['code id_token'],
       redirect_uris: ['https://example.com/cb'],
     })
-    expect(res.status).toBe(201)
+    expect(res.status).toBe(400)
     const body = await res.json<Record<string, unknown>>()
-    expect(body['response_types']).toEqual(['code id_token'])
+    expect(body['error']).toBe('invalid_client_metadata')
+  })
+
+  it('accepts authorization_signed_response_alg only as ML-DSA-65', async () => {
+    const { app, env } = makeEmptyApp()
+    const ok = await postRegister(app, env, {
+      authorization_signed_response_alg: 'ML-DSA-65',
+      redirect_uris: ['https://example.com/cb'],
+    })
+    expect(ok.status).toBe(201)
+    for (const alg of ['RS256', 'ES256', 'none']) {
+      const res = await postRegister(app, env, {
+        authorization_signed_response_alg: alg,
+        redirect_uris: ['https://example.com/cb'],
+      })
+      expect(res.status).toBe(400)
+      expect((await res.json<Record<string, unknown>>())['error']).toBe('invalid_client_metadata')
+    }
   })
 
   it('mTLS token_endpoint_auth_method requires subject DN', async () => {
@@ -595,7 +612,7 @@ describe('PATCH /register/:clientId', () => {
     expect(disabledBody['backchannel_logout_session_required']).toBe(false)
   })
 
-  it('PATCH 接受 hybrid response_type 并回显', async () => {
+  it('PATCH rejects hybrid response_type', async () => {
     const rat = 'rat_patch'
     const row = makeAppRow({ registration_access_token_hash: await sha256Hex(rat) })
     const env = makeEnv(makeFakeD1({ apps: [row] }))
@@ -611,9 +628,9 @@ describe('PATCH /register/:clientId', () => {
       },
       env,
     )
-    expect(res.status).toBe(200)
+    expect(res.status).toBe(400)
     const body = await res.json<Record<string, unknown>>()
-    expect(body['response_types']).toEqual(['code id_token'])
+    expect(body['error']).toBe('invalid_client_metadata')
   })
 
   it('PATCH 拒绝 public client 关闭 DPoP 后保留 refresh_token', async () => {

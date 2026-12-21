@@ -3,8 +3,7 @@
 
 import { describe, it, expect } from 'vitest'
 import type { TenantContext } from '@xid-kit/types'
-import { exportPublicJwk, importJwkForVerify, signJwt, verifyJwt } from '@xid-kit/crypto'
-import { leftHalfHash } from '@xid-kit/protocol'
+import { exportPublicJwk, signJwt } from '@xid-kit/crypto'
 import type { SessionData } from '../../lib/types'
 import { issueStepUpToken } from '../../auth/mfa'
 import { registerAuthorizeRoutes } from '../authorize'
@@ -15,6 +14,7 @@ import {
   makeFakeD1,
   makeFakeDoNs,
   makeStatefulFakeDoNs,
+  verifyPqJwt,
   type D1Capture,
   type TableSet,
 } from './helpers'
@@ -141,23 +141,18 @@ async function stepUpCookie(
   return `__Host-xid.acr=${token}`
 }
 
+// Verifies a JARM response JWT with the tenant's active ML-DSA-65 key and the JARM header.
 async function verifyIdPayload(
   ctx: TenantContext,
-  idToken: string,
+  token: string,
 ): Promise<Record<string, unknown>> {
-  const jwk = ctx.signingKeys.keys[0]!
-  const publicKey = await importJwkForVerify({
-    ...jwk.publicKeyJwk,
-    kid: jwk.kid,
-    use: 'sig',
-    alg: jwk.alg,
+  const verified = await verifyPqJwt(ctx, token)
+  expect(verified?.header).toEqual({
+    alg: 'ML-DSA-65',
+    kid: ctx.pqSigningKeys?.find((key) => key.status === 'active')?.kid,
+    typ: 'oauth-authz-resp+jwt',
   })
-  const verified = await verifyJwt(idToken, {
-    keys: [{ kid: jwk.kid, alg: jwk.alg, publicKey }],
-  })
-  expect(verified.ok).toBe(true)
-  if (!verified.ok) return {}
-  return verified.value.payload as Record<string, unknown>
+  return verified?.payload ?? {}
 }
 
 describe('/authorize', () => {
@@ -1245,102 +1240,133 @@ describe('/authorize errors', () => {
     expect(location.searchParams.get('iss')).toBe('https://acme.xid.dev')
   })
 
-  it('hybrid response_type -> fragment 回传 code/id_token/state/iss 且 id_token 含 nonce/c_hash', async () => {
-    const { ctx, kekB64 } = await buildTestTenant()
-    const { app, env, capture } = setup(
-      {
-        applications: [
-          appRow({ allowed_response_types: JSON.stringify(['code', 'code id_token']) }),
-        ],
-      },
-      ctx,
-      session(),
-      kekB64,
-    )
+  it.each(['code id_token', 'id_token', 'id_token token', 'code token'])(
+    'hash-bound response_type %s -> unsupported_response_type before staging, with no code',
+    async (responseType) => {
+      const { ctx } = await buildTestTenant()
+      const { app, env, capture, stored } = setup({ applications: [appRow()] }, ctx, null)
+      const res = await app.request(
+        authorizeUrl({ ...PKCE_PARAMS, response_type: responseType, nonce: 'n_hybrid' }),
+        {},
+        env,
+      )
+      expect(res.status).toBe(302)
+      const location = new URL(res.headers.get('location') ?? '')
+      expect(location.origin + location.pathname).toBe('https://rp.example/cb')
+      expect(location.searchParams.get('error')).toBe('unsupported_response_type')
+      expect(location.searchParams.get('error_description')).toBe(
+        'response_type requires c_hash or at_hash, which have no defined hash for ML-DSA-65',
+      )
+      expect(location.searchParams.get('state')).toBe('st_abc')
+      expect(location.hash).toBe('')
+      expect(stored).toEqual([])
+      expect(capture.inserts).toEqual([])
+    },
+  )
+
+  it('hash-bound response_type with an unregistered redirect_uri -> local error page', async () => {
+    const { ctx } = await buildTestTenant()
+    const { app, env, capture } = setup({ applications: [appRow()] }, ctx, session())
     const res = await app.request(
       authorizeUrl({
         ...PKCE_PARAMS,
         response_type: 'code id_token',
-        nonce: 'n_hybrid',
+        nonce: 'n',
+        redirect_uri: 'https://evil.example/cb',
+      }),
+      {},
+      env,
+    )
+    expect(res.status).toBe(400)
+    expect(res.headers.get('location')).toBeNull()
+    expect(capture.inserts).toEqual([])
+  })
+
+  it('hash-bound response_type with response_mode=fragment.jwt -> signed unsupported_response_type', async () => {
+    const { ctx, kekB64 } = await buildTestTenant()
+    const { app, env, capture } = setup({ applications: [appRow()] }, ctx, session(), kekB64)
+    const res = await app.request(
+      authorizeUrl({
+        ...PKCE_PARAMS,
+        response_type: 'code id_token',
+        nonce: 'n',
+        response_mode: 'fragment.jwt',
       }),
       {},
       env,
     )
     expect(res.status).toBe(302)
-    const location = new URL(res.headers.get('location') ?? '')
-    expect(location.origin + location.pathname).toBe('https://rp.example/cb')
-    expect(location.search).toBe('')
-    const fragment = new URLSearchParams(location.hash.slice(1))
-    const code = fragment.get('code') ?? ''
-    expect(code).toMatch(/^ac_/)
-    expect(fragment.get('id_token')).toBeTruthy()
-    expect(fragment.get('state')).toBe('st_abc')
-    expect(fragment.get('iss')).toBe('https://acme.xid.dev')
-    expect(capture.inserts.some((i) => i.table === 'authorization_codes')).toBe(true)
-    const idPayload = await verifyIdPayload(ctx, fragment.get('id_token') ?? '')
-    expect(idPayload['nonce']).toBe('n_hybrid')
-    expect(idPayload['c_hash']).toBe(await leftHalfHash(code))
-    expect(idPayload['at_hash']).toBeUndefined()
-    expect(idPayload['sid']).toBe('s_1')
+    const fragment = new URLSearchParams(new URL(res.headers.get('location') ?? '').hash.slice(1))
+    const payload = await verifyIdPayload(ctx, fragment.get('response') ?? '')
+    expect(payload['error']).toBe('unsupported_response_type')
+    expect(payload['state']).toBe('st_abc')
+    expect(capture.inserts).toEqual([])
   })
 
-  it('hybrid id_token TTL 与 access TTL 同源:client 覆盖优先,未覆盖走租户 token 策略', async () => {
+  it('JARM response_mode=form_post.jwt -> form posts only the signed response', async () => {
     const { ctx, kekB64 } = await buildTestTenant()
-    const { app, env } = setup(
-      {
-        applications: [
-          appRow({
-            allowed_response_types: JSON.stringify(['code', 'code id_token']),
-            access_token_ttl_sec: 120,
-          }),
-        ],
-      },
-      ctx,
-      session(),
-      kekB64,
-    )
+    const { app, env } = setup({ applications: [appRow()] }, ctx, session(), kekB64)
     const res = await app.request(
-      authorizeUrl({ ...PKCE_PARAMS, response_type: 'code id_token', nonce: 'n_ttl' }),
+      authorizeUrl({ ...PKCE_PARAMS, response_mode: 'form_post.jwt' }),
       {},
       env,
     )
-    expect(res.status).toBe(302)
-    const fragment = new URLSearchParams(new URL(res.headers.get('location') ?? '').hash.slice(1))
-    const idPayload = await verifyIdPayload(ctx, fragment.get('id_token') ?? '')
-    expect((idPayload['exp'] as number) - (idPayload['iat'] as number)).toBe(120)
+    expect(res.status).toBe(200)
+    const html = await res.text()
+    expect(html).toContain('action="https://rp.example/cb"')
+    expect(html).not.toContain('name="code"')
+    const response = /name="response" value="([^"]+)"/.exec(html)?.[1] ?? ''
+    const payload = await verifyIdPayload(ctx, response)
+    expect(payload['code']).toMatch(/^ac_/)
+    expect(payload['aud']).toBe(CLIENT_ID)
+    expect((payload['exp'] as number) - (payload['iat'] as number)).toBe(60)
+  })
 
-    const policyCtx: TenantContext = {
-      ...ctx,
-      policy: {
-        token: {
-          accessTokenTtlSec: 7200,
-          sessionTokenTtlSec: 60,
-          refreshIdleTimeoutDays: 30,
-          refreshAbsoluteTimeoutDays: 7,
-        },
-      },
+  it('JARM response_mode=jwt -> query.jwt for the code flow', async () => {
+    const { ctx, kekB64 } = await buildTestTenant()
+    const { app, env } = setup({ applications: [appRow()] }, ctx, session(), kekB64)
+    const res = await app.request(authorizeUrl({ ...PKCE_PARAMS, response_mode: 'jwt' }), {}, env)
+    expect(res.status).toBe(302)
+    const location = new URL(res.headers.get('location') ?? '')
+    expect(location.hash).toBe('')
+    const payload = await verifyIdPayload(ctx, location.searchParams.get('response') ?? '')
+    expect(payload['code']).toMatch(/^ac_/)
+  })
+
+  it('JARM without an active ML-DSA-65 key -> 503 local page and no code row', async () => {
+    const { ctx, kekB64 } = await buildTestTenant()
+    const noPq: TenantContext = { ...ctx, pqSigningKeys: [] }
+    const { app, env, capture } = setup({ applications: [appRow()] }, noPq, session(), kekB64)
+    for (const mode of ['query.jwt', 'fragment.jwt', 'form_post.jwt', 'jwt']) {
+      const res = await app.request(authorizeUrl({ ...PKCE_PARAMS, response_mode: mode }), {}, env)
+      expect(res.status).toBe(503)
+      expect(res.headers.get('location')).toBeNull()
+      expect(await res.text()).toContain('temporarily_unavailable')
     }
-    const { app: app2, env: env2 } = setup(
-      {
-        applications: [
-          appRow({
-            allowed_response_types: JSON.stringify(['code', 'code id_token']),
-            access_token_ttl_sec: null,
-          }),
-        ],
-      },
-      policyCtx,
-      session(),
-      kekB64,
-    )
-    const res2 = await app2.request(
-      authorizeUrl({ ...PKCE_PARAMS, response_type: 'code id_token', nonce: 'n_ttl' }),
+    expect(capture.inserts.some((i) => i.table === 'authorization_codes')).toBe(false)
+  })
+
+  it('JARM error without an active ML-DSA-65 key -> 503 local page, never a plain error', async () => {
+    const { ctx, kekB64 } = await buildTestTenant()
+    const noPq: TenantContext = { ...ctx, pqSigningKeys: [] }
+    const { app, env } = setup({ applications: [appRow()] }, noPq, session(), kekB64)
+    const { code_challenge: _c, code_challenge_method: _m, ...noPkce } = PKCE_PARAMS
+    const res = await app.request(authorizeUrl({ ...noPkce, response_mode: 'query.jwt' }), {}, env)
+    expect(res.status).toBe(503)
+    expect(res.headers.get('location')).toBeNull()
+  })
+
+  it('JARM response is not signed by the classical TenantContext key', async () => {
+    const { ctx, kekB64 } = await buildTestTenant()
+    const { app, env } = setup({ applications: [appRow()] }, ctx, session(), kekB64)
+    const res = await app.request(
+      authorizeUrl({ ...PKCE_PARAMS, response_mode: 'query.jwt' }),
       {},
-      env2,
+      env,
     )
-    expect(res2.status).toBe(302)
-    const fragment2 = new URLSearchParams(new URL(res2.headers.get('location') ?? '').hash.slice(1))
-    const idPayload2 = await verifyIdPayload(policyCtx, fragment2.get('id_token') ?? '')
-    expect((idPayload2['exp'] as number) - (idPayload2['iat'] as number)).toBe(7200)
+    const token = new URL(res.headers.get('location') ?? '').searchParams.get('response') ?? ''
+    const header = JSON.parse(atob(token.split('.')[0]!.replace(/-/g, '+').replace(/_/g, '/')))
+    expect(header['alg']).toBe('ML-DSA-65')
+    expect(header['kid']).not.toBe(ctx.signingKeys.activeKid)
   })
 })

@@ -23,14 +23,19 @@ describe('discovery endpoint', () => {
     expect(meta['token_endpoint']).toBe('https://acme.xid.dev/token')
     expect(meta['jwks_uri']).toBe('https://acme.xid.dev/jwks')
     expect(meta['code_challenge_methods_supported']).toEqual(['S256'])
-    expect(meta['response_types_supported']).toEqual(['code', 'code id_token'])
+    expect(meta['response_types_supported']).toEqual(['code'])
     expect(meta['response_modes_supported']).toEqual([
       'query',
       'fragment',
       'form_post',
       'query.jwt',
       'fragment.jwt',
+      'form_post.jwt',
+      'jwt',
     ])
+    expect(meta['authorization_signing_alg_values_supported']).toEqual(['ML-DSA-65'])
+    expect(meta['claims_supported']).not.toContain('at_hash')
+    expect(meta['claims_supported']).not.toContain('c_hash')
     expect(meta['request_parameter_supported']).toBe(true)
     expect(meta['request_uri_parameter_supported']).toBe(true)
     expect(meta['request_object_signing_alg_values_supported']).toContain('ES256')

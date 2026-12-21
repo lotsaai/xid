@@ -20,17 +20,23 @@ describe('buildDiscoveryMetadata', () => {
     expect(meta.code_challenge_methods_supported).toEqual(['S256'])
   })
 
-  it('advertises hybrid response type and JAR request object signing support', async () => {
+  it('advertises only code, every JARM mode and JAR request object signing support', async () => {
     const { ctx } = await buildTestTenant()
     const meta = buildDiscoveryMetadata({ ctx })
-    expect(meta.response_types_supported).toEqual(['code', 'code id_token'])
+    expect(meta.response_types_supported).toEqual(['code'])
     expect(meta.response_modes_supported).toEqual([
       'query',
       'fragment',
       'form_post',
       'query.jwt',
       'fragment.jwt',
+      'form_post.jwt',
+      'jwt',
     ])
+    expect(meta.claims_supported).not.toContain('at_hash')
+    expect(meta.claims_supported).not.toContain('c_hash')
+    // The fixture holds no active ML-DSA-65 key, so nothing is advertised as a JARM signer.
+    expect(meta.authorization_signing_alg_values_supported).toEqual([])
     expect(meta.request_parameter_supported).toBe(true)
     expect(meta.request_uri_parameter_supported).toBe(true)
     // request object 验签接受 SigningAlg 全集,不随服务器密钥集。
@@ -49,6 +55,7 @@ describe('buildDiscoveryMetadata', () => {
     ).toEqual([])
     const meta = buildDiscoveryMetadata({ ctx: { ...ctx, pqSigningKeys: [pq('active')] } })
     expect(meta.id_token_signing_alg_values_supported).toEqual(['ML-DSA-65'])
+    expect(meta.authorization_signing_alg_values_supported).toEqual(['ML-DSA-65'])
     // Inbound request-object verification keeps the client-JWKS algorithm set.
     expect(meta.request_object_signing_alg_values_supported).toEqual(['ES256', 'RS256', 'PS256'])
     // DPoP 验签白名单不随服务器密钥集。

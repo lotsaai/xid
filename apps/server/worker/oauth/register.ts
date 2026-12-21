@@ -49,6 +49,7 @@ const registrationBodySchema = v.object({
   scope: v.optional(v.string()),
   jwks: v.optional(v.record(v.string(), v.unknown())),
   id_token_signed_response_alg: v.optional(v.string()),
+  authorization_signed_response_alg: v.optional(v.string()),
   sector_identifier_uri: v.optional(v.string()),
   subject_type: v.optional(v.string()),
   request_uris: v.optional(v.array(v.string())),
@@ -231,6 +232,15 @@ function validateOidcMetadata(body: Partial<RegistrationRequest>): DcrError | nu
     body.id_token_signed_response_alg !== PQ_SIGNING_ALG
   ) {
     return metaErr(`unsupported id_token_signed_response_alg: ${body.id_token_signed_response_alg}`)
+  }
+  // JARM responses are always ML-DSA-65; the JARM RS256 default for an omitted value is not honoured.
+  if (
+    body.authorization_signed_response_alg !== undefined &&
+    body.authorization_signed_response_alg !== PQ_SIGNING_ALG
+  ) {
+    return metaErr(
+      `unsupported authorization_signed_response_alg: ${body.authorization_signed_response_alg}`,
+    )
   }
   if (body.subject_type !== undefined && body.subject_type !== 'public') {
     return metaErr(`unsupported subject_type: ${body.subject_type}`)
