@@ -1,8 +1,8 @@
 // /end_session 端点(03 章 7、OIDC RP-Initiated Logout):验证 id_token_hint,撤销 session,
 // 校验 post_logout_redirect_uri 后回跳;对绑定 RP 发 back-channel logout_token(首选,更可靠)。
-// 铁律:id_token_hint 验签用 TenantContext 公钥集;redirect 精确匹配注册的 post_logout_redirect_uris。
+// 铁律:id_token_hint 只接受本 Tenant 的 ML-DSA-65 ID token;logout_token 用 active ML-DSA-65 密钥签;
+// redirect 精确匹配注册的 post_logout_redirect_uris。
 
-import { signJwt, verifyJwt } from '@xid-kit/crypto'
 import { createTenantDb, schema } from '@xid-kit/db'
 import { eq } from 'drizzle-orm'
 import type { Context, Hono } from 'hono'
@@ -11,7 +11,8 @@ import { AppError } from '../lib/errors'
 import { logWorkerError } from '../lib/safe-log'
 import type { XidHonoEnv } from '../lib/types'
 import { isPublicHttpsUrl, isValidPostLogoutRedirectUri } from '../lib/validate'
-import { buildVerifyKeySet, findClient, loadActiveSigner } from './shared'
+import { verifyMlDsaIdTokenHint } from '../oauth/lib/pq-access-token-verify'
+import { findClient, signPqJwt } from './shared'
 import { BACKCHANNEL_LOGOUT_TOKEN_TTL_SEC } from '../lib/ttl'
 import { renderLogoutConfirmPage, renderSignedOutPage } from './logout-pages'
 
@@ -28,22 +29,21 @@ async function parseParams(c: Context<XidHonoEnv>): Promise<RawParams> {
   return Object.fromEntries(new URL(c.req.url).searchParams) as RawParams
 }
 
-// 验证 id_token_hint:本 issuer 签发(签名有效,iss 匹配)。返回 payload 或 null。
+// 验证 id_token_hint:本 Tenant 的 ML-DSA-65 ID token(header、密钥、iss、tenant_id、aud = azp)。
+// 已登出场景 id_token 可能已过期,不查 exp(OIDC RP-Init 允许过期 hint);iat/nbf 仍按 60s 容差校验。
+// classical hint 视同无 hint。返回 payload 或 null。
 async function verifyIdTokenHint(
   c: Context<XidHonoEnv>,
   hint: string | undefined,
 ): Promise<{ sub?: string; aud?: string | readonly string[]; sid?: string } | null> {
   if (!hint) return null
-  const ctx = c.get('tenant')
-  const keySet = await buildVerifyKeySet(ctx)
-  // 已登出场景 id_token 可能已过期,allowExpired 跳过 exp(OIDC RP-Init 允许过期 hint);
-  // nbf/iat 仍按默认 60s 容差校验,不放过未来签发的 token。
-  const verified = await verifyJwt(hint, keySet, {
-    expectedIssuer: ctx.issuer,
-    allowExpired: true,
-  })
-  if (!verified.ok) return null
-  return verified.value.payload
+  const payload = await verifyMlDsaIdTokenHint(c.get('tenant'), hint)
+  if (!payload) return null
+  return {
+    sub: payload.sub,
+    aud: payload.aud,
+    ...(typeof payload.sid === 'string' ? { sid: payload.sid } : {}),
+  }
 }
 
 // post_logout_redirect_uri 精确匹配 client 注册列表(否则不回跳,渲染确认)。
@@ -58,7 +58,7 @@ function resolveRedirect(
     : null
 }
 
-// 发 back-channel logout_token 到 RP backchannel_logout_uri(签名同 ID token 密钥,含 sid/sub)。
+// 发 back-channel logout_token 到 RP backchannel_logout_uri(active ML-DSA-65 密钥签名,同 ID token;含 sid/sub)。
 async function sendBackchannelLogout(
   c: Context<XidHonoEnv>,
   input: { client: Awaited<ReturnType<typeof findClient>>; sub?: string; sid?: string },
@@ -71,7 +71,6 @@ async function sendBackchannelLogout(
   if (!input.sub && !input.sid) return
   try {
     const ctx = c.get('tenant')
-    const signer = await loadActiveSigner(ctx, c.env.KEK)
     const now = Math.floor(Date.now() / 1000)
     const payload: Record<string, unknown> = {
       iss: ctx.issuer,
@@ -83,10 +82,7 @@ async function sendBackchannelLogout(
     }
     if (input.sub) payload['sub'] = input.sub
     if (input.sid) payload['sid'] = input.sid
-    const logoutToken = await signJwt(
-      { header: { alg: signer.alg, kid: signer.kid, typ: 'logout+jwt' }, payload },
-      signer.privateKey,
-    )
+    const { token: logoutToken } = await signPqJwt(ctx, c.env.KEK, { typ: 'logout+jwt', payload })
     const response = await fetch(client.backchannelLogoutUri, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
