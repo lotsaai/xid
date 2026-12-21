@@ -19,9 +19,10 @@ use crate::token::{verify_token, Claims, TokenVerifyOptions, VerifiedToken};
 pub struct XidClientConfig {
     /// XID 实例 issuer,如 "https://xid.dev" 或自托管域名
     pub issuer: String,
-    /// 期望的 audience(通常是你的应用 client_id 或 API resource)
-    /// 留 None 则跳过 aud 校验(内部服务间信任场景)
+    /// Resource audience, required for access token verification.
     pub audience: Option<String>,
+    /// Optional exact tenant binding for access token verification.
+    pub tenant_id: Option<String>,
     /// 应用自己持有的 short-lived JWT cookie 名。None 时禁用 cookie fallback。
     pub session_cookie_name: Option<String>,
     /// nbf/exp 宽松窗口(秒),用于处理时钟轻微不同步
@@ -34,6 +35,7 @@ impl XidClientConfig {
         Self {
             issuer: issuer.into(),
             audience: None,
+            tenant_id: None,
             session_cookie_name: None,
             leeway_seconds: 0,
         }
@@ -41,6 +43,11 @@ impl XidClientConfig {
 
     pub fn with_audience(mut self, aud: impl Into<String>) -> Self {
         self.audience = Some(aud.into());
+        self
+    }
+
+    pub fn with_tenant_id(mut self, tenant_id: impl Into<String>) -> Self {
+        self.tenant_id = Some(tenant_id.into());
         self
     }
 
@@ -100,12 +107,14 @@ impl XidClient {
     /// 使用默认 reqwest::Client 构建
     pub fn new(config: XidClientConfig) -> XidResult<Self> {
         let http = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(std::time::Duration::from_secs(10))
             .build()
             .map_err(XidError::JwksFetch)?;
         Ok(Self::with_http_client(config, http))
     }
 
-    /// 使用自定义 reqwest::Client 构建(便于测试注入 mock 或复用连接池)
+    /// Construct with a trusted HTTP client configured not to follow redirects.
     pub fn with_http_client(config: XidClientConfig, http: reqwest::Client) -> Self {
         let cache = JwksCache::new(&config.issuer, http);
         Self {
@@ -158,6 +167,7 @@ impl XidClient {
             issuer: self.config.issuer.clone(),
             audience: self.config.audience.clone(),
             leeway_seconds: self.config.leeway_seconds,
+            tenant_id: self.config.tenant_id.clone(),
         }
     }
 

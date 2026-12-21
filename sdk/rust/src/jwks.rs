@@ -1,191 +1,198 @@
-//! JWKS 拉取与缓存
-//!
-//! - 首次访问时从 issuer + "/jwks" 拉取公钥集
-//! - 内存缓存,TTL 1 小时(与 XID KV 侧 JWKS 缓存对齐)
-//! - 找不到 kid 时触发一次强制刷新,避免密钥轮换期间漏判
+//! Trusted remote key selection and ML-DSA-65 compact JWS verification.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use jsonwebtoken::{Algorithm, DecodingKey};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use ml_dsa::{EncodedVerifyingKey, MlDsa65, Signature, Verifier, VerifyingKey};
 use serde::Deserialize;
-use tokio::sync::RwLock;
+use serde_json::Value;
+use tokio::sync::Mutex;
 
-use crate::error::{XidError, XidResult};
+pub(crate) const ALGORITHM: &str = "ML-DSA-65";
+const TTL: Duration = Duration::from_secs(3600);
+const MISS_INTERVAL: Duration = Duration::from_secs(5);
+const MAX_JWKS_SIZE: usize = 1 << 20;
 
-/// JWKS 缓存 TTL:1 小时
-const JWKS_CACHE_TTL: Duration = Duration::from_secs(3600);
+type PublicKey = VerifyingKey<MlDsa65>;
+type Result<T> = std::result::Result<T, String>;
 
-/// 单条 JWK 原始表示(仅取 SDK 需要的字段)
-#[derive(Debug, Clone, Deserialize)]
-pub struct RawJwk {
-    /// 密钥 ID
-    pub kid: String,
-    /// 算法
-    pub alg: Option<String>,
-    /// 密钥类型:EC / RSA
-    pub kty: String,
-    /// EC: 曲线
-    pub crv: Option<String>,
-    /// EC: x 坐标(base64url)
-    pub x: Option<String>,
-    /// EC: y 坐标(base64url)
-    pub y: Option<String>,
-    /// RSA: modulus(base64url)
-    pub n: Option<String>,
-    /// RSA: exponent(base64url)
-    pub e: Option<String>,
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProtectedHeader {
+    alg: String,
+    typ: String,
+    kid: String,
 }
 
-/// JWKS 响应结构
-#[derive(Debug, Deserialize)]
-pub struct JwksResponse {
-    pub keys: Vec<RawJwk>,
+#[derive(Deserialize)]
+struct RawJwk {
+    kid: Option<String>,
+    alg: Option<String>,
+    kty: Option<String>,
+    #[serde(rename = "pub")]
+    public: Option<String>,
+    #[serde(flatten)]
+    parameters: HashMap<String, Value>,
 }
 
-/// 一条已解析的公钥条目
-#[derive(Clone)]
-pub struct ParsedKey {
-    pub kid: String,
-    pub algorithm: Algorithm,
-    pub decoding_key: DecodingKey,
+#[derive(Deserialize)]
+struct JwksResponse {
+    keys: Vec<RawJwk>,
 }
 
-/// JWKS 缓存状态
-struct CacheEntry {
-    /// kid -> ParsedKey 映射
-    keys: HashMap<String, ParsedKey>,
-    /// 上次刷新时间
-    fetched_at: Instant,
+#[derive(Default)]
+struct Cache {
+    keys: HashMap<String, Arc<PublicKey>>,
+    fetched: Option<Instant>,
+    miss_refresh: Option<Instant>,
 }
 
-/// JWKS 缓存与加载器
 pub struct JwksCache {
-    /// JWKS endpoint URL(issuer + "/jwks")
-    jwks_url: String,
+    uri: String,
     http: reqwest::Client,
-    cache: Arc<RwLock<Option<CacheEntry>>>,
+    cache: Mutex<Cache>,
 }
 
 impl JwksCache {
     pub fn new(issuer: &str, http: reqwest::Client) -> Self {
-        // 标准化:去除末尾 /,再拼 /jwks
-        let base = issuer.trim_end_matches('/');
-        let jwks_url = format!("{base}/jwks");
+        Self::from_uri(&format!("{}/jwks", issuer.trim_end_matches('/')), http)
+    }
+
+    pub(crate) fn from_uri(uri: &str, http: reqwest::Client) -> Self {
         Self {
-            jwks_url,
+            uri: uri.to_owned(),
             http,
-            cache: Arc::new(RwLock::new(None)),
+            cache: Mutex::new(Cache::default()),
         }
     }
 
-    /// 按 kid 取解析后的公钥。
-    /// 缓存命中且未过期则直接返回;否则刷新后再查。
-    pub async fn get_key(&self, kid: &str) -> XidResult<ParsedKey> {
-        // 先尝试读缓存
+    async fn get_key(&self, kid: &str) -> Result<Arc<PublicKey>> {
+        let mut cache = self.cache.lock().await;
+        let stale = cache.fetched.is_none_or(|fetched| fetched.elapsed() >= TTL);
+        if !stale {
+            if let Some(key) = cache.keys.get(kid) {
+                return Ok(Arc::clone(key));
+            }
+            if cache
+                .miss_refresh
+                .is_some_and(|miss| miss.elapsed() < MISS_INTERVAL)
+            {
+                return Err("Unknown signing key".into());
+            }
+            cache.miss_refresh = Some(Instant::now());
+        }
+        cache.keys = self.fetch().await?;
+        cache.fetched = Some(Instant::now());
+        cache.keys.get(kid).cloned().ok_or_else(|| {
+            cache.miss_refresh = Some(Instant::now());
+            "Unknown signing key".into()
+        })
+    }
+
+    async fn fetch(&self) -> Result<HashMap<String, Arc<PublicKey>>> {
+        let url = reqwest::Url::parse(&self.uri).map_err(|err| err.to_string())?;
+        let test_loopback = cfg!(test)
+            && url.scheme() == "http"
+            && matches!(url.host_str(), Some("127.0.0.1" | "[::1]"));
+        if (!test_loopback && url.scheme() != "https")
+            || url.host().is_none()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.fragment().is_some()
         {
-            let guard = self.cache.read().await;
-            if let Some(entry) = guard.as_ref() {
-                if entry.fetched_at.elapsed() < JWKS_CACHE_TTL {
-                    if let Some(k) = entry.keys.get(kid) {
-                        return Ok(k.clone());
-                    }
-                    // 缓存有效但 kid 不存在 -> 触发强制刷新(密钥轮换场景)
-                }
-            }
+            return Err("JWKS requires a trusted HTTPS endpoint".into());
         }
-
-        // 刷新缓存
-        self.refresh().await?;
-
-        // 再次查询
-        let guard = self.cache.read().await;
-        let entry = guard.as_ref().ok_or_else(|| {
-            XidError::JwksInvalid("cache empty after refresh".to_owned())
-        })?;
-        entry
-            .keys
-            .get(kid)
-            .cloned()
-            .ok_or_else(|| XidError::KeyNotFound { kid: kid.to_owned() })
+        let mut response = self
+            .http
+            .get(url.clone())
+            .send()
+            .await
+            .map_err(|err| err.to_string())?;
+        if response.url() != &url || !response.status().is_success() {
+            return Err("Trusted JWKS endpoint did not return success".into());
+        }
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|err| err.to_string())? {
+            if body.len() + chunk.len() > MAX_JWKS_SIZE {
+                return Err("JWKS exceeds size limit".into());
+            }
+            body.extend_from_slice(&chunk);
+        }
+        parse_keys(&body)
     }
 
-    /// 强制刷新 JWKS
-    async fn refresh(&self) -> XidResult<()> {
-        let resp: JwksResponse = self
-            .http
-            .get(&self.jwks_url)
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
-
-        let mut keys = HashMap::new();
-        for raw in resp.keys {
-            match parse_jwk(&raw) {
-                Ok(parsed) => {
-                    keys.insert(parsed.kid.clone(), parsed);
-                }
-                Err(e) => {
-                    // 跳过无法解析的单条 key,避免一条坏 key 阻断全部
-                    tracing::warn!(kid = %raw.kid, error = %e, "skipping unusable JWK entry");
-                }
-            }
+    pub(crate) async fn verify(&self, token: &str, allowed_types: &[&str]) -> Result<Vec<u8>> {
+        let (input, encoded_signature) = token.rsplit_once('.').ok_or("Invalid compact JWT")?;
+        let (encoded_header, encoded_payload) =
+            input.split_once('.').ok_or("Invalid compact JWT")?;
+        let header: ProtectedHeader = serde_json::from_slice(&decode_segment(encoded_header)?)
+            .map_err(|_| "Invalid JWT header")?;
+        if header.alg != ALGORITHM
+            || !allowed_types.contains(&header.typ.as_str())
+            || header.kid.trim().is_empty()
+        {
+            return Err("Invalid ML-DSA-65 JWT header".into());
         }
-
-        let mut guard = self.cache.write().await;
-        *guard = Some(CacheEntry {
-            keys,
-            fetched_at: Instant::now(),
-        });
-        Ok(())
+        let payload = decode_segment(encoded_payload)?;
+        let raw_signature = decode_segment(encoded_signature)?;
+        let signature = Signature::<MlDsa65>::try_from(raw_signature.as_slice())
+            .map_err(|_| "Invalid ML-DSA-65 signature encoding")?;
+        self.get_key(&header.kid)
+            .await?
+            .verify(input.as_bytes(), &signature)
+            .map_err(|_| "ML-DSA-65 signature verification failed")?;
+        Ok(payload)
     }
 }
 
-/// 将单条 RawJwk 解析为可用的 DecodingKey
-fn parse_jwk(raw: &RawJwk) -> XidResult<ParsedKey> {
-    match raw.kty.as_str() {
-        "EC" => {
-            let x = raw.x.as_deref().ok_or_else(|| {
-                XidError::JwksInvalid(format!("EC key {} missing x", raw.kid))
-            })?;
-            let y = raw.y.as_deref().ok_or_else(|| {
-                XidError::JwksInvalid(format!("EC key {} missing y", raw.kid))
-            })?;
-            let crv = raw.crv.as_deref().unwrap_or("P-256");
-            // jsonwebtoken 只支持 P-256(ES256)
-            if crv != "P-256" {
-                return Err(XidError::UnsupportedAlgorithm {
-                    alg: format!("EC/{crv}"),
-                });
-            }
-            let decoding_key = DecodingKey::from_ec_components(x, y)
-                .map_err(XidError::JwtValidation)?;
-            Ok(ParsedKey {
-                kid: raw.kid.clone(),
-                algorithm: Algorithm::ES256,
-                decoding_key,
-            })
-        }
-        "RSA" => {
-            let n = raw.n.as_deref().ok_or_else(|| {
-                XidError::JwksInvalid(format!("RSA key {} missing n", raw.kid))
-            })?;
-            let e = raw.e.as_deref().ok_or_else(|| {
-                XidError::JwksInvalid(format!("RSA key {} missing e", raw.kid))
-            })?;
-            let decoding_key = DecodingKey::from_rsa_components(n, e)
-                .map_err(XidError::JwtValidation)?;
-            Ok(ParsedKey {
-                kid: raw.kid.clone(),
-                algorithm: Algorithm::RS256,
-                decoding_key,
-            })
-        }
-        other => Err(XidError::UnsupportedAlgorithm {
-            alg: other.to_owned(),
-        }),
+fn decode_segment(value: &str) -> Result<Vec<u8>> {
+    let bytes = URL_SAFE_NO_PAD
+        .decode(value)
+        .map_err(|_| "Invalid base64url segment")?;
+    if value.is_empty() || URL_SAFE_NO_PAD.encode(&bytes) != value {
+        return Err("Noncanonical base64url segment".into());
     }
+    Ok(bytes)
+}
+
+fn parse_keys(body: &[u8]) -> Result<HashMap<String, Arc<PublicKey>>> {
+    let doc: JwksResponse = serde_json::from_slice(body).map_err(|_| "Malformed JWKS")?;
+    let mut seen = HashSet::new();
+    let mut keys = HashMap::new();
+    for raw in doc.keys {
+        let Some(kid) = raw.kid.filter(|kid| !kid.trim().is_empty()) else {
+            continue;
+        };
+        if !seen.insert(kid.clone()) {
+            return Err("Duplicate JWKS key identifier".into());
+        }
+        if raw.kty.as_deref() != Some("AKP")
+            || raw.alg.as_deref() != Some(ALGORITHM)
+            || raw.parameters.contains_key("priv")
+            || raw.parameters.contains_key("d")
+            || raw
+                .parameters
+                .get("use")
+                .is_some_and(|use_| use_.as_str() != Some("sig"))
+            || raw.parameters.get("key_ops").is_some_and(|ops| {
+                ops.as_array()
+                    .is_none_or(|ops| ops.len() != 1 || ops[0].as_str() != Some("verify"))
+            })
+        {
+            continue;
+        }
+        let Some(public) = raw.public.as_deref() else {
+            continue;
+        };
+        let Ok(bytes) = decode_segment(public) else {
+            continue;
+        };
+        let Ok(encoded) = EncodedVerifyingKey::<MlDsa65>::try_from(bytes.as_slice()) else {
+            continue;
+        };
+        keys.insert(kid, Arc::new(PublicKey::decode(&encoded)));
+    }
+    Ok(keys)
 }

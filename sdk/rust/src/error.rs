@@ -9,7 +9,7 @@ pub type XidResult<T> = Result<T, XidError>;
 pub enum XidError {
     /// JWT 解码或验证失败
     #[error("JWT validation failed: {0}")]
-    JwtValidation(#[from] jsonwebtoken::errors::Error),
+    JwtValidation(String),
 
     /// JWKS 拉取失败
     #[error("Failed to fetch JWKS: {0}")]

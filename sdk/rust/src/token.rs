@@ -1,14 +1,13 @@
 //! JWT 验证:networkless 签名验证 + claims 校验
 //!
-//! 支持算法:ES256(主)、RS256(兼容)
-//! 必须校验:iss / aud / exp / iat / nbf(存在时)
+//! XID access tokens require ML-DSA-65, issuer, audience, tenant and lifetime.
 //! 公钥来源:JwksCache(本地缓存,不需要每次网络请求)
 
-use jsonwebtoken::{decode, decode_header, Algorithm, Validation};
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{XidError, XidResult};
-use crate::jwks::JwksCache;
+use crate::jwks::{JwksCache, ALGORITHM};
 
 /// 标准 + XID 扩展 claims
 ///
@@ -17,6 +16,8 @@ use crate::jwks::JwksCache;
 pub struct Claims {
     /// 签发方(issuer)
     pub iss: String,
+    /// Signed XID tenant identifier.
+    pub tenant_id: String,
     /// 主体(user id)
     pub sub: String,
     /// 受众(client_id 或 resource audience)
@@ -66,8 +67,13 @@ impl Claims {
             Some(serde_json::Value::String(s)) => vec![s.clone()],
             Some(serde_json::Value::Array(arr)) => arr
                 .iter()
-                .filter_map(|v| v.as_str().map(str::to_owned))
-                .collect(),
+                .map(|v| {
+                    v.as_str()
+                        .filter(|s| !s.trim().is_empty())
+                        .map(str::to_owned)
+                })
+                .collect::<Option<Vec<_>>>()
+                .unwrap_or_default(),
             _ => vec![],
         }
     }
@@ -100,7 +106,7 @@ pub struct VerifiedToken {
     /// 解析后的 claims
     pub claims: Claims,
     /// 实际使用的签名算法
-    pub algorithm: Algorithm,
+    pub algorithm: &'static str,
 }
 
 /// JWT 验证配置
@@ -108,43 +114,30 @@ pub struct VerifiedToken {
 pub struct TokenVerifyOptions {
     /// 期望的 issuer(必须完全匹配)
     pub issuer: String,
-    /// 期望的 audience(留空则跳过 aud 校验)
-    /// 注意:跳过 aud 仅适用于内部服务间调用,对外服务必须指定
+    /// Expected resource audience. Verification fails if it is absent.
     pub audience: Option<String>,
     /// 是否允许 nbf 宽松(提前 N 秒)
     pub leeway_seconds: u64,
+    /// Optional exact tenant binding.
+    pub tenant_id: Option<String>,
 }
 
-/// 验证一条 access token JWT
-///
-/// 流程:
-/// 1. 解析 header 取 kid 和 alg
-/// 2. 从 JwksCache 取对应公钥(可能触发一次 HTTP 请求)
-/// 3. 用 jsonwebtoken 验签 + claims 校验
+/// Verify an XID access token against the trusted issuer's ML-DSA-65 JWKS.
 pub async fn verify_token(
     token: &str,
     opts: &TokenVerifyOptions,
     cache: &JwksCache,
 ) -> XidResult<VerifiedToken> {
-    // 1. 解析 header(不验签)
-    let header = decode_header(token).map_err(XidError::JwtValidation)?;
-
-    let kid = header.kid.ok_or(XidError::MissingKid)?;
-
-    // 2. 取公钥
-    let parsed_key = cache.get_key(&kid).await?;
-
-    // 3. 构造验证参数
-    let algorithm = parsed_key.algorithm;
-    let validation = build_validation(algorithm, opts);
-
-    // 4. 验签 + claims 解码
-    let token_data = decode::<Claims>(token, &parsed_key.decoding_key, &validation)
+    let expected_aud = opts
+        .audience
+        .as_ref()
+        .filter(|s| !s.trim().is_empty())
+        .ok_or(XidError::AudienceMismatch)?;
+    let body = cache
+        .verify(token, &["at+jwt", "application/at+jwt"])
+        .await
         .map_err(XidError::JwtValidation)?;
-
-    let claims = token_data.claims;
-
-    // 5. 手动校验 iss(jsonwebtoken 的 iss 校验在 validation 中已处理,这里双保险)
+    let claims: Claims = serde_json::from_slice(&body)?;
     if claims.iss != opts.issuer {
         return Err(XidError::IssuerMismatch {
             expected: opts.issuer.clone(),
@@ -152,18 +145,40 @@ pub async fn verify_token(
         });
     }
 
-    // 6. 校验 aud(如果调用方指定了期望 audience)
-    if let Some(expected_aud) = &opts.audience {
-        let audiences = claims.audiences();
-        if !audiences.contains(expected_aud) {
-            return Err(XidError::AudienceMismatch);
-        }
+    if opts.issuer.is_empty() || !claims.audiences().contains(expected_aud) {
+        return Err(XidError::AudienceMismatch);
     }
-
+    if claims.sub.trim().is_empty()
+        || claims.tenant_id.trim().is_empty()
+        || opts
+            .tenant_id
+            .as_deref()
+            .is_some_and(|expected| claims.tenant_id != expected)
+        || claims.extra.contains_key("cnf")
+    {
+        return Err(XidError::JwtValidation(
+            "Invalid subject, tenant or sender binding".into(),
+        ));
+    }
+    let nbf = claims
+        .nbf
+        .ok_or_else(|| XidError::JwtValidation("Missing nbf claim".into()))?;
+    if claims.exp <= claims.iat.max(nbf) {
+        return Err(XidError::JwtValidation("Invalid token lifetime".into()));
+    }
+    let now = Utc::now().timestamp();
+    let leeway = i64::try_from(opts.leeway_seconds)
+        .map_err(|_| XidError::JwtValidation("Invalid clock tolerance".into()))?;
+    if claims.exp <= now.saturating_sub(leeway) {
+        return Err(XidError::TokenExpired);
+    }
+    if claims.iat.max(nbf) > now.saturating_add(leeway) {
+        return Err(XidError::NotYetValid);
+    }
     Ok(VerifiedToken {
         raw: token.to_owned(),
         claims,
-        algorithm,
+        algorithm: ALGORITHM,
     })
 }
 
@@ -179,6 +194,7 @@ mod tests {
     fn make_claims(iss: &str, aud: Option<serde_json::Value>) -> Claims {
         Claims {
             iss: iss.to_owned(),
+            tenant_id: "tenant_test".to_owned(),
             sub: "user_001".to_owned(),
             aud,
             exp: 9999999999,
@@ -281,6 +297,42 @@ mod tests {
     }
 
     // ------------------------------------------------------------------
+    #[tokio::test]
+    async fn verifies_shared_pq_vector_and_rejects_other_profiles() {
+        let vectors: serde_json::Value =
+            serde_json::from_str(include_str!("../../testdata/pq/vectors.json")).unwrap();
+        let mut server = mockito::Server::new_async().await;
+        let keys = server
+            .mock("GET", "/jwks")
+            .with_body(vectors["jwks"].to_string())
+            .expect(1)
+            .create_async()
+            .await;
+        let cache = JwksCache::new(&server.url(), reqwest::Client::new());
+        let mut opts = TokenVerifyOptions {
+            issuer: vectors["issuer"].as_str().unwrap().into(),
+            audience: Some(vectors["audience"].as_str().unwrap().into()),
+            tenant_id: Some(vectors["tenant"].as_str().unwrap().into()),
+            leeway_seconds: 0,
+        };
+        let token = |name: &str| vectors["tokens"][name].as_str().unwrap();
+        for name in ["ES256-access", "ES384-access", "ML-DSA-65-id"] {
+            assert!(
+                verify_token(token(name), &opts, &cache).await.is_err(),
+                "{name}"
+            );
+        }
+        let verified = verify_token(token("ML-DSA-65-access"), &opts, &cache)
+            .await
+            .unwrap();
+        assert_eq!(verified.claims.sub, "user-vector");
+        opts.tenant_id = Some("wrong-tenant".into());
+        assert!(verify_token(token("ML-DSA-65-access"), &opts, &cache)
+            .await
+            .is_err());
+        keys.assert_async().await;
+    }
+
     // TokenVerifyOptions defaults
     // ------------------------------------------------------------------
 
@@ -290,32 +342,10 @@ mod tests {
             issuer: "https://xid.dev".to_owned(),
             audience: Some("client_x".to_owned()),
             leeway_seconds: 60,
+            tenant_id: None,
         };
         assert_eq!(opts.issuer, "https://xid.dev");
         assert_eq!(opts.audience, Some("client_x".to_owned()));
         assert_eq!(opts.leeway_seconds, 60);
     }
-}
-
-/// 构造 jsonwebtoken Validation 参数
-fn build_validation(alg: Algorithm, opts: &TokenVerifyOptions) -> Validation {
-    let mut v = Validation::new(alg);
-
-    // 设置 issuer
-    v.set_issuer(&[&opts.issuer]);
-
-    // audience 校验交给上层手动处理(jsonwebtoken 的 aud 字段可能是字符串或数组,
-    // 统一在 Claims::audiences() 处理更安全)
-    v.validate_aud = false;
-
-    // nbf 宽松(默认允许 0 秒偏差)
-    v.leeway = opts.leeway_seconds;
-
-    // 强制校验 exp
-    v.validate_exp = true;
-
-    // 强制校验 nbf
-    v.validate_nbf = true;
-
-    v
 }
