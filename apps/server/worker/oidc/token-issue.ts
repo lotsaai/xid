@@ -139,7 +139,7 @@ export function accessOptions(input: {
   return opts
 }
 
-// 签发 access token JWT(claims -> signAccessTokenClaims)。RBAC 注入走 issueUserAccessToken(有用户上下文时)。
+// 签发 access token JWT(claims -> signMlDsaJwt with the active ML-DSA-65 key)。RBAC 注入走 issueUserAccessToken(有用户上下文时)。
 export async function issueAccessToken(
   tc: TokenContext,
   input: {

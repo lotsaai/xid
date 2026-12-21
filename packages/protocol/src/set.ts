@@ -1,14 +1,19 @@
-import type { SigningAlg, TenantContext } from '@xid-kit/types'
-import { signJwt } from '@xid-kit/crypto'
+// RFC 8417 Security Event Tokens, signed only with the caller's ML-DSA-65 signer (the TenantContext's
+// active PQ key). There is no classical path: a caller without a signer must fail closed.
+
+import type { TenantContext } from '@xid-kit/types'
+import { signMlDsaJwt } from '@xid-kit/crypto'
 
 export type SetDelivery = {
   streamId: string
   endpoint: string
 }
 
+export type SetSigner = { kid: string; privateKey: CryptoKey }
+
 export type SetEventInput = {
   ctx: TenantContext
-  signingKey: CryptoKey
+  signer: SetSigner
   eventType: string
   subject: Record<string, unknown>
   audience: string
@@ -16,24 +21,13 @@ export type SetEventInput = {
   ttlSec?: number
 }
 
-function activeAlg(ctx: TenantContext): SigningAlg {
-  const kid = ctx.signingKeys.activeKid
-  const material = ctx.signingKeys.keys.find((k) => k.kid === kid)
-  return material?.alg ?? ctx.signingKeys.defaultAlg
-}
-
-function activeKid(ctx: TenantContext): string {
-  return ctx.signingKeys.activeKid
-}
-
 export async function signSet(input: SetEventInput): Promise<string> {
   const now = input.now ?? Math.floor(Date.now() / 1000)
   const ttlSec = input.ttlSec ?? 300
-  const alg = activeAlg(input.ctx)
-  const kid = activeKid(input.ctx)
-  return signJwt(
+  return signMlDsaJwt(
     {
-      header: { alg, kid, typ: 'secevent+jwt' },
+      kid: input.signer.kid,
+      typ: 'secevent+jwt',
       payload: {
         iss: input.ctx.issuer,
         aud: input.audience,
@@ -43,7 +37,7 @@ export async function signSet(input: SetEventInput): Promise<string> {
         events: { [input.eventType]: input.subject },
       },
     },
-    input.signingKey,
+    input.signer.privateKey,
   )
 }
 

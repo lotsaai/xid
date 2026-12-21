@@ -68,5 +68,5 @@ export { STANDARD_OIDC_SCOPES, parseScopeSet, hasScope } from './scopes'
 export type { NormalizedPublicJwk, NormalizedPublicJwks, PublicJwksError } from './client-jwks'
 export { normalizePublicJwks } from './client-jwks'
 
-export type { SetDelivery, SetEventInput } from './set'
+export type { SetDelivery, SetEventInput, SetSigner } from './set'
 export { signSet, CAEP_SESSION_REVOKED, RISC_ACCOUNT_CREDENTIAL_CHANGE } from './set'

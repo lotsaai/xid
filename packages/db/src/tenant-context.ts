@@ -2,13 +2,10 @@
 // 本层只组装结构(私钥仍为密文,解密在 crypto 包);租户不存在/暂停走 Result,意外才 throw。
 
 import type {
-  ActiveSigningKeySet,
   HostedAuthPolicy,
   XidError,
   Result,
-  SigningAlg,
   PqSigningKeyMaterial,
-  SigningKeyMaterial,
   SigningKeyStatus,
   TenantContext,
   TenantPolicy,
@@ -85,7 +82,6 @@ type OrgRow = typeof schema.organizations.$inferSelect
 type InstanceSigningKeyRow = typeof schema.instanceSigningKeys.$inferSelect
 type CustomHostnameRow = typeof schema.customHostnames.$inferSelect
 
-const SIGNING_ALGS = new Set<SigningAlg>(['ES256', 'RS256', 'PS256'])
 const SIGNING_STATUSES = new Set<SigningKeyStatus>(['active', 'next', 'retiring'])
 const DEFAULT_ORG_SLUG = 'default'
 
@@ -203,38 +199,8 @@ export function buildPolicy(
   return result
 }
 
-// 私钥仍为密文,本层不解密。
-function buildSigningKeySet(rows: InstanceSigningKeyRow[]): ActiveSigningKeySet {
-  const keys: SigningKeyMaterial[] = rows
-    .filter(
-      (r) =>
-        SIGNING_ALGS.has(r.alg as SigningAlg) && SIGNING_STATUSES.has(r.status as SigningKeyStatus),
-    )
-    .map((r) => ({
-      kid: r.kid,
-      alg: r.alg as SigningAlg,
-      status: r.status as SigningKeyStatus,
-      publicKeyJwk: r.publicKeyJwk as unknown as JsonWebKey,
-      encryptedPrivateKey: {
-        iv: new Uint8Array(r.privateKeyIv),
-        ciphertext: new Uint8Array(r.privateKeyCiphertext),
-        tag: new Uint8Array(r.privateKeyTag),
-        kekVersion: r.kekVersion,
-        kid: r.kid,
-        alg: r.alg as SigningAlg,
-      },
-    }))
-  const active = keys.find((k) => k.status === 'active')
-  return {
-    activeKid: active?.kid ?? keys[0]?.kid ?? '',
-    defaultAlg: active?.alg ?? 'ES256',
-    keys,
-  }
-}
-
-// One instance_signing_keys table, split into lanes by alg: ML-DSA-65 rows go only into
-// pqSigningKeys, and the SIGNING_ALGS filter in buildSigningKeySet keeps them out of the classical
-// kid set and signer.
+// XID signs and verifies its own tokens only with ML-DSA-65, so only those rows are loaded, into
+// pqSigningKeys; classical rows never reach a TenantContext. 私钥仍为密文,本层不解密。
 function buildPqSigningKeys(rows: InstanceSigningKeyRow[]): PqSigningKeyMaterial[] {
   return rows
     .filter((r) => r.alg === PQ_SIGNING_ALG && SIGNING_STATUSES.has(r.status as SigningKeyStatus))
@@ -275,6 +241,7 @@ async function loadInstanceSigningKeys(
     .where(
       and(
         eq(schema.instanceSigningKeys.instanceId, instanceId),
+        eq(schema.instanceSigningKeys.alg, PQ_SIGNING_ALG),
         inArray(schema.instanceSigningKeys.status, ['active', 'next', 'retiring']),
       ),
     )
@@ -306,7 +273,8 @@ async function buildContext(
       ? {}
       : { hostedAuthOrigin: options.hostedAuthOrigin }),
     defaultLocale: instance.defaultLocale,
-    signingKeys: buildSigningKeySet(signingRows),
+    // shortcut: always-empty classical set kept on the type until fixtures stop setting it.
+    signingKeys: { activeKid: '', defaultAlg: 'ES256', keys: [] },
     ...(pqSigningKeys.length > 0 ? { pqSigningKeys } : {}),
     policy: buildPolicy(instance, org, policy),
   }

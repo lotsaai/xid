@@ -31,7 +31,8 @@ function toBase64(bytes: Uint8Array): string {
   return btoa(s)
 }
 
-// 构建带真实 active ES256 与 ML-DSA-65 密钥 + 已知 KEK 的 TenantContext(loadActiveSigner / loadPqSigner 可解密签名)。
+// TenantContext with a real active ML-DSA-65 key and a known KEK (loadPqSigner can sign). The ES256
+// key exists only so tests can produce genuine classical signatures that every verifier must reject.
 export async function buildTestTenant(): Promise<TestTenant> {
   const kekRaw = crypto.getRandomValues(new Uint8Array(32))
   const { material } = await generateTenantSigningKey({

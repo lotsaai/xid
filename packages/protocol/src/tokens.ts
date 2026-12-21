@@ -8,19 +8,10 @@ import type {
   ConfirmationClaim,
   IdTokenClaims,
   OrganizationMembershipRole,
-  SigningAlg,
   TenantContext,
 } from '@xid-kit/types'
-import { signJwt } from '@xid-kit/crypto'
 
 const DEFAULT_ACCESS_TTL_SEC = 3600
-
-function activeKey(ctx: TenantContext): { kid: string; alg: SigningAlg } {
-  const kid = ctx.signingKeys.activeKid
-  const material = ctx.signingKeys.keys.find((k) => k.kid === kid)
-  const alg = material?.alg ?? ctx.signingKeys.defaultAlg
-  return { kid, alg }
-}
 
 export type AuthSubject = {
   userId: string
@@ -158,25 +149,6 @@ export function buildAccessTokenClaims(input: {
   }
   if (input.options) applyAccessOptions(claims, input.options)
   return claims
-}
-
-export async function signClaims(
-  ctx: TenantContext,
-  signingKey: CryptoKey,
-  payload: IdTokenClaims | AccessTokenClaims,
-): Promise<string> {
-  const { kid, alg } = activeKey(ctx)
-  return signJwt({ header: { alg, kid }, payload }, signingKey)
-}
-
-// RFC9068:access token 使用 typ=at+jwt,避免与 ID Token 混用。
-export async function signAccessTokenClaims(
-  ctx: TenantContext,
-  signingKey: CryptoKey,
-  payload: AccessTokenClaims,
-): Promise<string> {
-  const { kid, alg } = activeKey(ctx)
-  return signJwt({ header: { alg, kid, typ: 'at+jwt' }, payload }, signingKey)
 }
 
 export { DEFAULT_ACCESS_TTL_SEC }
