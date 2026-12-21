@@ -61,7 +61,8 @@ final class XidClient
     /**
      * @param array<string, mixed> $config  配置数组,支持以下键:
      *   - issuer        (string, 必填)  XID issuer URI,例如 "https://xid.dev"
-     *   - audience      (string|null)   期望的 audience;null 跳过 aud 验证
+     *   - audience      (string|null)   Required resource audience for access token verification.
+     *   - tenant_id     (string|null)   Optional exact signed tenant binding.
      *   - jwks_uri      (string|null)   自定义 JWKS URI;默认 "{issuer}/jwks"
      *   - cache         (CacheInterface|null)  PSR-16 缓存;null 禁用缓存
      *   - jwks_ttl      (int)           JWKS 缓存 TTL 秒数,默认 3600
@@ -108,7 +109,8 @@ final class XidClient
             $httpClient,
             $requestFactory,
         );
-        $this->jwtVerifier  = new JwtVerifier($this->jwksCache, $issuer, $audience, $clockLeeway);
+        $tenantId = isset($config['tenant_id']) ? (string) $config['tenant_id'] : null;
+        $this->jwtVerifier = new JwtVerifier($this->jwksCache, $issuer, $audience, $clockLeeway, $tenantId);
         $this->authenticator = new RequestAuthenticator(
             $this->jwtVerifier,
             $cookieName,

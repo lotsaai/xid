@@ -4,199 +4,154 @@ declare(strict_types=1);
 
 namespace Xid\Jwt;
 
-use Firebase\JWT\JWK;
-use Firebase\JWT\JWT;
-use Firebase\JWT\Key;
-use Xid\Exception\JwksException;
 use Xid\Exception\TokenException;
 
-/**
- * JWT access token 验证器。
- *
- * 支持算法:ES256(主)、RS256(兼容老客户端),不支持 none/HS256。
- * 验证顺序:
- *   1. 解码头部取 kid
- *   2. 从 JwksCache 拉对应公钥
- *   3. firebase/php-jwt 验证签名
- *   4. 验证 iss / aud / exp / iat / nbf claims
- *
- * networkless 路径:若 JwksCache 命中本地缓存则无网络 I/O。
- */
+/** Verify only XID ML-DSA-65 access tokens against the configured JWKS. */
 final class JwtVerifier
 {
-    private const SUPPORTED_ALGORITHMS = ['ES256', 'RS256'];
+    // PHP's OpenSSL extension uses algorithm ID zero for a signature with no external digest.
+    private const NO_EXTERNAL_DIGEST = 0;
+    private float $nextRefresh = 0.0;
 
-    /**
-     * @param string $expectedIssuer  期望的 issuer URI,例如 https://xid.dev
-     * @param string|null $expectedAudience  期望的 audience;null 表示跳过 aud 检查
-     *                                       (M2M 等场景可自行处理 aud)
-     * @param int $clockLeeway  时钟偏差容忍秒数(默认 0,firebase/php-jwt 内部支持)
-     */
     public function __construct(
         private readonly JwksCache $jwksCache,
-        private readonly string $expectedIssuer,
-        private readonly string|null $expectedAudience = null,
+        private readonly string $issuer,
+        private readonly ?string $audience = null,
         private readonly int $clockLeeway = 0,
+        private readonly ?string $tenantId = null,
     ) {}
 
-    /**
-     * 验证 JWT 字符串,返回解码后的 claims。
-     *
-     * @param string $token  原始 JWT 字符串(不含 "Bearer " 前缀)
-     * @throws TokenException  签名无效、claims 不符或 token 过期
-     * @throws JwksException   JWKS 拉取失败
-     */
     public function verify(string $token): Claims
     {
-        if ($token === '') {
-            throw new TokenException('Token is empty');
+        if ($this->audience === null || trim($this->audience) === '') {
+            throw new TokenException('A resource audience is required');
         }
-
-        // 先解码头部(不验签)取 kid 与 alg
-        $header = $this->decodeHeader($token);
-        $kid    = (string) ($header['kid'] ?? '');
-        $alg    = (string) ($header['alg'] ?? '');
-
-        if (!in_array($alg, self::SUPPORTED_ALGORITHMS, true)) {
-            throw new TokenException(
-                'Unsupported algorithm "' . $alg . '"; expected ES256 or RS256'
-            );
+        $parts = explode('.', $token, 4);
+        if (count($parts) !== 3) {
+            throw new TokenException('Malformed compact JWT');
         }
-
-        // 构建 firebase Key 集合
-        $keySet = $this->buildKeySet($kid, $alg);
-
-        JWT::$leeway = $this->clockLeeway;
-
         try {
-            $decoded = JWT::decode($token, $keySet);
-        } catch (\Firebase\JWT\ExpiredException $e) {
-            throw new TokenException('Token is expired', $e);
-        } catch (\Firebase\JWT\SignatureInvalidException $e) {
-            throw new TokenException('Token signature is invalid', $e);
-        } catch (\Firebase\JWT\BeforeValidException $e) {
-            throw new TokenException('Token is not yet valid (nbf)', $e);
-        } catch (\UnexpectedValueException $e) {
-            throw new TokenException('Token decode failed: ' . $e->getMessage(), $e);
+            $header = self::object(PqJose::decode($parts[0]));
+        } catch (\InvalidArgumentException | \JsonException $e) {
+            throw new TokenException('Malformed JWT header', $e);
         }
-
-        $payload = (array) $decoded;
-        $claims  = new Claims($payload);
-
-        $this->validateClaims($claims);
-
-        return $claims;
-    }
-
-    /**
-     * 组装 firebase/php-jwt 的 Key 数组。
-     *
-     * 优先匹配 kid;若 JWKS 中无对应 kid(可能是短暂的轮换窗口),
-     * 则强制刷新缓存后重试一次。
-     *
-     * @return array<string, Key>
-     * @throws JwksException
-     * @throws TokenException
-     */
-    private function buildKeySet(string $kid, string $alg): array
-    {
-        $rawJwks = $this->jwksCache->getRawJwks();
-        $keySet  = $this->parseKeySet($rawJwks, $alg);
-
-        if ($kid !== '' && !isset($keySet[$kid])) {
-            // kid 不在缓存中,刷新后重试
-            $this->jwksCache->refresh();
-            $rawJwks = $this->jwksCache->getRawJwks();
-            $keySet  = $this->parseKeySet($rawJwks, $alg);
+        if (($header['alg'] ?? null) !== PqJose::ALGORITHM) {
+            throw new TokenException('Unsupported algorithm; expected ML-DSA-65');
         }
-
-        if (count($keySet) === 0) {
-            throw new TokenException('No usable public keys found in JWKS for alg=' . $alg);
+        $kid = $header['kid'] ?? null;
+        if (!self::nonblank($kid)) {
+            throw new TokenException('Missing JWT kid');
         }
-
-        return $keySet;
-    }
-
-    /**
-     * 调用 firebase/php-jwt JWK::parseKeySet 并过滤算法。
-     *
-     * @param array<string, mixed> $rawJwks
-     * @return array<string, Key>
-     * @throws JwksException
-     */
-    private function parseKeySet(array $rawJwks, string $alg): array
-    {
+        if (count($header) !== 3 || !in_array($header['typ'] ?? null, ['at+jwt', 'application/at+jwt'], true)) {
+            throw new TokenException('Invalid access token header');
+        }
         try {
-            // firebase/php-jwt v6: JWK::parseKeySet(array $jwks, string $defaultAlg)
-            $parsed = JWK::parseKeySet($rawJwks, $alg);
+            $raw = PqJose::decode($parts[1]);
+            $signature = PqJose::decode($parts[2]);
         } catch (\InvalidArgumentException $e) {
-            throw new JwksException('Failed to parse JWKS key set: ' . $e->getMessage(), $e);
+            throw new TokenException('Malformed JWT payload or signature', $e);
         }
-
-        // 过滤:只保留与目标 alg 兼容的 key
-        // firebase v6 parseKeySet 已经按 use/alg 字段筛选,此处保留注释供审计
-        return $parsed;
+        if (strlen($signature) !== 3309) {
+            throw new TokenException('Invalid ML-DSA-65 signature size');
+        }
+        $pem = $this->selectKey($kid);
+        $key = @openssl_pkey_get_public($pem);
+        if ($key === false) {
+            throw new TokenException('Unable to import ML-DSA-65 key; check OpenSSL provider support');
+        }
+        $verified = @openssl_verify($parts[0] . '.' . $parts[1], $signature, $key, self::NO_EXTERNAL_DIGEST);
+        if ($verified !== 1) {
+            throw new TokenException('ML-DSA-65 signature verification failed');
+        }
+        try {
+            $payload = self::object($raw);
+        } catch (\JsonException $e) {
+            throw new TokenException('Malformed JWT payload', $e);
+        }
+        $this->validateClaims($payload);
+        return new Claims($payload);
     }
 
-    /**
-     * 验证业务层 claims:iss / aud。
-     * exp / iat / nbf 已由 firebase/php-jwt decode 内部验证。
-     *
-     * @throws TokenException
-     */
-    private function validateClaims(Claims $claims): void
+    private function selectKey(string $kid): string
     {
-        // 验证 issuer
-        if ($claims->iss() !== $this->expectedIssuer) {
-            throw new TokenException(
-                'Token issuer "' . $claims->iss() . '" does not match expected "' . $this->expectedIssuer . '"'
-            );
+        $key = $this->matchingKey($kid, $this->jwksCache->getRawJwks());
+        if ($key === null && ($now = hrtime(true) / 1e9) >= $this->nextRefresh) {
+            $this->nextRefresh = $now + 5;
+            $this->jwksCache->refresh();
+            $key = $this->matchingKey($kid, $this->jwksCache->getRawJwks());
         }
+        return $key ?? throw new TokenException('No matching JWKS key found');
+    }
 
-        // 验证 audience(如果配置了期望值)
-        if ($this->expectedAudience !== null) {
-            if (!in_array($this->expectedAudience, $claims->aud(), true)) {
-                throw new TokenException(
-                    'Token audience does not include expected "' . $this->expectedAudience . '"'
-                );
+    private function matchingKey(string $kid, array $jwks): ?string
+    {
+        $selected = null;
+        foreach ($jwks['keys'] as $entry) {
+            if (!is_array($entry) || ($entry['kid'] ?? null) !== $kid) {
+                continue;
+            }
+            if ($selected !== null) {
+                throw new TokenException('Duplicate JWKS key identifier');
+            }
+            $selected = $entry;
+        }
+        return $selected === null ? null : PqJose::publicPem($selected);
+    }
+
+    private static function object(string $json): array
+    {
+        $decoded = json_decode($json, false, 64, JSON_THROW_ON_ERROR);
+        if (!$decoded instanceof \stdClass) {
+            throw new \JsonException('Expected JSON object');
+        }
+        return (array) $decoded;
+    }
+
+    private static function nonblank(mixed $value): bool
+    {
+        return is_string($value) && trim($value) !== '';
+    }
+
+    private function validateClaims(array $payload): void
+    {
+        if (!self::nonblank($payload['iss'] ?? null) || $payload['iss'] !== $this->issuer) {
+            throw new TokenException('Invalid token issuer');
+        }
+        $aud = $payload['aud'] ?? null;
+        $audiences = is_string($aud) ? [$aud] : $aud;
+        if (!is_array($audiences) || !array_is_list($audiences) || !in_array($this->audience, $audiences, true)) {
+            throw new TokenException('Invalid token audience');
+        }
+        foreach ($audiences as $value) {
+            if (!self::nonblank($value)) {
+                throw new TokenException('Invalid token audience');
             }
         }
-
-        // exp / iat 已由 firebase 验证,此处做额外防御校验
-        if ($claims->exp() === 0) {
-            throw new TokenException('Token missing "exp" claim');
+        if (!self::nonblank($payload['sub'] ?? null)) {
+            throw new TokenException('Missing or invalid token subject (sub)');
         }
-        if ($claims->iat() === 0) {
-            throw new TokenException('Token missing "iat" claim');
+        if (!self::nonblank($payload['tenant_id'] ?? null)
+            || ($this->tenantId !== null && $payload['tenant_id'] !== $this->tenantId)) {
+            throw new TokenException('Invalid token tenant');
         }
-        if ($claims->sub() === '') {
-            throw new TokenException('Token missing "sub" claim');
+        if (array_key_exists('cnf', $payload)) {
+            throw new TokenException('Sender-constrained tokens require proof of possession');
         }
-    }
-
-    /**
-     * 不验签地解码 JWT 头部(Base64url decode)。
-     *
-     * @return array<string, mixed>
-     * @throws TokenException
-     */
-    private function decodeHeader(string $token): array
-    {
-        $parts = explode('.', $token);
-        if (count($parts) !== 3) {
-            throw new TokenException('Malformed JWT: expected 3 segments');
+        foreach (['exp', 'iat', 'nbf'] as $field) {
+            if (!is_int($payload[$field] ?? null) || abs($payload[$field]) > 9007199254740991) {
+                throw new TokenException("Missing or invalid $field claim");
+            }
         }
-
-        $headerJson = base64_decode(strtr($parts[0], '-_', '+/'), true);
-        if ($headerJson === false) {
-            throw new TokenException('Malformed JWT header: invalid base64url encoding');
+        $start = max($payload['iat'], $payload['nbf']);
+        if ($payload['exp'] <= $start) {
+            throw new TokenException('Invalid token lifetime');
         }
-
-        $header = json_decode($headerJson, true);
-        if (!is_array($header)) {
-            throw new TokenException('Malformed JWT header: invalid JSON');
+        $now = time();
+        if ($payload['exp'] <= $now - $this->clockLeeway) {
+            throw new TokenException('Token has expired');
         }
-
-        return $header;
+        if ($start > $now + $this->clockLeeway) {
+            throw new TokenException('Token not yet valid');
+        }
     }
 }

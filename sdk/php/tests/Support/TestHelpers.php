@@ -23,22 +23,33 @@ final class TestHelpers
         return base64_decode(strtr($s, '-_', '+/'), true);
     }
 
-    /** @param array<string, mixed> $payload */
-    /** @param array<string, mixed> $headerOverrides */
-    public static function buildEs256Jwt(
-        \OpenSSLAsymmetricKey $key,
-        array $payload,
-        array $headerOverrides = [],
-    ): string {
-        $header = array_merge(['alg' => 'ES256', 'typ' => 'JWT', 'kid' => 'test-kid'], $headerOverrides);
+    public static function pqKey(): \OpenSSLAsymmetricKey
+    {
+        $process = proc_open(['openssl', 'genpkey', '-algorithm', 'ML-DSA-65'],
+            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        if (!is_resource($process)) {
+            throw new \RuntimeException('Unable to start the synthetic ML-DSA-65 key generator');
+        }
+        $pem = stream_get_contents($pipes[1]);
+        $error = stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        if (proc_close($process) !== 0 || ($key = openssl_pkey_get_private($pem)) === false) {
+            throw new \RuntimeException('ML-DSA-65 test key provider failed: ' . $error);
+        }
+        return $key;
+    }
+
+    public static function buildPqJwt(\OpenSSLAsymmetricKey $key, array $payload, array $headerOverrides = []): string
+    {
+        $header = array_merge(['alg' => 'ML-DSA-65', 'typ' => 'at+jwt', 'kid' => 'test-kid'], $headerOverrides);
         $h = self::b64urlEncode(json_encode($header, JSON_THROW_ON_ERROR));
         $p = self::b64urlEncode(json_encode($payload, JSON_THROW_ON_ERROR));
-        $signingInput = "$h.$p";
-
-        openssl_sign($signingInput, $derSig, $key, OPENSSL_ALGO_SHA256);
-        $rawSig = self::derToP1363($derSig);
-
-        return "$signingInput." . self::b64urlEncode($rawSig);
+        $input = "$h.$p";
+        if (!openssl_sign($input, $signature, $key, 0)) {
+            throw new \RuntimeException('ML-DSA-65 test signing failed');
+        }
+        return "$input." . self::b64urlEncode($signature);
     }
 
     /** @param array<string, mixed> $payload */
@@ -68,42 +79,17 @@ final class TestHelpers
         return "$h.$p." . self::b64urlEncode('fakesig');
     }
 
-    public static function derToP1363(string $der): string
+    public static function pqKeyToJwksArray(\OpenSSLAsymmetricKey $key, string $kid): array
     {
-        $pos = 2;
-
-        $pos++;
-        $rLen = ord($der[$pos++]);
-        $r = substr($der, $pos, $rLen);
-        $pos += $rLen;
-
-        $pos++;
-        $sLen = ord($der[$pos++]);
-        $s = substr($der, $pos, $sLen);
-
-        $r = ltrim($r, "\x00");
-        $s = ltrim($s, "\x00");
-
-        $r = str_pad($r, 32, "\x00", STR_PAD_LEFT);
-        $s = str_pad($s, 32, "\x00", STR_PAD_LEFT);
-
-        return $r . $s;
-    }
-
-    /** @return array<string, mixed> */
-    public static function ecKeyToJwksArray(\OpenSSLAsymmetricKey $key, string $kid): array
-    {
-        $details = openssl_pkey_get_details($key);
-
-        return [
-            'keys' => [[
-                'kty' => 'EC',
-                'crv' => 'P-256',
-                'kid' => $kid,
-                'x'   => self::b64urlEncode($details['ec']['x']),
-                'y'   => self::b64urlEncode($details['ec']['y']),
-            ]],
-        ];
+        $pem = openssl_pkey_get_details($key)['key'];
+        $der = base64_decode(preg_replace('/-----[^-]+-----|\s/', '', $pem), true);
+        if ($der === false || strlen($der) !== 1974) {
+            throw new \RuntimeException('Invalid synthetic ML-DSA-65 key');
+        }
+        return ['keys' => [[
+            'kty' => 'AKP', 'alg' => 'ML-DSA-65', 'kid' => $kid,
+            'pub' => self::b64urlEncode(substr($der, -1952)),
+        ]]];
     }
 
     /** @return array<string, mixed> */
@@ -216,6 +202,8 @@ final class TestHelpers
             'aud' => 'my_client_id',
             'exp' => time() + 3600,
             'iat' => time(),
+            'nbf' => time(),
+            'tenant_id' => 'test-tenant',
             'jti' => 'jti_abc',
         ], $overrides);
     }

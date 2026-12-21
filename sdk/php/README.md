@@ -30,7 +30,7 @@
 
 | 包                                      | 用途                                |
 | --------------------------------------- | ----------------------------------- |
-| `firebase/php-jwt ^6.10`                | JWT 签名验证(ES256/RS256)+ JWK 解析 |
+| `ext-openssl` with OpenSSL 3.5+         | ML-DSA-65 JWT verification; PHP OpenSSL must support no-digest verification. |
 | `psr/http-message ^1.1\|\|^2.0`         | PSR-7 请求接口,框架无关             |
 | `psr/http-client ^1.0`                  | PSR-18 HTTP client 接口(可选注入)   |
 | `psr/http-factory ^1.0`                 | PSR-17 请求工厂(配合 PSR-18)        |
@@ -55,7 +55,7 @@ use Xid\XidClient;
 
 $xid = new XidClient([
     'issuer'   => 'https://xid.dev',   // 自托管改为自己的 issuer URI
-    'audience' => 'your-client-id',    // 你的 OAuth client_id;null 表示跳过 aud 验证
+    'audience' => 'https://api.example', // Required resource audience for token verification.
     'cache'    => $psrSimpleCacheImpl, // 推荐传入;null 禁用 JWKS 缓存
 ]);
 ```
@@ -181,7 +181,7 @@ new XidClient(array $config)
 | 配置键         | 类型                 | 必填 | 默认            | 说明                        |
 | -------------- | -------------------- | ---- | --------------- | --------------------------- |
 | `issuer`       | string               | 是   | --              | XID issuer URI              |
-| `audience`     | string\|null         | 否   | null            | 期望 audience;null 跳过验证 |
+| `audience`     | string\|null         | 否   | null            | Required resource audience for token verification. |
 | `jwks_uri`     | string\|null         | 否   | `{issuer}/jwks` | 自定义 JWKS 端点            |
 | `cache`        | CacheInterface\|null | 否   | null            | PSR-16 缓存实现             |
 | `jwks_ttl`     | int                  | 否   | 3600            | JWKS 缓存 TTL(秒)           |
@@ -259,8 +259,7 @@ $payload->get(string $key): mixed
 
 | 算法  | 状态 | 说明                       |
 | ----- | ---- | -------------------------- |
-| ES256 | 主   | XID 默认签名算法           |
-| RS256 | 兼容 | 老客户端兼容路径           |
+| ML-DSA-65 | Required | Public AKP (`pub`) from the trusted HTTPS issuer. Classical algorithms are rejected. |
 | HS256 | 拒绝 | 对称密钥不适合公开验证场景 |
 | none  | 拒绝 | 安全禁止                   |
 
