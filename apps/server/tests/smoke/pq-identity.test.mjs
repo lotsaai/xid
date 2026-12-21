@@ -152,7 +152,7 @@ describe('XID fresh install issues and verifies only ML-DSA-65 identity JWTs', (
     return body
   }
 
-  async function authorizationCode() {
+  async function authorizeRedirect(params) {
     const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)))
     const state = b64url(crypto.getRandomValues(new Uint8Array(16)))
     const nonce = b64url(crypto.getRandomValues(new Uint8Array(16)))
@@ -167,6 +167,7 @@ describe('XID fresh install issues and verifies only ML-DSA-65 identity JWTs', (
       code_challenge: b64url(await sha256(verifier)),
       code_challenge_method: 'S256',
       resource: audience,
+      ...params,
     }).toString()
     // fetchLocal forbids redirects; the 302 to the RP is read here and never followed.
     const response = await fetch(authorize, {
@@ -181,6 +182,32 @@ describe('XID fresh install issues and verifies only ML-DSA-65 identity JWTs', (
     }
     const callback = new URL(response.headers.get('location'))
     expect(callback.origin + callback.pathname).toBe(redirectUri)
+    return { callback, state, nonce, verifier }
+  }
+
+  // JARM: native ML-DSA-65 verification against the published AKP key named by kid.
+  async function verifyAuthorizationResponse(jwt) {
+    const [header, claims] = jwtParts(jwt)
+    expect(header).toMatchObject({ alg, typ: 'oauth-authz-resp+jwt' })
+    const document = await jsonResponse(issuerEndpoint(issuer, metadata.jwks_uri), 200)
+    const jwk = document.keys.find(({ kid }) => kid === header.kid)
+    expect(jwk).toMatchObject({ kty: 'AKP', alg })
+    const key = await crypto.subtle.importKey('jwk', jwk, { name: alg }, false, ['verify'])
+    const [h, p, signature] = jwt.split('.')
+    const valid = await crypto.subtle.verify(
+      { name: alg },
+      key,
+      Buffer.from(signature, 'base64url'),
+      new TextEncoder().encode(`${h}.${p}`),
+    )
+    expect(valid).toBe(true)
+    expect(claims).toMatchObject({ iss: issuer, aud: human.client_id })
+    expect(claims.exp - Math.floor(Date.now() / 1000)).toBeLessThanOrEqual(600)
+    return claims
+  }
+
+  async function authorizationCode() {
+    const { callback, state, nonce, verifier } = await authorizeRedirect()
     expect(callback.searchParams.get('state')).toBe(state)
     const tokens = await token({
       grant_type: 'authorization_code',
@@ -317,6 +344,38 @@ describe('XID fresh install issues and verifies only ML-DSA-65 identity JWTs', (
       value: { client_id: client.client_id, sub: client.client_id, scope: machineScope },
     })
   })
+  it('returns a JARM authorization code signed with ML-DSA-65 and redeems it', async () => {
+    const { callback, state, verifier } = await authorizeRedirect({ response_mode: 'query.jwt' })
+    expect(callback.searchParams.get('code')).toBeNull()
+    const claims = await verifyAuthorizationResponse(callback.searchParams.get('response'))
+    expect(claims).toMatchObject({ state })
+    expect(typeof claims.code).toBe('string')
+    const tokens = await token({
+      grant_type: 'authorization_code',
+      code: claims.code,
+      redirect_uri: redirectUri,
+      code_verifier: verifier,
+      resource: audience,
+    })
+    await expectHumanTokens(tokens)
+  })
+
+  it('refuses hash-bound response types with a signed unsupported_response_type error', async () => {
+    for (const responseType of ['code id_token', 'id_token', 'code token']) {
+      const { callback, state } = await authorizeRedirect({
+        response_type: responseType,
+        response_mode: 'query.jwt',
+      })
+      const claims = await verifyAuthorizationResponse(callback.searchParams.get('response'))
+      expect(claims, responseType).toMatchObject({ error: 'unsupported_response_type', state })
+      expect(claims).not.toHaveProperty('code')
+      expect(claims).not.toHaveProperty('id_token')
+    }
+    expect(metadata.response_types_supported).toEqual(['code'])
+    expect(metadata.claims_supported).not.toContain('c_hash')
+    expect(metadata.claims_supported).not.toContain('at_hash')
+  })
+
   it('ends a session on an ML-DSA-65 id_token_hint over GET and treats a classical hint as none', async () => {
     const { tokens } = await authorizationCode()
     async function endSession(hint) {
