@@ -390,6 +390,7 @@ impl XidClient {
             return Err(XidError::SessionExpired);
         }
 
+        self.build_session(&tokens).await?;
         Ok(tokens.access_token)
     }
 
@@ -847,6 +848,17 @@ mod tests {
             assert_eq!(session.user.sub, "user_123");
             assert_eq!(session.access_token.as_deref(), Some("access-token-value"));
             assert_eq!(client.get_session().await.unwrap().user.sub, "user_123");
+            assert_eq!(
+                client.get_access_token(None).await.unwrap(),
+                "access-token-value"
+            );
+            let mut persisted = storage.load().await.unwrap().unwrap();
+            persisted.nonce = Some("wrong-nonce".into());
+            storage.save(&persisted).await.unwrap();
+            assert!(matches!(
+                client.get_access_token(None).await,
+                Err(XidError::JwtError(_))
+            ));
         } else {
             assert!(matches!(result, Err(XidError::JwtError(_))));
             assert!(storage.load().await.unwrap().is_none());
