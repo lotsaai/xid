@@ -345,8 +345,10 @@ detail goes to the audit log):
   still eligible under the issuance rule (current primary, or verified when not primary). Token
   consumption, the Email proof, the initial default Membership, the password write (old hash
   archived to history), and the D1 credential cutoff commit in one D1 batch. Every statement
-  re-asserts those conditions, so any failed condition, a lost concurrent redemption, or a mid-batch
-  error leaves zero writes and returns `token_invalid`. A password written by another path after the
+  re-asserts those conditions, so a failed condition or a lost concurrent redemption leaves zero
+  writes and returns `token_invalid`. A D1 storage error during the batch is different: the batch
+  rolls back, leaves zero writes with the token unconsumed, and the request returns HTTP 500
+  `server_error`; the same link can be retried. A password written by another path after the
   precheck is archived to history and replaced like any current password.
 - Within that batch the Email proof marks the bound row verified only while it is still the user's
   current primary Email (`users.primary_email_id = email_id`). The initial default Membership is
