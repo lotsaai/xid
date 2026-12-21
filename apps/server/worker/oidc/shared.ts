@@ -2,14 +2,20 @@
 // JWKS 校验密钥集 / OAuth 错误响应。endpoint 复用本层,避免重复 wire D1/crypto。
 // 铁律:issuer/签名密钥/rpId 从 TenantContext(c.get('tenant'))取,禁模块级常量持有租户敏感值。
 
-import { importJwkForVerify, loadMlDsaSigningKey, loadSigningKey } from '@xid-kit/crypto'
-import type { VerifyKeySet } from '@xid-kit/crypto'
+import {
+  importJwkForVerify,
+  loadMlDsaSigningKey,
+  loadSigningKey,
+  signMlDsaJwt,
+} from '@xid-kit/crypto'
+import type { JwtClaims, VerifyKeySet } from '@xid-kit/crypto'
 import { createTenantDb, schema } from '@xid-kit/db'
 import { DEFAULT_TOKEN_POLICY } from '@xid-kit/types'
 import type { SigningAlg, TenantContext, TokenPolicy } from '@xid-kit/types'
 import { and, eq } from 'drizzle-orm'
 import type { Context } from 'hono'
 import type { BaseIssue } from 'valibot'
+import { AppError } from '../lib/errors'
 import { firstIssuePath } from '../lib/validate'
 import type { XidHonoEnv } from '../lib/types'
 import { storedClientPolicy, validateClientRegistrationPolicy } from './client-registration-policy'
@@ -126,6 +132,19 @@ export async function loadPqSigner(ctx: TenantContext, kekB64: string): Promise<
     kekRaw.fill(0),
   )
   return loaded.ok ? { kid: material.kid, privateKey: loaded.value } : null
+}
+
+// Signs an XID one-time link or logout token with the active ML-DSA-65 key. Without one, throws
+// temporarily_unavailable before anything is signed; never a classical fallback.
+export async function signPqJwt(
+  ctx: TenantContext,
+  kekB64: string,
+  input: { typ: string; payload: JwtClaims },
+): Promise<{ token: string; kid: string }> {
+  const signer = await loadPqSigner(ctx, kekB64)
+  if (!signer) throw new AppError('temporarily_unavailable')
+  const token = await signMlDsaJwt({ kid: signer.kid, ...input }, signer.privateKey)
+  return { token, kid: signer.kid }
 }
 
 // 把 TenantContext 公钥集导入为 VerifyKeySet(校验本 issuer 签发的 token,如 token-exchange / end_session)。

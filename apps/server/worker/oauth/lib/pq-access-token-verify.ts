@@ -1,5 +1,6 @@
 // Online verification of XID ML-DSA-65 access tokens (human and machine) for /introspect, /revoke,
-// /userinfo and token exchange, and of XID ML-DSA-65 ID tokens for token exchange.
+// /userinfo and token exchange, of XID ML-DSA-65 ID tokens for token exchange and the /end_session
+// id_token_hint, and of XID ML-DSA-65 one-time link tokens.
 // The protected header only selects the lane; trust comes from the TenantContext PQ public key that
 // is exactly active or retiring, native Web Crypto, and the signed claims. No network keys, no
 // private keys, no fallback to the classical lane. Signing settings are not consulted.
@@ -29,6 +30,9 @@ const ML_DSA = { name: PQ_SIGNING_ALG } as const
 const HEADER_MEMBERS = new Set(['alg', 'kid', 'typ'])
 const ACCESS_TOKEN_TYPS = new Set(['at+jwt', 'application/at+jwt'])
 const ID_TOKEN_TYPS = new Set(['JWT'])
+// Explicit type so a link token never reads as an ID or access token, nor the reverse (RFC 8725 3.11).
+export const LINK_TOKEN_TYP = 'xid-link+jwt'
+const LINK_TOKEN_TYPS = new Set([LINK_TOKEN_TYP])
 const VERIFYING_STATUSES = new Set(['active', 'retiring'])
 const encoder = new TextEncoder()
 
@@ -100,16 +104,27 @@ function notBefore(value: unknown, now: number): boolean {
   return finite(value) && now + ACCESS_TOKEN_CLOCK_TOLERANCE_SEC >= value
 }
 
+function expired(exp: number, now: number): boolean {
+  return now > exp + ACCESS_TOKEN_CLOCK_TOLERANCE_SEC
+}
+
+// Everything but expiry: issuer, Tenant, finite exp, iat not in the future, sub and jti.
+function boundClaimsValid(
+  ctx: TenantContext,
+  claims: Record<string, unknown>,
+  now: number,
+): boolean {
+  if (claims.iss !== ctx.issuer || claims.tenant_id !== ctx.tenantId) return false
+  if (!finite(claims.exp) || !notBefore(claims.iat, now)) return false
+  return nonEmpty(claims.sub) && nonEmpty(claims.jti)
+}
+
 function commonClaimsValid(
   ctx: TenantContext,
   claims: Record<string, unknown>,
   now: number,
 ): boolean {
-  const { exp } = claims
-  if (claims.iss !== ctx.issuer || claims.tenant_id !== ctx.tenantId) return false
-  if (!finite(exp) || now > exp + ACCESS_TOKEN_CLOCK_TOLERANCE_SEC) return false
-  if (!notBefore(claims.iat, now)) return false
-  return nonEmpty(claims.sub) && nonEmpty(claims.jti)
+  return boundClaimsValid(ctx, claims, now) && !expired(claims.exp as number, now)
 }
 
 function accessClaimsValid(ctx: TenantContext, claims: Record<string, unknown>, now: number) {
@@ -118,8 +133,16 @@ function accessClaimsValid(ctx: TenantContext, claims: Record<string, unknown>, 
 }
 
 // An XID ID token names one client: aud is that client as a single string, equal to azp.
-function idClaimsValid(ctx: TenantContext, claims: Record<string, unknown>, now: number) {
-  if (!commonClaimsValid(ctx, claims, now)) return false
+function idClaimsValid(
+  ctx: TenantContext,
+  claims: Record<string, unknown>,
+  now: number,
+  allowExpired = false,
+) {
+  const bound = allowExpired
+    ? boundClaimsValid(ctx, claims, now)
+    : commonClaimsValid(ctx, claims, now)
+  if (!bound) return false
   if ('nbf' in claims && !notBefore(claims.nbf, now)) return false
   if ('client_id' in claims) return false
   return nonEmpty(claims.aud) && claims.aud === claims.azp
@@ -163,6 +186,39 @@ export async function verifyMlDsaIdJwt(
   const payload = await verifiedPayload(ctx, token, ID_TOKEN_TYPS)
   if (!payload || !idClaimsValid(ctx, payload, now)) return null
   return payload as VerifiedIdClaims
+}
+
+// The /end_session id_token_hint: the ID token check without exp, because RP-initiated logout
+// allows an expired hint. null: not an ML-DSA-65 ID token of this Tenant.
+export async function verifyMlDsaIdTokenHint(
+  ctx: TenantContext,
+  token: string,
+  now: number = Math.floor(Date.now() / 1000),
+): Promise<VerifiedIdClaims | null> {
+  const payload = await verifiedPayload(ctx, token, ID_TOKEN_TYPS)
+  if (!payload || !idClaimsValid(ctx, payload, now, true)) return null
+  return payload as VerifiedIdClaims
+}
+
+export type VerifiedLinkClaims = JwtClaims & { sub: string; jti: string; exp: number }
+
+// expired only for a token whose signature, header, issuer, Tenant and other times all verify.
+export type MlDsaLinkVerification =
+  | { ok: true; payload: VerifiedLinkClaims }
+  | { ok: false; reason: 'invalid' | 'expired' }
+
+// An XID one-time link token (password reset, Email verification, invitation Email claim, magic
+// link). Purpose-specific claims stay with each flow. Throws server_error on verifier failure.
+export async function verifyMlDsaLinkJwt(
+  ctx: TenantContext,
+  token: string,
+  now: number = Math.floor(Date.now() / 1000),
+): Promise<MlDsaLinkVerification> {
+  const payload = await verifiedPayload(ctx, token, LINK_TOKEN_TYPS)
+  if (!payload || !boundClaimsValid(ctx, payload, now)) return { ok: false, reason: 'invalid' }
+  if ('nbf' in payload && !notBefore(payload.nbf, now)) return { ok: false, reason: 'invalid' }
+  if (expired(payload.exp as number, now)) return { ok: false, reason: 'expired' }
+  return { ok: true, payload: payload as VerifiedLinkClaims }
 }
 
 // Verified confirmation of a sender-constrained token: DPoP cnf.jkt (RFC 9449 6) or mTLS
