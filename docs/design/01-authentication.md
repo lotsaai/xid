@@ -294,7 +294,14 @@ detail goes to the audit log):
 - The reset token also carries `email_id`, the `user_emails` row id of the recipient Email at
   issuance, and `email_hash`, the SHA-256 of that address. Issuance resolves the row by direct
   lookup scoped to the Tenant, the user and the normalized address, and issues nothing when the row
-  is missing. Redemption loads exactly that row by id, user and Tenant (no listing of the user's
+  is missing. In `POST /auth/forgot-password` a row that disappeared or moved to another user
+  between the address lookup and issuance is treated like an unknown Email: that Tenant sends
+  nothing, the other matching Organizations are still processed, and the response stays the same
+  `200`; any other failure still propagates. Administrator and self-service senders keep rejecting
+  a missing recipient with `invalid_request`. `POST /v1/users/:id/password-reset` resolves the
+  recipient by a direct lookup scoped to the Tenant and the user: the row named by
+  `primary_email_id`, otherwise the row flagged primary, never a bounded listing of the user's
+  Emails. Redemption loads exactly that row by id, user and Tenant (no listing of the user's
   Emails) and requires its address to hash to `email_hash`. Removing the Email and enrolling the
   same address again creates a new row, so links issued for the old row fail with
   `token_invalid`. Links issued before `email_id` existed carry no row binding and also fail closed
@@ -310,17 +317,25 @@ detail goes to the audit log):
 - Reset redemption re-checks eligibility at the moment it writes, not only in the precheck: the
   token row is in the token's Tenant, bound to the same user, unconsumed and unexpired; the user is
   still `active` and not deleted; and the recipient Email is still the `user_emails` row named by
-  `email_id`, with the address matching `email_hash`, on that user in that Tenant. The post-commit
-  proof that marks the primary Email verified applies only when that same row is the primary Email
-  and its update is guarded by the row id, user and address. Token consumption, the
-  password write (old hash archived to history), and the D1 credential cutoff commit in one D1
-  batch. Every statement re-asserts those conditions, so any failed condition or mid-batch error
-  leaves zero writes and returns `token_invalid`. A password written by another path after the
+  `email_id`, with the address matching `email_hash`, on that user in that Tenant. Token
+  consumption, the Email proof, the initial default Membership, the password write (old hash
+  archived to history), and the D1 credential cutoff commit in one D1 batch. Every statement
+  re-asserts those conditions, so any failed condition, a lost concurrent redemption, or a mid-batch
+  error leaves zero writes and returns `token_invalid`. A password written by another path after the
   precheck is archived to history and replaced like any current password.
-- SessionDO revoke-all runs after that commit. Session reads require both the D1 status and
-  SessionDO, so the committed D1 cutoff already rejects old sessions. If SessionDO fails the
-  request fails closed with `server_error` and issues no new session; the token stays consumed and
-  the new password stays in force, so the user signs in with it.
+- Within that batch the Email proof marks the bound row verified only while it is still the user's
+  current primary Email (`users.primary_email_id = email_id`). The initial default Membership is
+  inserted only when, in the same snapshot, the bound row is the current primary and verified, the
+  user is `hosted_password`, no password row existed before this redemption, and the continuation
+  does not intentionally skip default Membership. These statements may change zero rows (already
+  verified, no longer primary, existing password, existing Membership); only the final single-use
+  consume of the redeemed token decides success.
+- SessionDO revoke-all runs after that commit; D1 and SessionDO are separate stores and are not
+  committed atomically. Session reads require both the D1 status and SessionDO, so the committed D1
+  cutoff already rejects old sessions. If SessionDO fails the request fails closed with
+  `server_error` and issues no new session; the token stays consumed and the new password, the
+  Email proof, and the initial Membership stay in force, so the user signs in with the new password.
+  Retrying the same link returns `token_invalid`.
 - Completing a second factor (the `/mfa` challenge, a passkey challenge, or mandatory TOTP or
   passkey setup) promotes the session with one conditional D1 update: it matches the session id,
   user and Tenant and the exact status the session was read with (`pending_mfa`,
