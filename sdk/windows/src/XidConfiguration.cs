@@ -17,6 +17,9 @@ public sealed class XidConfiguration
     /// </summary>
     public required Uri Issuer { get; init; }
 
+    /// <summary>Optional exact binding to a signed tenant ID.</summary>
+    public string? TenantId { get; init; }
+
     /// <summary>
     /// 在 XID console 注册的 OAuth 客户端 ID。
     /// Windows 桌面应用为 public client,不存 ClientSecret。

@@ -1,7 +1,7 @@
 // XidClient -- XID .NET 服务端 SDK 主入口
 //
 // 职责:
-//   1. networkless JWT 验证(带 JWKS 缓存,ES256 主 / RS256 / PS256 兼容)
+//   1. ML-DSA-65 access token verification with trusted JWKS caching.
 //   2. 请求认证(Authorization: Bearer 或 Cookie)
 //   3. webhook 验证(svix 风格签名 + 5 分钟时间窗防重放)
 //
@@ -9,12 +9,10 @@
 //
 // 线程安全:实例可安全地在 DI 容器中注册为 Singleton 跨请求共享。
 
-using Microsoft.IdentityModel.Tokens;
-using System.IdentityModel.Tokens.Jwt;
-using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Xid.Pq;
 
 namespace Xid;
 
@@ -30,10 +28,12 @@ public sealed record XidOptions
     public required string Issuer { get; init; }
 
     /// <summary>
-    /// 期望的 audience(aud claim)。
-    /// 不传时跳过 audience 校验(仅在明确不需要校验时使用)。
+    /// Resource audience. Required when verifying access tokens.
     /// </summary>
     public string? Audience { get; init; }
+
+    /// <summary>Optional exact binding to a signed tenant ID.</summary>
+    public string? TenantId { get; init; }
 
     /// <summary>
     /// JWKS endpoint URI。留 null 时自动构造为 {Issuer}/jwks。
@@ -65,15 +65,6 @@ public sealed class XidClient : IDisposable
     private readonly XidOptions _options;
     private readonly JwksCache _jwksCache;
     private readonly HttpClient _sessionHttpClient;
-    private readonly JwtSecurityTokenHandler _jwtHandler = new();
-
-    // ES256 / RS256 / PS256 白名单 -- 对应 XID 协议约定
-    private static readonly IEnumerable<string> ValidAlgorithms = new[]
-    {
-        SecurityAlgorithms.EcdsaSha256,
-        SecurityAlgorithms.RsaSha256,
-        SecurityAlgorithms.RsaSsaPssSha256,
-    };
 
     /// <param name="options">SDK 配置</param>
     /// <param name="httpClient">可选:外部托管的 HttpClient,用于拉取 JWKS</param>
@@ -94,8 +85,6 @@ public sealed class XidClient : IDisposable
             Timeout = TimeSpan.FromSeconds(10),
         };
 
-        // 禁用 inbound claim type mapping -- 保留 JWT 原始 claim 名
-        _jwtHandler.InboundClaimTypeMap.Clear();
     }
 
     // -------------------------------------------------------------------------
@@ -114,56 +103,16 @@ public sealed class XidClient : IDisposable
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(token);
 
-        // 先解析 header 取 kid,再按 kid 拉对应公钥 -- 避免盲目拉全部公钥
-        JwtSecurityToken unvalidated;
+        if (string.IsNullOrWhiteSpace(_options.Audience))
+            throw new TokenVerificationException("A resource audience is required.");
         try
         {
-            unvalidated = _jwtHandler.ReadJwtToken(token);
+            var claims = await PqJwt.VerifyAsync(token, false, _jwksCache.GetKeyAsync, ct).ConfigureAwait(false);
+            PqJwt.ValidateClaims(claims, _options.Issuer, _options.Audience, _options.TenantId, _options.ClockSkew, false);
+            return TokenClaims.FromPayload(claims.ToDictionary(p => p.Key, p => ClaimValue(p.Value)));
         }
-        catch (Exception ex)
-        {
-            throw new TokenVerificationException($"JWT parse failed: {ex.Message}", ex);
-        }
-
-        var kid = unvalidated.Header.Kid;
-        if (string.IsNullOrEmpty(kid))
-            throw new TokenVerificationException("JWT header missing 'kid'. XID tokens must include kid for key selection.");
-
-        var signingKey = await _jwksCache.GetKeyAsync(kid, ct).ConfigureAwait(false);
-
-        var validationParams = BuildValidationParameters(signingKey);
-
-        ClaimsPrincipal principal;
-        try
-        {
-            principal = _jwtHandler.ValidateToken(token, validationParams, out _);
-        }
-        catch (SecurityTokenExpiredException ex)
-        {
-            throw new TokenVerificationException($"Token expired at {ex.Expires:O}.", ex);
-        }
-        catch (SecurityTokenNotYetValidException ex)
-        {
-            throw new TokenVerificationException($"Token not yet valid until {ex.NotBefore:O}.", ex);
-        }
-        catch (SecurityTokenInvalidSignatureException ex)
-        {
-            throw new TokenVerificationException("Token signature invalid.", ex);
-        }
-        catch (SecurityTokenInvalidIssuerException ex)
-        {
-            throw new TokenVerificationException($"Token issuer invalid: {ex.Message}", ex);
-        }
-        catch (SecurityTokenInvalidAudienceException ex)
-        {
-            throw new TokenVerificationException($"Token audience invalid: {ex.Message}", ex);
-        }
-        catch (Exception ex)
-        {
-            throw new TokenVerificationException($"Token validation failed: {ex.Message}", ex);
-        }
-
-        return BuildTokenClaims(principal);
+        catch (PqVerificationException ex) { throw new TokenVerificationException(ex.Message, ex); }
+        catch (JsonException ex) { throw new TokenVerificationException("Malformed JWT JSON.", ex); }
     }
 
     // -------------------------------------------------------------------------
@@ -359,56 +308,16 @@ public sealed class XidClient : IDisposable
     // 私有辅助方法
     // -------------------------------------------------------------------------
 
-    private TokenValidationParameters BuildValidationParameters(SecurityKey signingKey)
+    private static object? ClaimValue(JsonElement value) => value.ValueKind switch
     {
-        var tvp = new TokenValidationParameters
-        {
-            ValidIssuer = _options.Issuer,
-            ValidateIssuer = true,
-            ValidateLifetime = true,
-            ValidateIssuerSigningKey = true,
-            IssuerSigningKey = signingKey,
-            ClockSkew = _options.ClockSkew,
-            ValidAlgorithms = ValidAlgorithms,
-            // 禁止 none 算法
-            RequireSignedTokens = true,
-            RequireExpirationTime = true,
-        };
-
-        if (_options.Audience is not null)
-        {
-            tvp.ValidateAudience = true;
-            tvp.ValidAudience = _options.Audience;
-        }
-        else
-        {
-            tvp.ValidateAudience = false;
-        }
-
-        return tvp;
-    }
-
-    private static TokenClaims BuildTokenClaims(ClaimsPrincipal principal)
-    {
-        // 将 ClaimsPrincipal 展平为字典再调用 FromPayload。
-        // amr / aud 这类多值 claim 会展开为多条同类型 Claim,直接 ToDictionary 会抛重复键异常,
-        // 因此按类型分组:单值保持 string,多值归并为 string[]
-        var payload = principal.Claims
-            .GroupBy(c => c.Type)
-            .ToDictionary(
-                g => g.Key,
-                g => (object?)(g.Skip(1).Any() ? g.Select(c => c.Value).ToArray() : g.First().Value));
-
-        // aud 在 ClaimsPrincipal 中可能展开为多条 Claim
-        var audClaims = principal.Claims
-            .Where(c => c.Type == "aud")
-            .Select(c => c.Value)
-            .ToArray();
-        if (audClaims.Length > 0)
-            payload["aud"] = audClaims;
-
-        return TokenClaims.FromPayload(payload);
-    }
+        JsonValueKind.String => value.GetString(),
+        JsonValueKind.Number when value.TryGetInt64(out long v) => v,
+        JsonValueKind.True => true,
+        JsonValueKind.False => false,
+        JsonValueKind.Null => null,
+        JsonValueKind.Array => value.EnumerateArray().Select(ClaimValue).ToArray(),
+        _ => value,
+    };
 
     private string? ExtractToken(string? authorizationHeader, IReadOnlyDictionary<string, string>? cookies)
     {

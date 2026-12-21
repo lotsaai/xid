@@ -4,20 +4,17 @@
 // 覆盖:
 //   - PKCE S256 生成:verifier 长度 / challenge 长度 / method 固定 S256 / 使用 CSPRNG
 //   - PKCE S256 校验:challenge = BASE64URL(SHA256(verifier))
-//   - IdTokenDecoder:标准 claims 解码
-//   - IdTokenDecoder:格式非法 JWT 抛异常
+//   - Trusted ML-DSA-65 ID token verification and session restoration
 //   - XidClient:未初始化调用抛 XidNotConfiguredException
 //   - XidClient:未设置 BrowserSession 调用 SignIn 抛异常
 //   - XidClient:SetTokenStorage 替换存储适配器
 //   - IBrowserSession / ITokenStorage:接口可替换
 //   - StoredTokenSet:字段读写
 
-using System.IdentityModel.Tokens.Jwt;
-using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Microsoft.IdentityModel.Tokens;
+using Xid.TestData;
 
 namespace Xid.Windows.Tests;
 
@@ -90,90 +87,6 @@ public class PkceTests
         PkceParameters b = PkceParameters.Generate();
         Assert.NotEqual(a.Verifier, b.Verifier);
         Assert.NotEqual(a.Challenge, b.Challenge);
-    }
-}
-
-public class IdTokenDecoderTests
-{
-    // -- 辅助:构造假 JWT payload (不签名) --
-
-    private static string BuildFakeIdToken(object claims)
-    {
-        string header = Base64UrlEncode("{\"alg\":\"ES256\",\"typ\":\"JWT\"}");
-        string payload = Base64UrlEncode(JsonSerializer.Serialize(claims));
-        string sig = Base64UrlEncode("fakesig");
-        return $"{header}.{payload}.{sig}";
-    }
-
-    private static string Base64UrlEncode(string input)
-    {
-        byte[] bytes = Encoding.UTF8.GetBytes(input);
-        return Convert.ToBase64String(bytes).Replace('+', '-').Replace('/', '_').TrimEnd('=');
-    }
-
-    // -- 标准 claims 解码 --
-
-    [Fact]
-    public void Decode_StandardClaims_ParsedCorrectly()
-    {
-        string idToken = BuildFakeIdToken(new
-        {
-            sub = "user-456",
-            email = "test@example.com",
-            email_verified = true,
-            name = "Test User",
-            picture = "https://example.com/pic.jpg",
-            exp = 9999999999L,
-            iss = "https://xid.dev",
-        });
-
-        IdTokenClaims claims = IdTokenDecoder.Decode(idToken);
-
-        Assert.Equal("user-456", claims.Sub);
-        Assert.Equal("test@example.com", claims.Email);
-        Assert.True(claims.EmailVerified);
-        Assert.Equal("Test User", claims.Name);
-        Assert.Equal("https://example.com/pic.jpg", claims.Picture);
-        Assert.Equal(9999999999L, claims.Exp);
-        Assert.Equal("https://xid.dev", claims.Iss);
-    }
-
-    // -- 缺少可选字段返回 null --
-
-    [Fact]
-    public void Decode_MinimalClaims_OptionalFieldsAreNull()
-    {
-        string idToken = BuildFakeIdToken(new
-        {
-            sub = "user-minimal",
-            exp = 9999999999L,
-        });
-
-        IdTokenClaims claims = IdTokenDecoder.Decode(idToken);
-
-        Assert.Equal("user-minimal", claims.Sub);
-        Assert.Null(claims.Email);
-        Assert.Null(claims.EmailVerified);
-        Assert.Null(claims.Name);
-        Assert.Null(claims.Picture);
-    }
-
-    // -- 格式非法:非三段 JWT --
-
-    [Fact]
-    public void Decode_MalformedToken_Throws()
-    {
-        Assert.Throws<TokenExchangeException>(() =>
-            IdTokenDecoder.Decode("not.a.valid.jwt.token"));
-    }
-
-    // -- 格式非法:payload 非法 Base64 --
-
-    [Fact]
-    public void Decode_InvalidBase64Payload_Throws()
-    {
-        Assert.Throws<TokenExchangeException>(() =>
-            IdTokenDecoder.Decode("header.!invalid!.sig"));
     }
 }
 
@@ -407,54 +320,64 @@ public class StoredTokenSetTests
 public class IdTokenVerifierTests
 {
     [Fact]
-    public async Task Verify_ValidEs256Token_Succeeds()
+    public async Task Verify_SharedIdVectors_RequirePqIdProfile()
     {
-        var (ecKey, kid) = TokenTestHelper.CreateEcKey();
-        string jwksJson = TokenTestHelper.ToJwksJson(ecKey, kid);
-        using var handler = new MockJwksHandler(jwksJson);
-        using var http = new HttpClient(handler);
-        var cache = new JwksCache("https://xid.dev/jwks", httpClient: http);
-
-        string token = TokenTestHelper.CreateToken(
-            new ECDsaSecurityKey(ecKey) { KeyId = kid },
-            kid,
-            SecurityAlgorithms.EcdsaSha256,
-            audience: "test-client",
-            extraClaims: [new Claim(JwtRegisteredClaimNames.Nonce, "nonce-abc")]);
-
-        IdTokenClaims claims = await IdTokenVerifier.VerifyAsync(
-            token,
-            cache,
-            "https://xid.dev",
-            "test-client",
-            "nonce-abc");
-
-        Assert.Equal("user-123", claims.Sub);
+        using var vectors = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "vectors.json")));
+        var root = vectors.RootElement;
+        using var http = new HttpClient(new MockJwksHandler(root.GetProperty("jwks").GetRawText()));
+        using var cache = new JwksCache("https://issuer.example/jwks", httpClient: http);
+        string issuer = root.GetProperty("issuer").GetString()!;
+        string client = root.GetProperty("client").GetString()!;
+        string nonce = root.GetProperty("nonce").GetString()!;
+        string tenant = root.GetProperty("tenant").GetString()!;
+        var tokens = root.GetProperty("tokens");
+        foreach (string name in new[] { "ES256-id", "ES384-id", "ML-DSA-65-access" })
+            await Assert.ThrowsAsync<TokenVerificationException>(() => IdTokenVerifier.VerifyAsync(
+                tokens.GetProperty(name).GetString()!, cache, issuer, client, nonce));
+        string valid = tokens.GetProperty("ML-DSA-65-id").GetString()!;
+        var claims = await IdTokenVerifier.VerifyAsync(valid, cache, issuer, client, nonce, expectedTenant: tenant);
+        Assert.Equal("user-vector", claims.Sub);
+        Assert.Null(claims.Email);
+        await Assert.ThrowsAsync<TokenVerificationException>(() => IdTokenVerifier.VerifyAsync(valid, cache, issuer, client, "bad-nonce"));
+        await Assert.ThrowsAsync<TokenVerificationException>(() => IdTokenVerifier.VerifyAsync(valid, cache, issuer, "bad-audience", nonce));
+        await Assert.ThrowsAsync<TokenVerificationException>(() => IdTokenVerifier.VerifyAsync(valid, cache, issuer, client, nonce, expectedTenant: "bad-tenant"));
     }
 
     [Fact]
-    public async Task Verify_NonceMismatch_Throws()
+    public async Task Verify_SignedProfileFields_AreMapped()
     {
-        var (ecKey, kid) = TokenTestHelper.CreateEcKey();
-        string jwksJson = TokenTestHelper.ToJwksJson(ecKey, kid);
-        using var handler = new MockJwksHandler(jwksJson);
-        using var http = new HttpClient(handler);
-        var cache = new JwksCache("https://xid.dev/jwks", httpClient: http);
+        var key = PqTestTokens.Generate();
+        long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        string token = PqTestTokens.Sign(key, "key", "JWT", new {
+            iss = "https://xid.dev", sub = "user-123", aud = "test-client", tenant_id = "tenant",
+            iat = now, exp = now + 3600, nonce = "nonce-abc", email_verified = true,
+            email = "test@example.com", name = "Test User", picture = "https://example.com/image",
+        });
+        using var http = new HttpClient(new MockJwksHandler(PqTestTokens.Jwks(key, "key")));
+        using var cache = new JwksCache("https://xid.dev/jwks", httpClient: http);
+        IdTokenClaims claims = await IdTokenVerifier.VerifyAsync(token, cache, "https://xid.dev", "test-client", "nonce-abc");
+        Assert.Equal("user-123", claims.Sub);
+        Assert.Equal("test@example.com", claims.Email);
+        Assert.True(claims.EmailVerified);
+        Assert.Equal("Test User", claims.Name);
+        Assert.Equal("https://example.com/image", claims.Picture);
+    }
 
-        string token = TokenTestHelper.CreateToken(
-            new ECDsaSecurityKey(ecKey) { KeyId = kid },
-            kid,
-            SecurityAlgorithms.EcdsaSha256,
-            audience: "test-client",
-            extraClaims: [new Claim(JwtRegisteredClaimNames.Nonce, "expected")]);
-
-        await Assert.ThrowsAsync<TokenVerificationException>(() =>
-            IdTokenVerifier.VerifyAsync(
-                token,
-                cache,
-                "https://xid.dev",
-                "test-client",
-                "actual"));
+    [Theory]
+    [InlineData("not.a.valid.jwt.token", "nonce")]
+    [InlineData("header.!invalid!.sig", "nonce")]
+    [InlineData("eyJhbGciOiJub25lIiwia2lkIjoia2V5IiwidHlwIjoiSldUIn0.e30.", "nonce")]
+    [InlineData("unverified", null)]
+    public async Task Restore_RejectsUnverifiedClaims(string token, string? nonce)
+    {
+        var client = new XidClient();
+        client.Configure(new XidConfiguration { Issuer = new Uri("https://xid.dev"),
+            ClientId = "test-client", RedirectUri = "myapp://auth/callback" });
+        var storage = new InMemoryTokenStorage();
+        await storage.SaveAsync(new StoredTokenSet { IdToken = token, Nonce = nonce,
+            AccessToken = "opaque", ExpiresAt = DateTimeOffset.UtcNow.AddHours(1) });
+        client.SetTokenStorage(storage);
+        Assert.Null(await client.GetSession());
     }
 }
 
@@ -540,69 +463,5 @@ file sealed class MockJwksHandler : HttpMessageHandler
             Content = new StringContent(_jwksJson, Encoding.UTF8, "application/json"),
         };
         return Task.FromResult(response);
-    }
-}
-
-file static class TokenTestHelper
-{
-    private static readonly JwtSecurityTokenHandler Handler = new();
-
-    static TokenTestHelper()
-    {
-        Handler.InboundClaimTypeMap.Clear();
-    }
-
-    public static (ECDsa Key, string Kid) CreateEcKey()
-    {
-        var ec = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        return (ec, "ec-key-1");
-    }
-
-    public static string ToJwksJson(ECDsa key, string kid)
-    {
-        var pub = key.ExportParameters(false);
-        var jwk = new
-        {
-            keys = new[]
-            {
-                new
-                {
-                    kty = "EC",
-                    crv = "P-256",
-                    kid,
-                    x = Base64UrlEncoder.Encode(pub.Q.X!),
-                    y = Base64UrlEncoder.Encode(pub.Q.Y!),
-                },
-            },
-        };
-        return JsonSerializer.Serialize(jwk);
-    }
-
-    public static string CreateToken(
-        SecurityKey signingKey,
-        string kid,
-        string alg,
-        string issuer = "https://xid.dev",
-        string? audience = "test-client",
-        string subject = "user-123",
-        IEnumerable<Claim>? extraClaims = null)
-    {
-        var claims = new List<Claim>
-        {
-            new(JwtRegisteredClaimNames.Sub, subject),
-            new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
-        };
-        if (extraClaims is not null)
-            claims.AddRange(extraClaims);
-
-        var descriptor = new SecurityTokenDescriptor
-        {
-            Subject = new ClaimsIdentity(claims),
-            Issuer = issuer,
-            Audience = audience,
-            Expires = DateTime.UtcNow.AddHours(1),
-            SigningCredentials = new SigningCredentials(signingKey, alg),
-        };
-        return Handler.WriteToken(Handler.CreateToken(descriptor));
     }
 }

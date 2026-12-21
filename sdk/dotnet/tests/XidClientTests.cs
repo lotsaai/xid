@@ -2,7 +2,7 @@
 // dotnet SDK 单元测试
 //
 // 覆盖:
-//   - JWT 验证:ES256 / RS256 签名正确路径
+//   - JWT 验证:ML-DSA-65 and classical policy regression tests
 //   - JWT 验证:过期 / nbf 未到 / issuer 不符 / audience 不符
 //   - JWT 验证:alg=none 被拒绝
 //   - JWT 验证:kid 不存在
@@ -15,12 +15,12 @@
 //   - AuthenticateRequest:从 Cookie 提取
 //   - AuthenticateRequest:无 token 返回 Fail
 
-using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Microsoft.IdentityModel.Tokens;
+using Org.BouncyCastle.Crypto.Parameters;
+using Xid.TestData;
 
 namespace Xid.Tests;
 
@@ -45,133 +45,43 @@ file sealed class MockJwksHandler : HttpMessageHandler
     }
 }
 
-/// <summary>
-/// ES256 / RS256 令牌生成辅助工具,测试内部使用。
-/// </summary>
 file static class TokenHelper
 {
-    private static readonly JwtSecurityTokenHandler Handler = new();
+    public static (MLDsaPrivateKeyParameters Key, string Kid) CreatePqKey() =>
+        (PqTestTokens.Generate(), "pq-key-1");
 
-    static TokenHelper()
-    {
-        Handler.InboundClaimTypeMap.Clear();
-    }
+    public static string ToJwksJson(MLDsaPrivateKeyParameters key, string kid) => PqTestTokens.Jwks(key, kid);
 
-    /// <summary>生成 ES256 密钥对并返回 (ecDsa, kid)。</summary>
-    public static (ECDsa Key, string Kid) CreateEcKey()
+    public static string CreateToken(MLDsaPrivateKeyParameters key, string kid,
+        string issuer = "https://xid.dev", string audience = "test-client", string subject = "user-123",
+        int lifetimeSeconds = 3600, int nbfOffsetSeconds = 0, IEnumerable<Claim>? extraClaims = null)
     {
-        var ec = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        return (ec, "ec-key-1");
-    }
-
-    /// <summary>生成 RS256 密钥对并返回 (rsa, kid)。</summary>
-    public static (RSA Key, string Kid) CreateRsaKey()
-    {
-        var rsa = RSA.Create(2048);
-        return (rsa, "rsa-key-1");
-    }
-
-    /// <summary>将 ECDsa 公钥序列化为 JWK JSON。</summary>
-    public static string ToJwksJson(ECDsa key, string kid)
-    {
-        var pub = key.ExportParameters(false);
-        var jwk = new
-        {
-            keys = new[]
-            {
-                new
-                {
-                    kty = "EC",
-                    crv = "P-256",
-                    kid,
-                    x = Base64UrlEncoder.Encode(pub.Q.X!),
-                    y = Base64UrlEncoder.Encode(pub.Q.Y!),
-                }
-            }
+        long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        long nbf = now + (lifetimeSeconds < 0 ? lifetimeSeconds * 2 : nbfOffsetSeconds);
+        var claims = new Dictionary<string, object?> {
+            ["sub"] = subject, ["iss"] = issuer, ["aud"] = audience, ["tenant_id"] = "test-tenant",
+            ["iat"] = Math.Min(now, nbf), ["nbf"] = nbf,
+            ["exp"] = lifetimeSeconds < 0 ? now + lifetimeSeconds : nbf + lifetimeSeconds,
+            ["jti"] = Guid.NewGuid().ToString(),
         };
-        return JsonSerializer.Serialize(jwk);
-    }
-
-    /// <summary>将 RSA 公钥序列化为 JWK JSON。</summary>
-    public static string ToJwksJson(RSA key, string kid)
-    {
-        var pub = key.ExportParameters(false);
-        var jwk = new
-        {
-            keys = new[]
-            {
-                new
-                {
-                    kty = "RSA",
-                    kid,
-                    n = Base64UrlEncoder.Encode(pub.Modulus!),
-                    e = Base64UrlEncoder.Encode(pub.Exponent!),
-                }
-            }
-        };
-        return JsonSerializer.Serialize(jwk);
-    }
-
-    /// <summary>生成带指定 claims 和签名算法的 JWT。</summary>
-    public static string CreateToken(
-        SecurityKey signingKey,
-        string kid,
-        string alg,
-        string issuer = "https://xid.dev",
-        string? audience = "test-client",
-        string subject = "user-123",
-        int lifetimeSeconds = 3600,
-        int nbfOffsetSeconds = 0,
-        IEnumerable<Claim>? extraClaims = null)
-    {
-        var claims = new List<Claim>
-        {
-            new(JwtRegisteredClaimNames.Sub, subject),
-            new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
-        };
-        if (extraClaims != null)
-            claims.AddRange(extraClaims);
-
-        // 计算 NotBefore 和 Expires:确保 Expires >= NotBefore
-        // 当 lifetimeSeconds < 0(测试过期 token)时,NotBefore 也需要前移
-        var notBefore = DateTime.UtcNow.AddSeconds(nbfOffsetSeconds);
-        var expires = notBefore.AddSeconds(lifetimeSeconds > 0 ? lifetimeSeconds : Math.Abs(lifetimeSeconds));
-        if (lifetimeSeconds < 0)
-        {
-            // 过期 token:整体时间窗口移到过去
-            notBefore = DateTime.UtcNow.AddSeconds(lifetimeSeconds * 2);
-            expires = DateTime.UtcNow.AddSeconds(lifetimeSeconds);
-        }
-
-        var descriptor = new SecurityTokenDescriptor
-        {
-            Subject = new ClaimsIdentity(claims),
-            Issuer = issuer,
-            Audience = audience,
-            Expires = expires,
-            NotBefore = notBefore,
-            SigningCredentials = new SigningCredentials(signingKey, alg),
-        };
-
-        var token = Handler.CreateJwtSecurityToken(descriptor);
-        // 强制设置 kid header
-        token.Header[JwtHeaderParameterNames.Kid] = kid;
-        return Handler.WriteToken(token);
+        foreach (var group in (extraClaims ?? []).GroupBy(c => c.Type))
+            claims[group.Key] = group.Key == "amr" ? group.Select(c => c.Value).ToArray() : group.First().Value;
+        return PqTestTokens.Sign(key, kid, "at+jwt", claims);
     }
 }
 
 public class VerifyTokenTests
 {
-    // -- ES256 正确路径 --
+    // ML-DSA-65 access tokens
 
     [Fact]
-    public async Task VerifyToken_Es256_ValidToken_ReturnsClaims()
+    public async Task VerifyToken_MlDsa65_ValidToken_ReturnsClaims()
     {
         // Arrange
-        var (ecKey, kid) = TokenHelper.CreateEcKey();
+        var (ecKey, kid) = TokenHelper.CreatePqKey();
         string jwksJson = TokenHelper.ToJwksJson(ecKey, kid);
-        var securityKey = new ECDsaSecurityKey(ecKey) { KeyId = kid };
-        string token = TokenHelper.CreateToken(securityKey, kid, SecurityAlgorithms.EcdsaSha256,
+
+        string token = TokenHelper.CreateToken(ecKey, kid,
             audience: "my-app");
 
         using var http = new HttpClient(new MockJwksHandler(jwksJson));
@@ -190,25 +100,21 @@ public class VerifyTokenTests
         Assert.Contains("my-app", claims.Aud);
     }
 
-    // -- RS256 正确路径 --
-
     [Fact]
-    public async Task VerifyToken_Rs256_ValidToken_ReturnsClaims()
+    public async Task VerifyToken_SharedVectors_RequirePqAccessProfile()
     {
-        // Arrange
-        var (rsaKey, kid) = TokenHelper.CreateRsaKey();
-        string jwksJson = TokenHelper.ToJwksJson(rsaKey, kid);
-        var securityKey = new RsaSecurityKey(rsaKey) { KeyId = kid };
-        string token = TokenHelper.CreateToken(securityKey, kid, SecurityAlgorithms.RsaSha256);
-
-        using var http = new HttpClient(new MockJwksHandler(jwksJson));
-        var client = new XidClient(new XidOptions { Issuer = "https://xid.dev" }, http);
-
-        // Act
-        TokenClaims claims = await client.VerifyTokenAsync(token);
-
-        // Assert
-        Assert.Equal("user-123", claims.Sub);
+        using var vectors = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "vectors.json")));
+        var root = vectors.RootElement;
+        using var http = new HttpClient(new MockJwksHandler(root.GetProperty("jwks").GetRawText()));
+        using var client = new XidClient(new XidOptions {
+            Issuer = root.GetProperty("issuer").GetString()!,
+            Audience = root.GetProperty("audience").GetString(),
+            TenantId = root.GetProperty("tenant").GetString(),
+        }, http);
+        var tokens = root.GetProperty("tokens");
+        foreach (string name in new[] { "ES256-access", "ES384-access", "ML-DSA-65-id" })
+            await Assert.ThrowsAsync<TokenVerificationException>(() => client.VerifyTokenAsync(tokens.GetProperty(name).GetString()!));
+        Assert.Equal("user-vector", (await client.VerifyTokenAsync(tokens.GetProperty("ML-DSA-65-access").GetString()!)).Sub);
     }
 
     // -- 过期 token --
@@ -217,14 +123,14 @@ public class VerifyTokenTests
     public async Task VerifyToken_ExpiredToken_Throws()
     {
         // Arrange
-        var (ecKey, kid) = TokenHelper.CreateEcKey();
-        var securityKey = new ECDsaSecurityKey(ecKey) { KeyId = kid };
+        var (ecKey, kid) = TokenHelper.CreatePqKey();
+
         // 生命周期 -3600 秒(一小时前已过期),超出默认 5 分钟时钟偏差
-        string token = TokenHelper.CreateToken(securityKey, kid, SecurityAlgorithms.EcdsaSha256,
+        string token = TokenHelper.CreateToken(ecKey, kid,
             lifetimeSeconds: -3600);
 
         using var http = new HttpClient(new MockJwksHandler(TokenHelper.ToJwksJson(ecKey, kid)));
-        var client = new XidClient(new XidOptions { Issuer = "https://xid.dev" }, http);
+        var client = new XidClient(new XidOptions { Issuer = "https://xid.dev", Audience = "test-client" }, http);
 
         // Act & Assert
         var ex = await Assert.ThrowsAsync<TokenVerificationException>(() => client.VerifyTokenAsync(token));
@@ -237,14 +143,14 @@ public class VerifyTokenTests
     public async Task VerifyToken_NotYetValid_Throws()
     {
         // Arrange
-        var (ecKey, kid) = TokenHelper.CreateEcKey();
-        var securityKey = new ECDsaSecurityKey(ecKey) { KeyId = kid };
+        var (ecKey, kid) = TokenHelper.CreatePqKey();
+
         // nbf 在未来 10 分钟,超出默认 5 分钟时钟偏差
-        string token = TokenHelper.CreateToken(securityKey, kid, SecurityAlgorithms.EcdsaSha256,
+        string token = TokenHelper.CreateToken(ecKey, kid,
             nbfOffsetSeconds: 600);
 
         using var http = new HttpClient(new MockJwksHandler(TokenHelper.ToJwksJson(ecKey, kid)));
-        var client = new XidClient(new XidOptions { Issuer = "https://xid.dev" }, http);
+        var client = new XidClient(new XidOptions { Issuer = "https://xid.dev", Audience = "test-client" }, http);
 
         // Act & Assert
         await Assert.ThrowsAsync<TokenVerificationException>(() => client.VerifyTokenAsync(token));
@@ -256,14 +162,14 @@ public class VerifyTokenTests
     public async Task VerifyToken_WrongIssuer_Throws()
     {
         // Arrange
-        var (ecKey, kid) = TokenHelper.CreateEcKey();
-        var securityKey = new ECDsaSecurityKey(ecKey) { KeyId = kid };
+        var (ecKey, kid) = TokenHelper.CreatePqKey();
+
         // token issuer 与配置不一致
-        string token = TokenHelper.CreateToken(securityKey, kid, SecurityAlgorithms.EcdsaSha256,
+        string token = TokenHelper.CreateToken(ecKey, kid,
             issuer: "https://evil.example.com");
 
         using var http = new HttpClient(new MockJwksHandler(TokenHelper.ToJwksJson(ecKey, kid)));
-        var client = new XidClient(new XidOptions { Issuer = "https://xid.dev" }, http);
+        var client = new XidClient(new XidOptions { Issuer = "https://xid.dev", Audience = "test-client" }, http);
 
         // Act & Assert
         await Assert.ThrowsAsync<TokenVerificationException>(() => client.VerifyTokenAsync(token));
@@ -275,9 +181,9 @@ public class VerifyTokenTests
     public async Task VerifyToken_WrongAudience_Throws()
     {
         // Arrange
-        var (ecKey, kid) = TokenHelper.CreateEcKey();
-        var securityKey = new ECDsaSecurityKey(ecKey) { KeyId = kid };
-        string token = TokenHelper.CreateToken(securityKey, kid, SecurityAlgorithms.EcdsaSha256,
+        var (ecKey, kid) = TokenHelper.CreatePqKey();
+
+        string token = TokenHelper.CreateToken(ecKey, kid,
             audience: "wrong-client");
 
         using var http = new HttpClient(new MockJwksHandler(TokenHelper.ToJwksJson(ecKey, kid)));
@@ -302,7 +208,7 @@ public class VerifyTokenTests
         string fakeToken = $"{header}.{payload}.";
 
         using var http = new HttpClient(new MockJwksHandler("{\"keys\":[]}"));
-        var client = new XidClient(new XidOptions { Issuer = "https://xid.dev" }, http);
+        var client = new XidClient(new XidOptions { Issuer = "https://xid.dev", Audience = "test-client" }, http);
 
         // Act & Assert: 应在解析时拒绝(缺少 kid 或验签失败)
         await Assert.ThrowsAsync<TokenVerificationException>(() => client.VerifyTokenAsync(fakeToken));
@@ -314,18 +220,18 @@ public class VerifyTokenTests
     public async Task VerifyToken_UnknownKid_Throws()
     {
         // Arrange
-        var (ecKey, _) = TokenHelper.CreateEcKey();
-        var securityKey = new ECDsaSecurityKey(ecKey) { KeyId = "unknown-kid" };
-        string token = TokenHelper.CreateToken(securityKey, "unknown-kid", SecurityAlgorithms.EcdsaSha256);
+        var (ecKey, _) = TokenHelper.CreatePqKey();
+
+        string token = TokenHelper.CreateToken(ecKey, "unknown-kid");
 
         // JWKS 里只有 known-kid
         string jwksJson = TokenHelper.ToJwksJson(ecKey, "known-kid");
         using var http = new HttpClient(new MockJwksHandler(jwksJson));
-        var client = new XidClient(new XidOptions { Issuer = "https://xid.dev" }, http);
+        var client = new XidClient(new XidOptions { Issuer = "https://xid.dev", Audience = "test-client" }, http);
 
         // Act & Assert
         var ex = await Assert.ThrowsAsync<TokenVerificationException>(() => client.VerifyTokenAsync(token));
-        Assert.Contains("unknown-kid", ex.Message);
+        Assert.Contains("Unknown signing key", ex.Message);
     }
 
     // -- amr 含 guest:匿名访客判定为 true --
@@ -334,13 +240,13 @@ public class VerifyTokenTests
     public async Task VerifyToken_GuestAmr_IsGuestTrue()
     {
         // Arrange
-        var (ecKey, kid) = TokenHelper.CreateEcKey();
-        var securityKey = new ECDsaSecurityKey(ecKey) { KeyId = kid };
-        string token = TokenHelper.CreateToken(securityKey, kid, SecurityAlgorithms.EcdsaSha256,
+        var (ecKey, kid) = TokenHelper.CreatePqKey();
+
+        string token = TokenHelper.CreateToken(ecKey, kid,
             extraClaims: new[] { new Claim("amr", "guest") });
 
         using var http = new HttpClient(new MockJwksHandler(TokenHelper.ToJwksJson(ecKey, kid)));
-        var client = new XidClient(new XidOptions { Issuer = "https://xid.dev" }, http);
+        var client = new XidClient(new XidOptions { Issuer = "https://xid.dev", Audience = "test-client" }, http);
 
         // Act
         TokenClaims claims = await client.VerifyTokenAsync(token);
@@ -356,13 +262,13 @@ public class VerifyTokenTests
     public async Task VerifyToken_MultiAmrWithGuest_IsGuestTrue()
     {
         // Arrange: 匿名访客叠加其他认证方式时 amr 是多值数组
-        var (ecKey, kid) = TokenHelper.CreateEcKey();
-        var securityKey = new ECDsaSecurityKey(ecKey) { KeyId = kid };
-        string token = TokenHelper.CreateToken(securityKey, kid, SecurityAlgorithms.EcdsaSha256,
+        var (ecKey, kid) = TokenHelper.CreatePqKey();
+
+        string token = TokenHelper.CreateToken(ecKey, kid,
             extraClaims: new[] { new Claim("amr", "pwd"), new Claim("amr", "guest") });
 
         using var http = new HttpClient(new MockJwksHandler(TokenHelper.ToJwksJson(ecKey, kid)));
-        var client = new XidClient(new XidOptions { Issuer = "https://xid.dev" }, http);
+        var client = new XidClient(new XidOptions { Issuer = "https://xid.dev", Audience = "test-client" }, http);
 
         // Act
         TokenClaims claims = await client.VerifyTokenAsync(token);
@@ -378,13 +284,13 @@ public class VerifyTokenTests
     public async Task VerifyToken_PwdAmr_IsGuestFalse()
     {
         // Arrange
-        var (ecKey, kid) = TokenHelper.CreateEcKey();
-        var securityKey = new ECDsaSecurityKey(ecKey) { KeyId = kid };
-        string token = TokenHelper.CreateToken(securityKey, kid, SecurityAlgorithms.EcdsaSha256,
+        var (ecKey, kid) = TokenHelper.CreatePqKey();
+
+        string token = TokenHelper.CreateToken(ecKey, kid,
             extraClaims: new[] { new Claim("amr", "pwd") });
 
         using var http = new HttpClient(new MockJwksHandler(TokenHelper.ToJwksJson(ecKey, kid)));
-        var client = new XidClient(new XidOptions { Issuer = "https://xid.dev" }, http);
+        var client = new XidClient(new XidOptions { Issuer = "https://xid.dev", Audience = "test-client" }, http);
 
         // Act
         TokenClaims claims = await client.VerifyTokenAsync(token);
@@ -399,12 +305,12 @@ public class VerifyTokenTests
     public async Task VerifyToken_NoAmr_IsGuestFalse()
     {
         // Arrange
-        var (ecKey, kid) = TokenHelper.CreateEcKey();
-        var securityKey = new ECDsaSecurityKey(ecKey) { KeyId = kid };
-        string token = TokenHelper.CreateToken(securityKey, kid, SecurityAlgorithms.EcdsaSha256);
+        var (ecKey, kid) = TokenHelper.CreatePqKey();
+
+        string token = TokenHelper.CreateToken(ecKey, kid);
 
         using var http = new HttpClient(new MockJwksHandler(TokenHelper.ToJwksJson(ecKey, kid)));
-        var client = new XidClient(new XidOptions { Issuer = "https://xid.dev" }, http);
+        var client = new XidClient(new XidOptions { Issuer = "https://xid.dev", Audience = "test-client" }, http);
 
         // Act
         TokenClaims claims = await client.VerifyTokenAsync(token);
@@ -449,7 +355,7 @@ public class WebhookVerificationTests
     public void VerifyWebhook_ValidSignature_WhsecFormat()
     {
         // Arrange: use whsec_<base64> format matching svix convention
-        var client = new XidClient(new XidOptions { Issuer = "https://xid.dev" },
+        var client = new XidClient(new XidOptions { Issuer = "https://xid.dev", Audience = "test-client" },
             new HttpClient(new MockJwksHandler("{\"keys\":[]}")));
 
         string svixId = "msg_abc";
@@ -483,7 +389,7 @@ public class WebhookVerificationTests
     [Fact]
     public void VerifyWebhook_LegacyHexSecret_UsesUtf8KeyMaterial()
     {
-        var client = new XidClient(new XidOptions { Issuer = "https://xid.dev" },
+        var client = new XidClient(new XidOptions { Issuer = "https://xid.dev", Audience = "test-client" },
             new HttpClient(new MockJwksHandler("{\"keys\":[]}")));
         string svixId = "msg_legacy";
         long ts = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -512,7 +418,7 @@ public class WebhookVerificationTests
     public void VerifyWebhook_ValidSignature_ReturnsSvixId()
     {
         // Arrange
-        var client = new XidClient(new XidOptions { Issuer = "https://xid.dev" },
+        var client = new XidClient(new XidOptions { Issuer = "https://xid.dev", Audience = "test-client" },
             new HttpClient(new MockJwksHandler("{\"keys\":[]}")));
 
         string svixId = "msg_123";
@@ -547,7 +453,7 @@ public class WebhookVerificationTests
     public void VerifyWebhook_StaleTimestamp_Throws()
     {
         // Arrange
-        var client = new XidClient(new XidOptions { Issuer = "https://xid.dev" },
+        var client = new XidClient(new XidOptions { Issuer = "https://xid.dev", Audience = "test-client" },
             new HttpClient(new MockJwksHandler("{\"keys\":[]}")));
 
         long staleTs = DateTimeOffset.UtcNow.AddMinutes(-10).ToUnixTimeSeconds();
@@ -574,7 +480,7 @@ public class WebhookVerificationTests
     public void VerifyWebhook_WrongSignature_Throws()
     {
         // Arrange
-        var client = new XidClient(new XidOptions { Issuer = "https://xid.dev" },
+        var client = new XidClient(new XidOptions { Issuer = "https://xid.dev", Audience = "test-client" },
             new HttpClient(new MockJwksHandler("{\"keys\":[]}")));
 
         long ts = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -600,7 +506,7 @@ public class WebhookVerificationTests
     public void VerifyWebhook_MissingSvixId_Throws()
     {
         // Arrange
-        var client = new XidClient(new XidOptions { Issuer = "https://xid.dev" },
+        var client = new XidClient(new XidOptions { Issuer = "https://xid.dev", Audience = "test-client" },
             new HttpClient(new MockJwksHandler("{\"keys\":[]}")));
 
         var headers = new Dictionary<string, string>
@@ -625,12 +531,12 @@ public class AuthenticateRequestTests
     public async Task AuthenticateRequest_BearerToken_Authenticated()
     {
         // Arrange
-        var (ecKey, kid) = TokenHelper.CreateEcKey();
-        var securityKey = new ECDsaSecurityKey(ecKey) { KeyId = kid };
-        string token = TokenHelper.CreateToken(securityKey, kid, SecurityAlgorithms.EcdsaSha256);
+        var (ecKey, kid) = TokenHelper.CreatePqKey();
+
+        string token = TokenHelper.CreateToken(ecKey, kid);
 
         using var http = new HttpClient(new MockJwksHandler(TokenHelper.ToJwksJson(ecKey, kid)));
-        var client = new XidClient(new XidOptions { Issuer = "https://xid.dev" }, http);
+        var client = new XidClient(new XidOptions { Issuer = "https://xid.dev", Audience = "test-client" }, http);
 
         // Act
         AuthStatus status = await client.AuthenticateRequestAsync($"Bearer {token}");
@@ -647,12 +553,12 @@ public class AuthenticateRequestTests
     public async Task AuthenticateRequest_ImplicitAndCoreCookies_Unauthenticated()
     {
         // Arrange
-        var (ecKey, kid) = TokenHelper.CreateEcKey();
-        var securityKey = new ECDsaSecurityKey(ecKey) { KeyId = kid };
-        string token = TokenHelper.CreateToken(securityKey, kid, SecurityAlgorithms.EcdsaSha256);
+        var (ecKey, kid) = TokenHelper.CreatePqKey();
+
+        string token = TokenHelper.CreateToken(ecKey, kid);
 
         using var http = new HttpClient(new MockJwksHandler(TokenHelper.ToJwksJson(ecKey, kid)));
-        var client = new XidClient(new XidOptions { Issuer = "https://xid.dev" }, http);
+        var client = new XidClient(new XidOptions { Issuer = "https://xid.dev", Audience = "test-client" }, http);
 
         var cookies = new Dictionary<string, string>
         {
@@ -671,15 +577,16 @@ public class AuthenticateRequestTests
     [Fact]
     public async Task AuthenticateRequest_ExplicitApplicationJwtCookie_Authenticated()
     {
-        var (ecKey, kid) = TokenHelper.CreateEcKey();
-        var securityKey = new ECDsaSecurityKey(ecKey) { KeyId = kid };
-        string token = TokenHelper.CreateToken(securityKey, kid, SecurityAlgorithms.EcdsaSha256);
+        var (ecKey, kid) = TokenHelper.CreatePqKey();
+
+        string token = TokenHelper.CreateToken(ecKey, kid);
 
         using var http = new HttpClient(new MockJwksHandler(TokenHelper.ToJwksJson(ecKey, kid)));
         var client = new XidClient(
             new XidOptions
             {
                 Issuer = "https://xid.dev",
+                Audience = "test-client",
                 SessionCookieName = "__app_xid_jwt",
             },
             http);
@@ -697,7 +604,7 @@ public class AuthenticateRequestTests
     {
         // Arrange
         using var http = new HttpClient(new MockJwksHandler("{\"keys\":[]}"));
-        var client = new XidClient(new XidOptions { Issuer = "https://xid.dev" }, http);
+        var client = new XidClient(new XidOptions { Issuer = "https://xid.dev", Audience = "test-client" }, http);
 
         // Act
         AuthStatus status = await client.AuthenticateRequestAsync(null, null);

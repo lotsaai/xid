@@ -92,7 +92,7 @@ public sealed class XidClient
     private ITokenStorage ActiveStorage => _tokenStorageOverride ?? _config!.TokenStorage;
     private IBrowserSession? ActiveBrowser => _browserSessionOverride ?? _config!.BrowserSession;
 
-    private XidClient() { }
+    internal XidClient() { }
 
     // -- Configure --
 
@@ -104,7 +104,8 @@ public sealed class XidClient
         ArgumentNullException.ThrowIfNull(options);
         ValidatePublicClientScopes(options.Scopes);
         _config = options;
-        _http = new HttpClient { Timeout = options.HttpTimeout };
+        _http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false })
+            { Timeout = options.HttpTimeout };
         _discovery = new OidcDiscovery(_http, options.Issuer);
         _tokenClient = new TokenEndpointClient(_http, options.ClientId);
         var jwksUri = $"{options.Issuer.ToString().TrimEnd('/')}/jwks";
@@ -331,7 +332,12 @@ public sealed class XidClient
             StoredTokenSet? stored = await ActiveStorage.LoadAsync(ct).ConfigureAwait(false);
             if (stored is null) return null;
 
-            _session = StoredToSession(stored);
+            try { _session = await StoredToSessionAsync(stored, ct).ConfigureAwait(false); }
+            catch (TokenVerificationException)
+            {
+                await ActiveStorage.ClearAsync(ct).ConfigureAwait(false);
+                return null;
+            }
             // 记录损坏(既非 token 会话也非 guest 会话)视为未登录
             if (_session is null) return null;
         }
@@ -507,13 +513,11 @@ public sealed class XidClient
         string idToken = tokenResp.IdToken
             ?? throw new TokenExchangeException("token 响应缺少 id_token。");
 
+        if (string.IsNullOrWhiteSpace(expectedNonce))
+            throw new TokenVerificationException("Missing authorization nonce.");
         IdTokenClaims claims = await IdTokenVerifier.VerifyAsync(
-            idToken,
-            _jwksCache!,
-            doc.Issuer,
-            _config!.ClientId,
-            expectedNonce,
-            ct).ConfigureAwait(false);
+            idToken, _jwksCache!, doc.Issuer, _config!.ClientId, expectedNonce, ct, _config.TenantId)
+            .ConfigureAwait(false);
 
         DateTimeOffset expiresAt = DateTimeOffset.UtcNow.AddSeconds(tokenResp.ExpiresIn);
 
@@ -529,7 +533,7 @@ public sealed class XidClient
             refreshToken: null,
             idToken,
             expiresAt,
-            user);
+            user) { Nonce = expectedNonce };
     }
 
     private void ClearPendingAuth()
@@ -544,6 +548,7 @@ public sealed class XidClient
         AccessToken = s.AccessToken,
         RefreshToken = null,
         IdToken = s.IdToken,
+        Nonce = s.Nonce,
         ExpiresAt = s.ExpiresAt,
         Guest = s.SessionId is null || s.SessionCookie is null
             ? null
@@ -559,7 +564,7 @@ public sealed class XidClient
             },
     };
 
-    private XidSession? StoredToSession(StoredTokenSet stored)
+    private async Task<XidSession?> StoredToSessionAsync(StoredTokenSet stored, CancellationToken ct)
     {
         // guest 会话:凭证是 cookie,无 id token 可解码
         if (stored.Guest is not null)
@@ -581,11 +586,12 @@ public sealed class XidClient
                 stored.Guest.SessionCookie);
         }
 
-        if (stored.IdToken is null)
+        if (stored.IdToken is null || string.IsNullOrWhiteSpace(stored.Nonce))
             return null;
 
-        // 恢复会话时仅解码 claims(签名已在首次登录时验证)
-        IdTokenClaims claims = IdTokenDecoder.Decode(stored.IdToken);
+        IdTokenClaims claims = await IdTokenVerifier.VerifyAsync(
+            stored.IdToken, _jwksCache!, _config!.Issuer.OriginalString, _config.ClientId,
+            stored.Nonce, ct, _config.TenantId).ConfigureAwait(false);
         XidUser user = new(
             claims.Sub,
             claims.Email,
@@ -598,7 +604,7 @@ public sealed class XidClient
             refreshToken: null,
             stored.IdToken,
             stored.ExpiresAt,
-            user);
+            user) { Nonce = stored.Nonce };
     }
 
     // -- 工具方法 --

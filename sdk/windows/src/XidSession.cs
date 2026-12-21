@@ -31,6 +31,8 @@ public sealed class XidSession
     /// </summary>
     public string? IdToken { get; }
 
+    internal string? Nonce { get; init; }
+
     /// <summary>
     /// access token 过期时间 (UTC)。
     /// guest 会话有效期由服务端 cookie 会话决定,客户端不可知,为 null。

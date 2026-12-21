@@ -37,8 +37,8 @@
 
   <ItemGroup>
     <!-- JWT 验证核心库:支持 ES256/RS256/PS256,与 XID 协议约定对齐 -->
-    <PackageReference Include="Microsoft.IdentityModel.Tokens" Version="8.22.0" />
-    <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.22.0" />
+    <PackageReference Include="BouncyCastle.Cryptography" Version="[2.7.0]" />
+    <Compile Include="../shared/dotnet/*.cs" Link="Pq/%(Filename)%(Extension)" />
     <!-- IHttpClientBuilder / IHttpClientFactory 位于此包 -->
     <PackageReference Include="Microsoft.Extensions.Http" Version="10.0.10" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.10" />

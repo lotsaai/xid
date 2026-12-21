@@ -247,7 +247,7 @@ if (session.IsAnonymous)
 
 ## 已实现的增强能力
 
-- [x] **id token JWKS 验签** -- `JwksCache` + `IdTokenVerifier`(ES256/RS256/PS256)
+- [x] **id token JWKS 验签** -- `JwksCache` + `IdTokenVerifier` require ML-DSA-65 and bind the authorization nonce on login and restore.
 - [x] **nonce 校验** -- `SignInAsync` 生成 nonce,换码后验证 id token `nonce` claim
 - [x] **end_session** -- `SignOut(callEndSession: true)` POST `id_token_hint`
 
