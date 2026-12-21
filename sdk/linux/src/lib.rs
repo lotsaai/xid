@@ -12,22 +12,22 @@
 //! - 通过 Secret Service (freedesktop.org D-Bus) 安全持久化 token
 //! - access token 过期后要求重新授权;DPoP 支持完成前不请求 offline_access
 
+pub mod auth;
 pub mod config;
 pub mod error;
 pub mod jwks;
 pub mod pkce;
+pub mod redirect_server;
+pub mod session;
 pub mod storage;
 pub mod token;
-pub mod auth;
-pub mod session;
-pub mod redirect_server;
 
-pub use config::{XidConfig, XidConfigBuilder, is_loopback_redirect_uri};
-pub use error::{XidError, Result};
-pub use session::{Session, User, Organization, GuestSession};
-pub use auth::{SignInOptions, GetAccessTokenOptions, SignInAnonymouslyOptions, XidClient};
-pub use storage::{PendingAuthState, TokenStorage, StorageAdapter, InMemoryStorage};
-pub use token::{IdTokenClaims, IdTokenVerifyOptions, verify_id_token};
+pub use auth::{GetAccessTokenOptions, SignInAnonymouslyOptions, SignInOptions, XidClient};
+pub use config::{is_loopback_redirect_uri, XidConfig, XidConfigBuilder};
+pub use error::{Result, XidError};
+pub use session::{GuestSession, Organization, Session, User};
+pub use storage::{InMemoryStorage, PendingAuthState, StorageAdapter, TokenStorage};
+pub use token::{verify_id_token, IdTokenClaims, IdTokenVerifyOptions};
 
 #[cfg(feature = "secret-service-storage")]
 pub use storage::SecretServiceStorage;
@@ -35,37 +35,30 @@ pub use storage::SecretServiceStorage;
 #[cfg(test)]
 pub(crate) mod test_key {
     use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-    use jsonwebtoken::EncodingKey;
-    use p256::{
-        elliptic_curve::{sec1::ToSec1Point, Generate},
-        pkcs8::{EncodePrivateKey, LineEnding},
-        SecretKey,
-    };
+    use ml_dsa::{Generate, Keypair, MlDsa65, Signature, Signer, SigningKey};
     use serde_json::{json, Value};
 
-    pub(crate) struct Es256TestKey {
-        pub(crate) encoding_key: EncodingKey,
+    pub(crate) struct PqTestKey {
+        pub(crate) key: SigningKey<MlDsa65>,
         pub(crate) jwk: Value,
     }
 
-    pub(crate) fn generate_es256_test_key() -> Es256TestKey {
-        let secret_key = SecretKey::generate_from_rng(&mut rand::rng());
-        let private_key = secret_key.to_pkcs8_pem(LineEnding::LF).unwrap();
-        let point = secret_key.public_key().to_sec1_point(false);
-        let x = URL_SAFE_NO_PAD.encode(point.x().unwrap());
-        let y = URL_SAFE_NO_PAD.encode(point.y().unwrap());
+    impl PqTestKey {
+        pub(crate) fn generate() -> Self {
+            let key = SigningKey::<MlDsa65>::generate();
+            let public = URL_SAFE_NO_PAD.encode(key.verifying_key().encode());
+            let jwk = json!({"kty": "AKP", "kid": "test-kid", "pub": public,
+                              "alg": "ML-DSA-65", "use": "sig"});
+            Self { key, jwk }
+        }
 
-        Es256TestKey {
-            encoding_key: EncodingKey::from_ec_pem(private_key.as_bytes()).unwrap(),
-            jwk: json!({
-                "kty": "EC",
-                "crv": "P-256",
-                "kid": "test-kid",
-                "x": x,
-                "y": y,
-                "alg": "ES256",
-                "use": "sig"
-            }),
+        pub(crate) fn sign(&self, claims: &Value) -> String {
+            let header =
+                URL_SAFE_NO_PAD.encode(br#"{"alg":"ML-DSA-65","typ":"JWT","kid":"test-kid"}"#);
+            let payload = URL_SAFE_NO_PAD.encode(serde_json::to_vec(claims).unwrap());
+            let input = format!("{header}.{payload}");
+            let sig: Signature<MlDsa65> = self.key.sign(input.as_bytes());
+            format!("{input}.{}", URL_SAFE_NO_PAD.encode(sig.encode()))
         }
     }
 }

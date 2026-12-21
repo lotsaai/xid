@@ -1,234 +1,195 @@
-//! JWKS 拉取与缓存
-//!
-//! - 从 OIDC discovery 的 `jwks_uri` 拉取公钥集
-//! - 内存缓存,TTL 1 小时
-//! - kid 未命中时强制刷新一次(密钥轮换场景)
+//! Trusted remote key selection and ML-DSA-65 compact JWS verification.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use jsonwebtoken::{Algorithm, DecodingKey};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use ml_dsa::{EncodedVerifyingKey, MlDsa65, Signature, Verifier, VerifyingKey};
 use serde::Deserialize;
-use tokio::sync::RwLock;
+use serde_json::Value;
+use tokio::sync::Mutex;
 
-use crate::error::{Result, XidError};
+pub(crate) const ALGORITHM: &str = "ML-DSA-65";
+const TTL: Duration = Duration::from_secs(3600);
+const MISS_INTERVAL: Duration = Duration::from_secs(5);
+const MAX_JWKS_SIZE: usize = 1 << 20;
 
-/// JWKS 缓存 TTL:1 小时
-const JWKS_CACHE_TTL: Duration = Duration::from_secs(3600);
+type PublicKey = VerifyingKey<MlDsa65>;
+type Result<T> = std::result::Result<T, String>;
 
-/// 单条 JWK 原始表示(仅取 SDK 需要的字段)
-#[derive(Debug, Clone, Deserialize)]
-pub struct RawJwk {
-    pub kid: String,
-    pub alg: Option<String>,
-    pub kty: String,
-    pub crv: Option<String>,
-    pub x: Option<String>,
-    pub y: Option<String>,
-    pub n: Option<String>,
-    pub e: Option<String>,
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProtectedHeader {
+    alg: String,
+    typ: String,
+    kid: String,
 }
 
-/// JWKS 响应结构
-#[derive(Debug, Deserialize)]
-pub struct JwksResponse {
-    pub keys: Vec<RawJwk>,
+#[derive(Deserialize)]
+struct RawJwk {
+    kid: Option<String>,
+    alg: Option<String>,
+    kty: Option<String>,
+    #[serde(rename = "pub")]
+    public: Option<String>,
+    #[serde(flatten)]
+    parameters: HashMap<String, Value>,
 }
 
-/// 一条已解析的公钥条目
-#[derive(Clone)]
-pub struct ParsedKey {
-    pub kid: String,
-    pub algorithm: Algorithm,
-    pub decoding_key: DecodingKey,
+#[derive(Deserialize)]
+struct JwksResponse {
+    keys: Vec<RawJwk>,
 }
 
-struct CacheEntry {
-    keys: HashMap<String, ParsedKey>,
-    fetched_at: Instant,
+#[derive(Default)]
+struct Cache {
+    keys: HashMap<String, Arc<PublicKey>>,
+    fetched: Option<Instant>,
+    miss_refresh: Option<Instant>,
 }
 
-/// JWKS 缓存与加载器
 pub struct JwksCache {
-    jwks_uri: String,
+    uri: String,
     http: reqwest::Client,
-    cache: Arc<RwLock<Option<CacheEntry>>>,
+    cache: Mutex<Cache>,
 }
 
 impl JwksCache {
-    pub fn new(jwks_uri: &str, http: reqwest::Client) -> Self {
+    /// Use the JWKS URI from validated issuer discovery and a no-redirect HTTP client.
+    pub fn new(uri: &str, http: reqwest::Client) -> Self {
         Self {
-            jwks_uri: jwks_uri.to_owned(),
+            uri: uri.to_owned(),
             http,
-            cache: Arc::new(RwLock::new(None)),
+            cache: Mutex::new(Cache::default()),
         }
     }
 
-    /// 按 kid 取解析后的公钥。缓存命中且未过期则直接返回;否则刷新后再查。
-    pub async fn get_key(&self, kid: &str) -> Result<ParsedKey> {
-        {
-            let guard = self.cache.read().await;
-            if let Some(entry) = guard.as_ref() {
-                if entry.fetched_at.elapsed() < JWKS_CACHE_TTL {
-                    if let Some(k) = entry.keys.get(kid) {
-                        return Ok(k.clone());
-                    }
-                }
+    async fn get_key(&self, kid: &str) -> Result<Arc<PublicKey>> {
+        let mut cache = self.cache.lock().await;
+        let stale = cache.fetched.is_none_or(|fetched| fetched.elapsed() >= TTL);
+        if !stale {
+            if let Some(key) = cache.keys.get(kid) {
+                return Ok(Arc::clone(key));
             }
+            if cache
+                .miss_refresh
+                .is_some_and(|miss| miss.elapsed() < MISS_INTERVAL)
+            {
+                return Err("Unknown signing key".into());
+            }
+            cache.miss_refresh = Some(Instant::now());
         }
-
-        self.refresh().await?;
-
-        let guard = self.cache.read().await;
-        let entry = guard
-            .as_ref()
-            .ok_or_else(|| XidError::JwksInvalid("cache empty after refresh".into()))?;
-        entry
-            .keys
-            .get(kid)
-            .cloned()
-            .ok_or_else(|| XidError::KeyNotFound {
-                kid: kid.to_owned(),
-            })
+        cache.keys = self.fetch().await?;
+        cache.fetched = Some(Instant::now());
+        cache.keys.get(kid).cloned().ok_or_else(|| {
+            cache.miss_refresh = Some(Instant::now());
+            "Unknown signing key".into()
+        })
     }
 
-    async fn refresh(&self) -> Result<()> {
-        let resp = self
+    async fn fetch(&self) -> Result<HashMap<String, Arc<PublicKey>>> {
+        let url = reqwest::Url::parse(&self.uri).map_err(|err| err.to_string())?;
+        let test_loopback = cfg!(test)
+            && url.scheme() == "http"
+            && matches!(url.host_str(), Some("127.0.0.1" | "[::1]"));
+        if (!test_loopback && url.scheme() != "https")
+            || url.host().is_none()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.fragment().is_some()
+        {
+            return Err("JWKS requires a trusted HTTPS endpoint".into());
+        }
+        let mut response = self
             .http
-            .get(&self.jwks_uri)
+            .get(url.clone())
             .send()
             .await
-            .map_err(|e| XidError::JwksFetch(e.to_string()))?;
-
-        let resp = resp
-            .error_for_status()
-            .map_err(|e| XidError::JwksFetch(e.to_string()))?;
-
-        let doc: JwksResponse = resp
-            .json()
-            .await
-            .map_err(|e| XidError::JwksFetch(e.to_string()))?;
-
-        let mut keys = HashMap::new();
-        for raw in doc.keys {
-            if let Ok(parsed) = parse_jwk(&raw) {
-                keys.insert(parsed.kid.clone(), parsed);
+            .map_err(|err| err.to_string())?;
+        if response.url() != &url || !response.status().is_success() {
+            return Err("Trusted JWKS endpoint did not return success".into());
+        }
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|err| err.to_string())? {
+            if body.len() + chunk.len() > MAX_JWKS_SIZE {
+                return Err("JWKS exceeds size limit".into());
             }
+            body.extend_from_slice(&chunk);
         }
+        parse_keys(&body)
+    }
 
-        if keys.is_empty() {
-            return Err(XidError::JwksInvalid("no usable keys in JWKS".into()));
+    pub(crate) async fn verify(&self, token: &str, allowed_types: &[&str]) -> Result<Vec<u8>> {
+        let (input, encoded_signature) = token.rsplit_once('.').ok_or("Invalid compact JWT")?;
+        let (encoded_header, encoded_payload) =
+            input.split_once('.').ok_or("Invalid compact JWT")?;
+        let header: ProtectedHeader = serde_json::from_slice(&decode_segment(encoded_header)?)
+            .map_err(|_| "Invalid JWT header")?;
+        if header.alg != ALGORITHM
+            || !allowed_types.contains(&header.typ.as_str())
+            || header.kid.trim().is_empty()
+        {
+            return Err("Invalid ML-DSA-65 JWT header".into());
         }
-
-        let mut guard = self.cache.write().await;
-        *guard = Some(CacheEntry {
-            keys,
-            fetched_at: Instant::now(),
-        });
-        Ok(())
+        let payload = decode_segment(encoded_payload)?;
+        let raw_signature = decode_segment(encoded_signature)?;
+        let signature = Signature::<MlDsa65>::try_from(raw_signature.as_slice())
+            .map_err(|_| "Invalid ML-DSA-65 signature encoding")?;
+        self.get_key(&header.kid)
+            .await?
+            .verify(input.as_bytes(), &signature)
+            .map_err(|_| "ML-DSA-65 signature verification failed")?;
+        Ok(payload)
     }
 }
 
-fn parse_jwk(raw: &RawJwk) -> Result<ParsedKey> {
-    match raw.kty.as_str() {
-        "EC" => {
-            let x = raw
-                .x
-                .as_deref()
-                .ok_or_else(|| XidError::JwksInvalid(format!("EC key {} missing x", raw.kid)))?;
-            let y = raw
-                .y
-                .as_deref()
-                .ok_or_else(|| XidError::JwksInvalid(format!("EC key {} missing y", raw.kid)))?;
-            let crv = raw.crv.as_deref().unwrap_or("P-256");
-            if crv != "P-256" {
-                return Err(XidError::UnsupportedAlgorithm {
-                    alg: format!("EC/{crv}"),
-                });
-            }
-            let decoding_key = DecodingKey::from_ec_components(x, y).map_err(|e| XidError::JwtError(e.to_string()))?;
-            Ok(ParsedKey {
-                kid: raw.kid.clone(),
-                algorithm: Algorithm::ES256,
-                decoding_key,
-            })
-        }
-        "RSA" => {
-            let n = raw
-                .n
-                .as_deref()
-                .ok_or_else(|| XidError::JwksInvalid(format!("RSA key {} missing n", raw.kid)))?;
-            let e = raw
-                .e
-                .as_deref()
-                .ok_or_else(|| XidError::JwksInvalid(format!("RSA key {} missing e", raw.kid)))?;
-            let decoding_key = DecodingKey::from_rsa_components(n, e).map_err(|e| XidError::JwtError(e.to_string()))?;
-            Ok(ParsedKey {
-                kid: raw.kid.clone(),
-                algorithm: Algorithm::RS256,
-                decoding_key,
-            })
-        }
-        other => Err(XidError::UnsupportedAlgorithm {
-            alg: other.to_owned(),
-        }),
+fn decode_segment(value: &str) -> Result<Vec<u8>> {
+    let bytes = URL_SAFE_NO_PAD
+        .decode(value)
+        .map_err(|_| "Invalid base64url segment")?;
+    if value.is_empty() || URL_SAFE_NO_PAD.encode(&bytes) != value {
+        return Err("Noncanonical base64url segment".into());
     }
+    Ok(bytes)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parse_ec_jwk_succeeds() {
-        let raw = RawJwk {
-            kid: "kid-ec".into(),
-            alg: Some("ES256".into()),
-            kty: "EC".into(),
-            crv: Some("P-256".into()),
-            x: Some("MKBCTNIcKUSDii11ySs3526iDZ8AiTo7Tu6KPAqv7D4".into()),
-            y: Some("4Etl6SRW2YiLUrN5vfvVHuhp7x8PxltmWWlbbM4IFyM".into()),
-            n: None,
-            e: None,
+fn parse_keys(body: &[u8]) -> Result<HashMap<String, Arc<PublicKey>>> {
+    let doc: JwksResponse = serde_json::from_slice(body).map_err(|_| "Malformed JWKS")?;
+    let mut seen = HashSet::new();
+    let mut keys = HashMap::new();
+    for raw in doc.keys {
+        let Some(kid) = raw.kid.filter(|kid| !kid.trim().is_empty()) else {
+            continue;
         };
-        let parsed = parse_jwk(&raw).unwrap();
-        assert_eq!(parsed.kid, "kid-ec");
-        assert_eq!(parsed.algorithm, Algorithm::ES256);
-    }
-
-    #[test]
-    fn parse_rsa_jwk_succeeds() {
-        let raw = RawJwk {
-            kid: "kid-rsa".into(),
-            alg: Some("RS256".into()),
-            kty: "RSA".into(),
-            crv: None,
-            x: None,
-            y: None,
-            n: Some("qME9GONZcl6HrVLoDPOOrleD3B9l64-5ZL4D6X0oJHvmWVanjcKB3GokoC2i8_aV5yqbE7AmTkzLShfReEmzhdV7TqerOm3hmfqjcbeKJ7A6EOpfV3JoxO57MdTUaH6kGlkI0rdnxgXZ75YLx9pwwhSqcVbFSv-PFG6pa9veMDdeLA0xO5au0rIxthYOCctksoOtMGdh3fUoFSuIFYwwxdznlMZsIQYVmaMTncQy6NQNoAP5bb-HIisbzn5Lovi4CR2LHMXLYdH4yOKQRH_FfwYKAhIoPlNtiffPgEXr4m3JOwx6M3A211Jc_5fRnXn4RIBv2UEDwc2ij_pbROy_Fw".into()),
-            e: Some("AQAB".into()),
+        if !seen.insert(kid.clone()) {
+            return Err("Duplicate JWKS key identifier".into());
+        }
+        if raw.kty.as_deref() != Some("AKP")
+            || raw.alg.as_deref() != Some(ALGORITHM)
+            || raw.parameters.contains_key("priv")
+            || raw.parameters.contains_key("d")
+            || raw
+                .parameters
+                .get("use")
+                .is_some_and(|use_| use_.as_str() != Some("sig"))
+            || raw.parameters.get("key_ops").is_some_and(|ops| {
+                ops.as_array()
+                    .is_none_or(|ops| ops.len() != 1 || ops[0].as_str() != Some("verify"))
+            })
+        {
+            continue;
+        }
+        let Some(public) = raw.public.as_deref() else {
+            continue;
         };
-        let parsed = parse_jwk(&raw).unwrap();
-        assert_eq!(parsed.kid, "kid-rsa");
-        assert_eq!(parsed.algorithm, Algorithm::RS256);
-    }
-
-    #[test]
-    fn parse_unsupported_ec_curve_fails() {
-        let raw = RawJwk {
-            kid: "kid-ec".into(),
-            alg: Some("ES384".into()),
-            kty: "EC".into(),
-            crv: Some("P-384".into()),
-            x: Some("x".into()),
-            y: Some("y".into()),
-            n: None,
-            e: None,
+        let Ok(bytes) = decode_segment(public) else {
+            continue;
         };
-        assert!(matches!(
-            parse_jwk(&raw),
-            Err(XidError::UnsupportedAlgorithm { .. })
-        ));
+        let Ok(encoded) = EncodedVerifyingKey::<MlDsa65>::try_from(bytes.as_slice()) else {
+            continue;
+        };
+        keys.insert(kid, Arc::new(PublicKey::decode(&encoded)));
     }
+    Ok(keys)
 }

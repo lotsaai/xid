@@ -24,6 +24,7 @@ use crate::token::StoredTokens;
 pub struct PendingAuthState {
     pub state: String,
     pub code_verifier: String,
+    pub nonce: String,
     /// 创建时间 Unix timestamp (秒)
     pub created_at: i64,
 }
@@ -33,6 +34,7 @@ impl PendingAuthState {
         Self {
             state: state.into(),
             code_verifier: code_verifier.into(),
+            nonce: crate::pkce::generate_state(),
             created_at: OffsetDateTime::now_utc().unix_timestamp(),
         }
     }
@@ -466,6 +468,7 @@ mod tests {
             refresh_token: Some("refresh.token.value".to_owned()),
             id_token: None,
             obtained_at: 1_700_000_000,
+            nonce: None,
         }
     }
 
