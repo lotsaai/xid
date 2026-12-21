@@ -1,31 +1,11 @@
 # Local issuer-to-resource smoke
 
-Run from the repository root with the workspace dependencies installed:
-
-```sh
-pnpm --filter @xid-kit/server smoke:resource-server
-```
-
-The existing smoke runner builds Core and Console, migrates fresh local D1, and starts Core
-via the Cloudflare Vite plugin on loopback. The test bootstraps the issuer, seeds a resource audience
-in D1, registers a confidential client over HTTP, and requests an access token from the discovered
-`/token` endpoint using `client_credentials` and an RFC 8707 `resource` parameter.
-
-A separate loopback HTTP listener verifies ES256 using keys fetched from the issuer's discovered
-JWKS. It accepts the access token scoped to the resource and rejects a token for the wrong audience,
-a token without the required scope, and a request without a token. The runner cleans up workerd
-and its temporary state. No deployed services, real credentials, or sibling checkouts are required.
-
-This command is the ES256 baseline and does not run the standalone verifier.
-
-## Post-quantum integration
-
-From the combined checkout containing the issuer and standalone verifier branches, with Node 24.24+
-(native ML-DSA-65), workspace dependencies, and `scripts/pq-verifier` dependencies installed.
-The issuer's workerd must also support native ML-DSA-65 PKCS#8 key import and signing. Core enables
-this with the `webcrypto_modern_algorithms` compatibility flag in `apps/server/wrangler.jsonc`; the
-pinned workerd 1.20261001.1 signs with it. The smoke fails on issuer 503 rather than substituting
-Node-signed tokens.
+From the repository root, with Node 24.24+ (native ML-DSA-65), the workspace dependencies and the
+`scripts/pq-verifier` dependencies installed (`npm --prefix scripts/pq-verifier ci`). The issuer's
+workerd must also support native ML-DSA-65 PKCS#8 key import and signing. Core enables this with the
+`webcrypto_modern_algorithms` compatibility flag in `apps/server/wrangler.jsonc`; the pinned workerd
+1.20261001.1 signs with it. The smoke fails on issuer 503 rather than substituting Node-signed
+tokens.
 
 Run:
 
@@ -33,34 +13,51 @@ Run:
 pnpm --filter @xid-kit/server smoke:pq-resource-server
 ```
 
-The smoke uses the checked-out verifier at `scripts/pq-verifier/server.mjs`. It uses the issuer's
-key-generation helper and the smoke runner's ephemeral KEK to seed encrypted PQ signing keys in D1.
-The test harness never signs access tokens itself. The issuer must mint them over HTTP; the
-verifier's only key source is the issuer's public discovery and JWKS endpoints.
+The smoke runner builds Core and Console, migrates fresh local D1, and starts Core via the
+Cloudflare Vite plugin on loopback. The test bootstraps the issuer, which provisions its only
+active ML-DSA-65 key. It seeds a password for the bootstrap Instance Manager and resource audiences
+in two tenants, then registers confidential clients over HTTP. It writes no algorithm setting for
+the tenant, client or resource. The harness never signs access tokens and never inserts a usable
+key: the issuer mints every token over HTTP, and the verifier at `scripts/pq-verifier/server.mjs`
+reads keys only from the issuer's public discovery and JWKS endpoints. The runner cleans up workerd
+and its temporary state. No deployed services, real credentials, or sibling checkouts are required.
 
-The verifier rejects a real ES256 token minted for the same client, audience, and scope. It also
-rejects a PQ token with insufficient scope, for the wrong tenant, or for an unbound org. The issuer
-rejects a token request for another tenant's resource. For online status, the test registers a
-second confidential client and marks it first-party in the isolated D1 so it may call `/introspect`.
-It introspects an issued PQ token as active, the owning client revokes it, and it then introspects
-as inactive; a second revocation also returns 200 and leaves it inactive. The independent verifier
-still accepts the revoked, unexpired token, because offline JWKS verification does not see
-revocation. For rotation, the test warms one verifier
-with a token from the first key. The fixture inserts a next ML-DSA-65 row into `instance_signing_keys`.
-The issuer's JWKS cache key includes the PQ kid set, so no cache deletion is needed. The test checks the public JWKS,
-promotes the next key in D1, and requires both the old and new tokens to work without restarting the
-verifier or clearing its cache. This exercises verification during overlap, not the management API's
-activation controls or post-retirement cache expiry.
+The verifier accepts the PQ token for the registered resource. It rejects a forged ES256 token that
+names the active kid and copies valid claims, a token for the client instead of the resource, a
+request without a token, a token with insufficient scope, a token for the wrong tenant, and a token
+for an unbound org. The issuer rejects a token request for another tenant's resource and introspects
+the forged token as inactive.
+
+For online status, a second, first-party client calls `/introspect`. An issued PQ token introspects
+as active, the owning client revokes it, and it then introspects as inactive; a second revocation
+also returns 200 and leaves it inactive. The offline verifier still accepts the revoked, unexpired
+token, because JWKS verification does not see revocation.
+
+For rotation, the test drives the real controls. It lists keys through `GET /v1/platform/signing-keys`
+and publishes a next key with `POST /v1/platform/signing-keys` (a second publish returns 409). It
+checks that activation before one JWKS cache TTL returns 409. The fixture then ages the next row in
+D1 instead of sleeping for an hour, and the test activates it with
+`POST /v1/platform/signing-keys/:kid/activate`. The previous key becomes `retiring` with
+`retire_after` at least `SIGNING_KEY_OVERLAP_MS` ahead. A warm verifier accepts both kids without a
+restart, and both tokens introspect as active. A stale classical `next` row seeded in D1 is never
+listed, activated or published. The test then triggers the daily cron through the local
+`/cdn-cgi/handler/scheduled` endpoint. With the active key aged past 90 days, the cron publishes an
+ML-DSA-65 next key, creates no classical key and retires the classical row. After the fixture ends
+the overlap window, the next cron run retires the old key. The JWKS drops it, introspection reports
+the old token inactive, and a verifier with a cold cache rejects it while accepting the new token.
 
 ## Mandatory PQ identity
 
 `pq-identity.test.mjs` checks that a fresh install issues only ML-DSA-65 identity JWTs. It covers
-bootstrap keys, discovery, JWKS, human authorization code, refresh, classical-JWT rejection and
-`client_credentials` without opt-ins. Tokens are verified with the TypeScript SDK sources. It seeds
-no signing keys. Acceptance criteria are in `docs/design/10-sdk-pq-verification.md`. Run:
+bootstrap keys, discovery, JWKS, human authorization code, refresh, classical-JWT rejection,
+`client_credentials` without opt-ins, logout with an ML-DSA-65 `id_token_hint` and the password reset
+signer. It also requests a `query.jwt` (JARM) authorization response, verifies the
+`oauth-authz-resp+jwt` JWT natively against the published AKP key, and redeems its code. Hash-bound
+response types (`code id_token`, `id_token`, `code token`) return a signed
+`unsupported_response_type` error with no code or ID token. Tokens are verified with the TypeScript
+SDK sources. It seeds no signing keys. Acceptance criteria are in
+`docs/design/10-sdk-pq-verification.md`. Run:
 
 ```sh
 node apps/server/scripts/run-l2-l3-smoke.mjs tests/smoke/pq-identity.test.mjs
 ```
-
-It stays red until Core signs only with ML-DSA-65.
