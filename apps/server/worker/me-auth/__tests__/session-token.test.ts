@@ -9,14 +9,18 @@ vi.mock('@xid-kit/db', () => ({ createTenantDb: vi.fn(), schema: {} }))
 
 vi.mock('@xid-kit/protocol', () => ({
   buildAccessTokenClaims: vi.fn().mockReturnValue({ sub: 'user-1', sid: 'sess-1' }),
-  signAccessTokenClaims: vi.fn().mockResolvedValue('signed.jwt.token'),
+}))
+
+vi.mock('@xid-kit/crypto', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@xid-kit/crypto')>()),
+  signMlDsaJwt: vi.fn().mockResolvedValue('signed.jwt.token'),
 }))
 
 vi.mock('../../oidc/shared', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../oidc/shared')>()
   return {
     ...actual,
-    loadActiveSigner: vi.fn().mockResolvedValue({ kid: 'k1', alg: 'ES256', privateKey: {} }),
+    loadPqSigner: vi.fn().mockResolvedValue({ kid: 'pq_1', privateKey: {} }),
   }
 })
 
@@ -31,8 +35,9 @@ vi.mock('../../lib/session', () => ({
   PENDING_MFA_SETUP_SESSION_STATUS: 'pending_mfa_setup',
 }))
 
+import { signMlDsaJwt } from '@xid-kit/crypto'
 import { buildAccessTokenClaims } from '@xid-kit/protocol'
-import { loadActiveSigner } from '../../oidc/shared'
+import { loadPqSigner } from '../../oidc/shared'
 import { memberActiveOrgId } from '../../lib/organization-access'
 import { readSession } from '../../lib/session'
 import type { TenantVar } from '../../lib/types'
@@ -71,7 +76,19 @@ describe('POST /v1/sessions/token', () => {
     const res = await post(app, makeEnv())
     expect(res.status).toBe(200)
     expect(((await res.json()) as { token: string }).token).toBe('signed.jwt.token')
-    expect(loadActiveSigner).toHaveBeenCalledOnce()
+    expect(loadPqSigner).toHaveBeenCalledOnce()
+    expect(signMlDsaJwt).toHaveBeenCalledWith(
+      { kid: 'pq_1', typ: 'at+jwt', payload: { sub: 'user-1', sid: 'sess-1' } },
+      {},
+    )
+  })
+
+  it('returns 503 temporarily_unavailable and signs nothing without an ML-DSA-65 signer', async () => {
+    vi.mocked(loadPqSigner).mockResolvedValueOnce(null)
+    const app = makeApp(registerSessionAuthRoutes, { session: makeSession() })
+    const res = await post(app, makeEnv())
+    expect(res.status).toBe(503)
+    expect(signMlDsaJwt).not.toHaveBeenCalled()
   })
 
   it('claims:scope=openid + ttl=60s + sid=sessionId', async () => {
@@ -178,6 +195,6 @@ describe('POST /v1/sessions/token', () => {
     })
     const res = await post(app, makeEnv())
     expect(res.status).toBe(401)
-    expect(loadActiveSigner).not.toHaveBeenCalled()
+    expect(loadPqSigner).not.toHaveBeenCalled()
   })
 })
