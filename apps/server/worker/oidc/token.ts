@@ -14,7 +14,7 @@ import {
   applyPublicClientCors,
   findClient,
   handlePublicClientOptions,
-  loadActiveSigner,
+  loadPqSigner,
   oauthError,
   parseUniqueForm,
   tokenJson,
@@ -212,7 +212,18 @@ async function handleToken(c: Context<XidHonoEnv>): Promise<Response> {
 
   const mtlsBinding = clientAllowsMtlsTokenBinding(client) ? readMtlsBinding(c, client) : null
 
-  const signer = await loadActiveSigner(c.get('tenant'), c.env.KEK)
+  const signer = await loadPqSigner(c.get('tenant'), c.env.KEK)
+  if (!signer) {
+    return applyTokenCors(
+      c,
+      client,
+      oauthError(c, {
+        status: 503,
+        error: 'temporarily_unavailable',
+        description: 'ML-DSA-65 signing key is unavailable',
+      }),
+    )
+  }
   const tc: TokenContext = {
     c,
     signer,

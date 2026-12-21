@@ -1,4 +1,5 @@
-// Online verification of ML-DSA-65 client_credentials access tokens for /introspect and /revoke.
+// Online verification of ML-DSA-65 access tokens: machine tokens for /introspect and /revoke, any
+// XID access token for /userinfo.
 // The protected header only selects the lane; trust comes from the TenantContext PQ public key that
 // is exactly active or retiring, native Web Crypto, and the signed claims. No network keys, no
 // private keys, no fallback to the classical lane. Issuance opt-ins are not consulted, so pausing
@@ -101,21 +102,34 @@ function claimsValid(ctx: TenantContext, claims: Record<string, unknown>, now: n
   if (now + ACCESS_TOKEN_CLOCK_TOLERANCE_SEC < nbf) return false
   if (now + ACCESS_TOKEN_CLOCK_TOLERANCE_SEC < iat) return false
   if (typeof claims.client_id !== 'string' || claims.client_id === '') return false
-  if (claims.sub !== claims.client_id) return false
+  if (typeof claims.sub !== 'string' || claims.sub === '') return false
   return typeof claims.jti === 'string' && claims.jti !== ''
 }
 
-// null: not a valid ML-DSA-65 access token of this Tenant. Throws server_error on verifier failure.
-export async function verifyMlDsaAccessToken(
+type VerifiedAccessClaims = JwtClaims & { sub: string; jti: string; exp: number; client_id: string }
+
+// null: not a valid ML-DSA-65 access token of this Tenant, human or machine. Throws server_error on
+// verifier failure.
+export async function verifyMlDsaAccessJwt(
   ctx: TenantContext,
   token: string,
   now: number = Math.floor(Date.now() / 1000),
-): Promise<(JwtClaims & { jti: string; exp: number; client_id: string }) | null> {
+): Promise<VerifiedAccessClaims | null> {
   const segments = decodeSegments(token)
   if (!segments || !isRecord(segments.header) || !isRecord(segments.payload)) return null
   const material = verifyingKey(ctx, segments.header)
   if (!material) return null
   if (!(await signatureValid(material, segments))) return null
   if (!claimsValid(ctx, segments.payload, now)) return null
-  return segments.payload as JwtClaims & { jti: string; exp: number; client_id: string }
+  return segments.payload as VerifiedAccessClaims
+}
+
+// Machine (client_credentials) tokens only: sub must equal client_id.
+export async function verifyMlDsaAccessToken(
+  ctx: TenantContext,
+  token: string,
+  now: number = Math.floor(Date.now() / 1000),
+): Promise<VerifiedAccessClaims | null> {
+  const claims = await verifyMlDsaAccessJwt(ctx, token, now)
+  return claims && claims.sub === claims.client_id ? claims : null
 }

@@ -2,8 +2,8 @@
 // device 状态走 DeviceFlowStore DO;token-exchange 验 subject_token(本 issuer 签发)+ delegation/impersonation。
 // 铁律:token-exchange 仅 confidential;subject_token 类型限 access/id token;scope 只能收敛。
 
-import { buildAccessTokenClaims, narrowScope, signAccessTokenClaims } from '@xid-kit/protocol'
-import { verifyJwt } from '@xid-kit/crypto'
+import { signMlDsaJwt, verifyJwt } from '@xid-kit/crypto'
+import { buildAccessTokenClaims, narrowScope } from '@xid-kit/protocol'
 import { createTenantDb, schema } from '@xid-kit/db'
 import { eq } from 'drizzle-orm'
 import type { Result, XidError } from '@xid-kit/types'
@@ -125,7 +125,6 @@ async function issueDeviceTokens(
         scope,
         nonce: null,
         authTime: tc.now,
-        accessToken,
       })
     : null
   const refreshToken = await issueRefreshIfAllowed(tc, {
@@ -305,7 +304,10 @@ async function issueExchanged(
     ttlSec: accessTtl(tc),
     options,
   })
-  const accessToken = await signAccessTokenClaims(ctx, tc.signer.privateKey, claims)
+  const accessToken = await signMlDsaJwt(
+    { kid: tc.signer.kid, typ: 'at+jwt', payload: claims },
+    tc.signer.privateKey,
+  )
   return {
     ok: true,
     value: {
@@ -402,17 +404,11 @@ async function issueExchangedIdToken(
   if (!activeUser.ok) return activeUser
   const actSub = await resolveActor(tc, input.actorToken, input.actorType, input.keySet)
   if (actSub && !actSub.ok) return actSub.error
-  const accessToken = await issueAccessToken(tc, {
-    userId: input.subjectSub,
-    scope: input.scope,
-    audience: input.audience,
-  })
   const idToken = await issueIdToken(tc, {
     userId: input.subjectSub,
     scope: input.scope,
     nonce: null,
     authTime: tc.now,
-    accessToken,
     ttlSec: TOKEN_EXCHANGE_ID_TOKEN_TTL_SEC,
     ...(actSub && actSub.ok ? { act: { sub: actSub.sub } } : {}),
   })

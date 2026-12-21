@@ -10,7 +10,7 @@
 //     user_grants(granted_via_grant_id) 仍放行;同 org 无 grant 拒绝。
 //   - restricted 无申请入口:POST /auth/access-requests -> 404 project_not_found。
 // D1 用 node:sqlite 内存库 + 全量 migration 链(与 access-requests.test.ts 同一 SqliteD1),
-// authorize/token 挂真实路由 + 真实 ES256 签发(buildTestTenant);grant 过期用 UPDATE 改写
+// authorize/token 挂真实路由 + 真实 ML-DSA-65 签发(buildTestTenant);grant 过期用 UPDATE 改写
 // expires_at 模拟(生产代码无时间注入点,过期判定读列值,等价)。
 // 补盲:同 org granted_via_grant_id IS NULL 谓词(真实 SQLite 验证)、token-issue restricted
 // 复查分支、org-less session 对非 open project 的纵深防御拒绝、过期 JIT grant 不进 claims。
@@ -23,13 +23,18 @@ import { describe, expect, it, vi } from 'vitest'
 import { Hono } from 'hono'
 import type { TenantContext } from '@xid-kit/types'
 import { computeS256Challenge, generateCodeVerifier } from '@xid-kit/protocol'
-import { importJwkForVerify, sha256Hex, verifyJwt } from '@xid-kit/crypto'
+import { sha256Hex } from '@xid-kit/crypto'
 import type { SessionData, XidHonoEnv } from '../lib/types'
 import { isAppError } from '../lib/errors'
 import { handleAccessApprovalApprove, handleAccessRequestCreate } from '../me-auth/access-requests'
 import { registerAuthorizeRoutes } from '../oidc/authorize'
 import { registerTokenRoutes } from '../oidc/token'
-import { buildTestTenant, makeFakeKv, makeStatefulFakeDoNs } from '../oidc/__tests__/helpers'
+import {
+  buildTestTenant,
+  makeFakeKv,
+  makeStatefulFakeDoNs,
+  verifyPqJwt,
+} from '../oidc/__tests__/helpers'
 
 const migrationDir = fileURLToPath(new URL('../../../../packages/db/drizzle/', import.meta.url))
 
@@ -489,21 +494,11 @@ function expectRpCode(location: URL): string {
   return code
 }
 
-// 用 active 公钥验签并解出 payload(token.test.ts 同款)。
+// 用 active ML-DSA-65 公钥验签并解出 payload(token.test.ts 同款)。
 async function verifyPayload(ctx: TenantContext, token: string): Promise<Record<string, unknown>> {
-  const jwk = ctx.signingKeys.keys[0]!
-  const publicKey = await importJwkForVerify({
-    ...jwk.publicKeyJwk,
-    kid: jwk.kid,
-    use: 'sig',
-    alg: jwk.alg,
-  })
-  const verified = await verifyJwt(token, {
-    keys: [{ kid: jwk.kid, alg: jwk.alg, publicKey }],
-  })
-  expect(verified.ok).toBe(true)
-  if (!verified.ok) return {}
-  return verified.value.payload as Record<string, unknown>
+  const verified = await verifyPqJwt(ctx, token)
+  expect(verified).not.toBeNull()
+  return verified?.payload ?? {}
 }
 
 async function applyAndApprove(

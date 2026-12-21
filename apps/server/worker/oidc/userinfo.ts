@@ -1,22 +1,22 @@
 // /userinfo 端点(03 章 1、OIDC Core 5.3):Bearer/DPoP access token -> 用户 claims。
 // Accept 协商:application/jwt -> 签名 JWT;否则 JSON。DPoP token 校验 ath 绑定 + cnf.jkt 一致。
-// 铁律:用户查询走租户查询层(自动注入 tenant_id);签名密钥从 TenantContext active 取。
+// 铁律:用户查询走租户查询层(自动注入 tenant_id);签名密钥从 TenantContext active ML-DSA-65 取。
 
-import { signJwt, verifyJwt } from '@xid-kit/crypto'
+import { signMlDsaJwt } from '@xid-kit/crypto'
 import { createTenantDb, schema } from '@xid-kit/db'
 import { parseScopeSet } from '@xid-kit/protocol'
 import { and, eq, isNull } from 'drizzle-orm'
 import type { Context, Hono } from 'hono'
 import type { XidHonoEnv } from '../lib/types'
+import { verifyMlDsaAccessJwt } from '../oauth/lib/pq-access-token-verify'
 import { verifyResourceDpop } from './dpop'
 import { mtlsCertThumbprint, readTlsClientAuth, x5tS256FromThumbprint } from './mtls'
 import {
   applyPublicClientCors,
-  buildVerifyKeySet,
   endpointUrl,
   findClient,
   handlePublicClientOptions,
-  loadActiveSigner,
+  loadPqSigner,
 } from './shared'
 
 // public SPA 直调 userinfo 的跨域白名单(token.ts 同套 helper);allow-headers 含 authorization。
@@ -48,10 +48,6 @@ function extractBearer(
   if (header.startsWith('Bearer ')) return { scheme: 'Bearer', token: header.slice(7).trim() }
   if (header.startsWith('DPoP ')) return { scheme: 'DPoP', token: header.slice(5).trim() }
   return null
-}
-
-function isAccessTokenJwtTyp(typ: string | undefined): boolean {
-  return typ === 'at+jwt' || typ === 'application/at+jwt'
 }
 
 // profile scope 的用户属性映射(OIDC Core 5.4 standard claims),仅写非空值。
@@ -183,22 +179,10 @@ async function handleUserinfo(c: Context<XidHonoEnv>): Promise<Response> {
   const bearer = extractBearer(c.req.header('authorization'))
   if (!bearer) return unauthorized(c, 'Bearer', 'missing access token')
 
-  const keySet = await buildVerifyKeySet(ctx)
-  const verified = await verifyJwt(bearer.token, keySet, {
-    expectedIssuer: ctx.issuer,
-  })
-  if (!verified.ok) return unauthorized(c, bearer.scheme, 'access token verification failed')
-  if (!isAccessTokenJwtTyp(verified.value.header.typ)) {
-    return unauthorized(c, bearer.scheme, 'access token typ mismatch')
-  }
-
-  const payload = verified.value.payload
-  // 租户绑定:instance 签名密钥全租户共享,验签通过不代表属于本租户。
-  // tenant_id 在场且不等 -> 401 invalid_token;无此 claim 的旧 token 按原路径放行(存量兼容)。
-  const tokenTenantId = payload['tenant_id']
-  if (typeof tokenTenantId === 'string' && tokenTenantId !== ctx.tenantId) {
-    return unauthorized(c, bearer.scheme, 'access token tenant mismatch')
-  }
+  // Only ML-DSA-65 at+jwt from a TenantContext active/retiring key; it also binds iss, tenant_id
+  // (instance keys are shared across tenants), exp/iat/nbf, sub, client_id and jti.
+  const payload = await verifyMlDsaAccessJwt(ctx, bearer.token)
+  if (!payload) return unauthorized(c, bearer.scheme, 'access token verification failed')
   // aud 必须含 issuer(第一方 session token,见 /v1/sessions/token)、自身 client_id(第三方
   // access token,aud=client_id)或本租户已注册 resource server 的 audience(RFC8707);
   // 其余 aud 说明 token 不是颁给本 IdP 体系的。
@@ -259,9 +243,19 @@ async function respondClaims(
   const accept = c.req.header('accept') ?? ''
   if (accept.includes('application/jwt')) {
     const ctx = c.get('tenant')
-    const signer = await loadActiveSigner(ctx, c.env.KEK)
-    const jwt = await signJwt(
-      { header: { alg: signer.alg, kid: signer.kid }, payload: { iss: ctx.issuer, ...claims } },
+    const signer = await loadPqSigner(ctx, c.env.KEK)
+    if (!signer) {
+      return c.json(
+        {
+          error: 'temporarily_unavailable',
+          error_description: 'ML-DSA-65 signing key is unavailable',
+        },
+        503,
+        { 'cache-control': 'no-store' },
+      )
+    }
+    const jwt = await signMlDsaJwt(
+      { kid: signer.kid, typ: 'JWT', payload: { iss: ctx.issuer, ...claims } },
       signer.privateKey,
     )
     return c.body(jwt, 200, {

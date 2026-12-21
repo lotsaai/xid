@@ -1,7 +1,14 @@
-// OIDC 端点测试共享辅助:真实 ES256 签名密钥 + 已知 KEK 的 TenantContext / 最小 D1 / KV / DO fake。
+// OIDC 端点测试共享辅助:真实 ML-DSA-65 (/token, /userinfo) 与 ES256 (其他端点) 签名密钥 + 已知 KEK 的 TenantContext / 最小 D1 / KV / DO fake。
 // 不导出 vitest 断言,只导出 factory。D1 fake 按 SQL 关键字路由 select/insert/update,raw() 回位置数组。
 
-import { generateTenantSigningKey } from '@xid-kit/crypto'
+import {
+  base64UrlDecode,
+  base64UrlDecodeToString,
+  generateMlDsaSigningKey,
+  generateTenantSigningKey,
+  mlDsaPublicJwk,
+  toBufferSource,
+} from '@xid-kit/crypto'
 import type { TenantContext } from '@xid-kit/types'
 import { Hono } from 'hono'
 import type { Context } from 'hono'
@@ -19,7 +26,7 @@ function toBase64(bytes: Uint8Array): string {
   return btoa(s)
 }
 
-// 构建带真实 active ES256 密钥 + 已知 KEK 的 TenantContext(loadActiveSigner 可解密签名)。
+// 构建带真实 active ES256 与 ML-DSA-65 密钥 + 已知 KEK 的 TenantContext(loadActiveSigner / loadPqSigner 可解密签名)。
 export async function buildTestTenant(): Promise<TestTenant> {
   const kekRaw = crypto.getRandomValues(new Uint8Array(32))
   const { material } = await generateTenantSigningKey({
@@ -29,14 +36,50 @@ export async function buildTestTenant(): Promise<TestTenant> {
     alg: 'ES256',
     status: 'active',
   })
+  const pq = await generateMlDsaSigningKey({ kid: 'pq_test', kekRaw, kekVersion: 1 })
+  if (!pq.ok) throw new Error('runtime lacks native ML-DSA-65')
   const ctx: TenantContext = {
     tenantId: 't_1',
     issuer: 'https://acme.xid.dev',
     rpId: 'acme.xid.dev',
     signingKeys: { activeKid: 'kid-test', defaultAlg: 'ES256', keys: [material] },
+    pqSigningKeys: [{ ...pq.value, status: 'active' }],
     policy: {},
   }
   return { ctx, kekB64: toBase64(kekRaw) }
+}
+
+export type VerifiedTestJwt = {
+  header: Record<string, unknown>
+  payload: Record<string, unknown>
+}
+
+// Verifies an XID-issued JWT with native ML-DSA-65 and the tenant's active public AKP key; null if
+// the header is not ML-DSA-65 with that kid or the signature fails.
+export async function verifyPqJwt(
+  ctx: TenantContext,
+  token: string,
+): Promise<VerifiedTestJwt | null> {
+  const material = ctx.pqSigningKeys?.find((key) => key.status === 'active')
+  const [h, p, sig] = token.split('.')
+  if (!material || !h || !p || !sig) return null
+  const header = JSON.parse(base64UrlDecodeToString(h)) as Record<string, unknown>
+  if (header['alg'] !== 'ML-DSA-65' || header['kid'] !== material.kid) return null
+  const key = await crypto.subtle.importKey(
+    'jwk',
+    mlDsaPublicJwk(material),
+    { name: 'ML-DSA-65' },
+    false,
+    ['verify'],
+  )
+  const ok = await crypto.subtle.verify(
+    { name: 'ML-DSA-65' },
+    key,
+    toBufferSource(base64UrlDecode(sig)),
+    new TextEncoder().encode(`${h}.${p}`),
+  )
+  if (!ok) return null
+  return { header, payload: JSON.parse(base64UrlDecodeToString(p)) as Record<string, unknown> }
 }
 
 function asUnknown<T>(v: unknown): T {

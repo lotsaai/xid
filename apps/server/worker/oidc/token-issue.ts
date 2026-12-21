@@ -1,14 +1,8 @@
 // /token 共享签发逻辑(03 章 9):TokenContext 装配 + access/id_token 签发 + refresh 持久化 + 响应体。
 // grant 实现(token-grants/token-exchange)复用本层。铁律:签名密钥从 TenantContext active 取。
 
-import {
-  buildAccessTokenClaims,
-  buildIdTokenClaims,
-  issueRefreshFamily,
-  leftHalfHash,
-  signAccessTokenClaims,
-  signClaims,
-} from '@xid-kit/protocol'
+import { signMlDsaJwt } from '@xid-kit/crypto'
+import { buildAccessTokenClaims, buildIdTokenClaims, issueRefreshFamily } from '@xid-kit/protocol'
 import type { AccessTokenOptions, IssuedRefreshToken, RefreshTokenRecord } from '@xid-kit/protocol'
 import { createTenantDb, schema } from '@xid-kit/db'
 import { and, eq, gt, isNull, or } from 'drizzle-orm'
@@ -23,12 +17,12 @@ import { buildRbacClaims } from '../rbac'
 import type { GrantContext } from '../rbac'
 import { x5tS256FromThumbprint } from './mtls'
 import { isGrantEffective, refreshTtlSecOf, resolveAccessTtlSec } from './shared'
-import type { ActiveSigner, ClientRow } from './shared'
+import type { ClientRow, PqSigner } from './shared'
 
 // grant 间共享的 token 上下文(prelude 在 token.ts 装配后传入)。
 export type TokenContext = {
   c: Context<XidHonoEnv>
-  signer: ActiveSigner
+  signer: PqSigner
   client: ClientRow
   clientId: string
   dpopJkt: string | null
@@ -191,7 +185,10 @@ async function issueAccessTokenWithMetadata(
       authorizationDetails: input.authorizationDetails,
     }),
   })
-  const token = await signAccessTokenClaims(ctx, tc.signer.privateKey, claims)
+  const token = await signMlDsaJwt(
+    { kid: tc.signer.kid, typ: 'at+jwt', payload: claims },
+    tc.signer.privateKey,
+  )
   return {
     token,
     jti: claims.jti,
@@ -458,7 +455,8 @@ export async function persistAccessTokenIssuance(
   return result.meta.changes === undefined || result.meta.changes === 1
 }
 
-// 签发 id_token(scope 含 openid 时;含 at_hash)。sid 仅 session 链路传入(authorization_code/refresh grant)。
+// 签发 id_token(scope 含 openid 时)。No at_hash: JWA defines no hash for ML-DSA-65, and at_hash is
+// optional for token-endpoint ID tokens (OIDC Core 3.1.3.6).sid 仅 session 链路传入(authorization_code/refresh grant)。
 export async function issueIdToken(
   tc: TokenContext,
   input: {
@@ -469,13 +467,11 @@ export async function issueIdToken(
     acr?: string | null
     amr?: readonly AmrValue[] | null
     sid?: string | null
-    accessToken: string
     act?: ActClaim
     ttlSec?: number
   },
 ): Promise<string> {
   const ctx = tc.c.get('tenant')
-  const atHash = await leftHalfHash(input.accessToken)
   const acr = normalizeIssuedAcr(input.acr)
   const claims = buildIdTokenClaims({
     ctx,
@@ -491,10 +487,9 @@ export async function issueIdToken(
     scope: input.scope,
     now: tc.now,
     ttlSec: input.ttlSec ?? accessTtl(tc),
-    atHash,
     ...(input.act ? { act: input.act } : {}),
   })
-  return signClaims(ctx, tc.signer.privateKey, claims)
+  return signMlDsaJwt({ kid: tc.signer.kid, typ: 'JWT', payload: claims }, tc.signer.privateKey)
 }
 
 // 写 refresh token 记录到 D1(明文不入库,只存 token_hash)。

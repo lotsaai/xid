@@ -29,8 +29,7 @@ import {
   resolveTokenGrantContext,
   tokenResponseBody,
 } from './token-issue'
-import type { ResourceServerRow, TokenContext } from './token-issue'
-import { issueMlDsaClientCredentialsToken, pqDecisionFor } from './pq-access-token'
+import type { TokenContext } from './token-issue'
 import { normalizeIssuedAcr } from '../lib/auth-context'
 import { accessTokenAcceptanceCutoffMs } from '../oauth/lib/pq-access-token-verify'
 import { createPersistedId } from '../lib/persisted-id'
@@ -114,7 +113,6 @@ async function issueForCode(tc: TokenContext, rec: CodeRow): Promise<GrantResult
         acr: rec.acr,
         amr: rec.amr,
         sid: rec.sessionId ?? null,
-        accessToken,
       })
     : null
   const authContext = {
@@ -250,39 +248,20 @@ export async function grantClientCredentials(tc: TokenContext): Promise<GrantRes
   // resource(RFC8707)白名单:带 resource 时必须是已注册 audience,否则 invalid_target。
   const resource = await findResourceServer(tc, tc.form['resource'] ?? null)
   if (!resource.ok) return resource
-  const accessToken = await issueClientCredentialsAccessToken(tc, scope, resource.value)
-  if (!accessToken.ok) return accessToken
+  const accessToken = await issueAccessToken(tc, {
+    userId: tc.clientId,
+    scope,
+    audience: resource.value?.audience ?? tc.clientId,
+  })
   return {
     ok: true,
     value: tokenResponseBody({
-      accessToken: accessToken.value,
+      accessToken,
       jkt: tc.dpopJkt,
       ttlSec: accessTtl(tc),
       scope,
     }),
   }
-}
-
-// When the resource server requires ML-DSA-65, issue via PQ (or reject); otherwise keep the
-// classical TenantContext active signer.
-async function issueClientCredentialsAccessToken(
-  tc: TokenContext,
-  scope: string,
-  resource: ResourceServerRow | null,
-): Promise<Result<string, XidError>> {
-  const decision = pqDecisionFor(tc.c.get('tenant'), tc.client, resource)
-  if (decision === 'denied') {
-    return fail('invalid_target', 'resource requires ML-DSA-65 access tokens for this client')
-  }
-  if (decision === 'ml_dsa' && resource) {
-    return issueMlDsaClientCredentialsToken(tc, { scope, audience: resource.audience })
-  }
-  const accessToken = await issueAccessToken(tc, {
-    userId: tc.clientId,
-    scope,
-    audience: resource?.audience ?? tc.clientId,
-  })
-  return { ok: true, value: accessToken }
 }
 
 // ---- grant=refresh_token(9.3,轮换 + family)----
@@ -403,7 +382,6 @@ async function rotateAndIssue(
         acr: old.acr,
         amr: old.amr,
         sid: old.sessionId,
-        accessToken,
       })
     : null
   return {

@@ -1,6 +1,7 @@
 // /token 端点测试:authorization_code(+PKCE)happy path 签发 access+id_token;
 // PKCE 不匹配 / 未知 client / 缺 grant_type / Content-Type 错 拒绝。client_secret_post 认证。
-// 用真实 ES256 签名密钥(loadActiveSigner 解密)+ 真实 verifyJwt 校验签发的 token。
+// /token 用真实 ML-DSA-65 签名密钥(loadPqSigner 解密)签发,用原生 ML-DSA-65 公钥验签;
+// token_exchange 的 subject/actor token 仍由 ES256 测试密钥签出。
 
 import { describe, it, expect, vi } from 'vitest'
 import {
@@ -13,8 +14,7 @@ import {
   signClaims,
   buildIdTokenClaims,
 } from '@xid-kit/protocol'
-import { loadSigningKey, sha256Hex, verifyJwt } from '@xid-kit/crypto'
-import { importJwkForVerify } from '@xid-kit/crypto'
+import { loadSigningKey, sha256Hex } from '@xid-kit/crypto'
 import type { TenantContext } from '@xid-kit/types'
 import { registerTokenRoutes } from '../token'
 import {
@@ -24,6 +24,7 @@ import {
   makeFakeD1,
   makeFakeDoNs,
   makeFakeKv,
+  verifyPqJwt,
   type D1Capture,
   type TableSet,
 } from './helpers'
@@ -178,68 +179,41 @@ async function setup(
   return { app, env, capture }
 }
 
-// 用 active 公钥验签发出的 access token,断言 iss/sub 正确。
+// 用 active ML-DSA-65 公钥验签发出的 access token,断言 header 与 iss/sub 正确。
 async function assertAccessTokenValid(ctx: TenantContext, accessToken: string): Promise<void> {
-  const jwk = ctx.signingKeys.keys[0]!
-  const publicKey = await importJwkForVerify({
-    ...jwk.publicKeyJwk,
-    kid: jwk.kid,
-    use: 'sig',
-    alg: jwk.alg,
-  })
-  const verified = await verifyJwt(accessToken, {
-    keys: [{ kid: jwk.kid, alg: jwk.alg, publicKey }],
-  })
-  expect(verified.ok).toBe(true)
-  if (verified.ok) {
-    expect(verified.value.header.typ).toBe('at+jwt')
-    expect(verified.value.payload.iss).toBe('https://acme.xid.dev')
-    expect(verified.value.payload.sub).toBe(USER_ID)
-    expect(verified.value.payload.aud).toBe(CLIENT_ID)
-    expect(typeof verified.value.payload.exp).toBe('number')
-    expect(typeof verified.value.payload.iat).toBe('number')
-    expect(typeof verified.value.payload.jti).toBe('string')
-    expect(verified.value.payload.client_id).toBe(CLIENT_ID)
-    expect(verified.value.payload.tenant_id).toBe(ctx.tenantId)
-  }
+  const payload = await verifyAccessPayload(ctx, accessToken)
+  expect(payload.iss).toBe('https://acme.xid.dev')
+  expect(payload.sub).toBe(USER_ID)
+  expect(payload.aud).toBe(CLIENT_ID)
+  expect(typeof payload.exp).toBe('number')
+  expect(typeof payload.iat).toBe('number')
+  expect(typeof payload.jti).toBe('string')
+  expect(payload.client_id).toBe(CLIENT_ID)
+  expect(payload.tenant_id).toBe(ctx.tenantId)
+}
+
+async function verifyPqPayload(
+  ctx: TenantContext,
+  token: string,
+  typ: string,
+): Promise<Record<string, unknown>> {
+  const verified = await verifyPqJwt(ctx, token)
+  expect(verified?.header).toEqual({ alg: 'ML-DSA-65', kid: 'pq_test', typ })
+  return verified?.payload ?? {}
 }
 
 async function verifyAccessPayload(
   ctx: TenantContext,
   accessToken: string,
 ): Promise<Record<string, unknown>> {
-  const jwk = ctx.signingKeys.keys[0]!
-  const publicKey = await importJwkForVerify({
-    ...jwk.publicKeyJwk,
-    kid: jwk.kid,
-    use: 'sig',
-    alg: jwk.alg,
-  })
-  const verified = await verifyJwt(accessToken, {
-    keys: [{ kid: jwk.kid, alg: jwk.alg, publicKey }],
-  })
-  expect(verified.ok).toBe(true)
-  if (!verified.ok) return {}
-  return verified.value.payload as Record<string, unknown>
+  return verifyPqPayload(ctx, accessToken, 'at+jwt')
 }
 
 async function verifyIdPayload(
   ctx: TenantContext,
   idToken: string,
 ): Promise<Record<string, unknown>> {
-  const jwk = ctx.signingKeys.keys[0]!
-  const publicKey = await importJwkForVerify({
-    ...jwk.publicKeyJwk,
-    kid: jwk.kid,
-    use: 'sig',
-    alg: jwk.alg,
-  })
-  const verified = await verifyJwt(idToken, {
-    keys: [{ kid: jwk.kid, alg: jwk.alg, publicKey }],
-  })
-  expect(verified.ok).toBe(true)
-  if (!verified.ok) return {}
-  return verified.value.payload as Record<string, unknown>
+  return verifyPqPayload(ctx, idToken, 'JWT')
 }
 
 function b64url(bytes: Uint8Array): string {
@@ -286,7 +260,7 @@ async function dpopProofAndJkt(input: {
 }
 
 describe('/token authorization_code', () => {
-  it('happy path:签发 access_token + id_token(含 nonce/at_hash),消费 code', async () => {
+  it('happy path:签发 ML-DSA-65 access_token + id_token(无 at_hash),消费 code', async () => {
     const { ctx, kekB64 } = await buildTestTenant()
     const challengeVerifier = generateCodeVerifier()
     const challenge = await computeS256Challenge(challengeVerifier)
@@ -334,6 +308,7 @@ describe('/token authorization_code', () => {
     expect(idPayload['acr']).toBe('urn:xid:aal2')
     expect(idPayload['amr']).toEqual(['pwd', 'otp', 'mfa'])
     expect(idPayload['sid']).toBe('sess_code_1')
+    expect(idPayload).not.toHaveProperty('at_hash')
     const refreshInsert = capture.inserts.find((i) => i.table === 'refresh_tokens')
     expect(refreshInsert?.params).toContain(authTimeSec)
     expect(refreshInsert?.params).toContain('urn:xid:aal2')
@@ -344,6 +319,35 @@ describe('/token authorization_code', () => {
     expect(accessIssuance?.params).toContain('ac_test_code')
     // 一次性消费:发出 UPDATE consumed_at。
     expect(capture.updates.some((s) => /update.*authorization_codes/is.test(s))).toBe(true)
+  })
+
+  it('no active ML-DSA-65 key -> 503 temporarily_unavailable, code not consumed, no classical fallback', async () => {
+    const { ctx: full, kekB64 } = await buildTestTenant()
+    const { pqSigningKeys: _pq, ...ctx } = full
+    const challengeVerifier = generateCodeVerifier()
+    const challenge = await computeS256Challenge(challengeVerifier)
+    const tables: TableSet = {
+      applications: [await appRow()],
+      authorization_codes: [
+        codeRow({ code_challenge: challenge, code_challenge_method: 'S256', scope: 'openid' }),
+      ],
+      users: [activeUserRow()],
+    }
+    const { app, env, capture } = await setup(tables, ctx, kekB64)
+
+    const res = await postForm(app, env, {
+      grant_type: 'authorization_code',
+      code: 'ac_test_code',
+      redirect_uri: 'https://rp.example/cb',
+      code_verifier: challengeVerifier,
+      client_id: CLIENT_ID,
+      client_secret: CLIENT_SECRET,
+    })
+
+    expect(res.status).toBe(503)
+    expect(await res.json()).toMatchObject({ error: 'temporarily_unavailable' })
+    expect(capture.updates.some((s) => /update.*authorization_codes/is.test(s))).toBe(false)
+    expect(capture.inserts).toEqual([])
   })
 
   it('code 无 session 关联 -> id_token 不带 sid', async () => {

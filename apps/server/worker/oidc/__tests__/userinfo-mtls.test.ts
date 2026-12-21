@@ -7,12 +7,12 @@ import {
   buildAccessTokenClaims,
   computeS256Challenge,
   generateCodeVerifier,
-  signAccessTokenClaims,
 } from '@xid-kit/protocol'
-import { base64UrlDecodeToString, loadSigningKey } from '@xid-kit/crypto'
+import { base64UrlDecodeToString, signMlDsaJwt } from '@xid-kit/crypto'
 import type { TenantContext } from '@xid-kit/types'
 import type { Hono } from 'hono'
 import type { XidHonoEnv } from '../../lib/types'
+import { loadPqSigner } from '../shared'
 import { registerTokenRoutes } from '../token'
 import { registerUserinfoRoutes } from '../userinfo'
 import { buildTestTenant, makeApp, makeEnv, makeFakeD1, makeFakeKv, type TableSet } from './helpers'
@@ -183,18 +183,13 @@ async function expectRejected(res: Response): Promise<void> {
   })
 }
 
-function decodeKek(b64: string): Uint8Array {
-  return Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0))
-}
-
 // A token signed by this issuer whose cnf x5t#S256 is not the canonical encoding /token writes.
 async function mintWithCnf(
   ctx: TenantContext,
   kekB64: string,
   cnf: Record<string, unknown>,
 ): Promise<string> {
-  const material = ctx.signingKeys.keys[0]!
-  const key = await loadSigningKey(material.encryptedPrivateKey, decodeKek(kekB64))
+  const signer = (await loadPqSigner(ctx, kekB64))!
   const claims = buildAccessTokenClaims({
     ctx,
     subject: { userId: USER_ID },
@@ -205,7 +200,7 @@ async function mintWithCnf(
     ttlSec: 3600,
   })
   ;(claims as Record<string, unknown>)['cnf'] = cnf
-  return signAccessTokenClaims(ctx, key, claims)
+  return signMlDsaJwt({ kid: signer.kid, typ: 'at+jwt', payload: claims }, signer.privateKey)
 }
 
 describe('/userinfo mTLS certificate-bound user token', () => {

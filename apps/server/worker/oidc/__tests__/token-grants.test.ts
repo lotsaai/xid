@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { hashRefreshToken, issueRefreshFamily } from '@xid-kit/protocol'
-import { loadActiveSigner } from '../shared'
+import { loadPqSigner } from '../shared'
 import {
   grantAuthorizationCode,
   grantClientCredentials,
@@ -17,7 +17,7 @@ function asContext(value: unknown) {
 
 async function makeGrantContext(over: Partial<TokenContext> = {}): Promise<TokenContext> {
   const { ctx, kekB64 } = await buildTestTenant()
-  const signer = await loadActiveSigner(ctx, kekB64)
+  const signer = (await loadPqSigner(ctx, kekB64))!
   const c = {
     env: makeEnv({ DB: makeFakeD1({}), KEK: kekB64 }),
     get: (key: string) => (key === 'tenant' ? ctx : undefined),

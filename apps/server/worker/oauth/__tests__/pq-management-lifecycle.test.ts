@@ -1,8 +1,8 @@
 // The ML-DSA-65 lane driven only through its real controls on one migrated SQLite D1: the step-up
 // management routes publish and activate keys, TenantContext is resolved from D1 for every
-// request, and the daily cron retires keys. Pausing issuance fails closed for the PQ audience,
-// including an explicit Organization override, without touching introspection, revocation or an
-// unrelated classical audience. Rotation overlaps both kids until the cron retires the old one.
+// request, and the daily cron retires keys. Instance, Organization, client and resource signing
+// settings neither enable nor block ML-DSA-65 issuance, and never affect introspection or
+// revocation. Rotation overlaps both kids until the cron retires the old one.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { base64UrlDecodeToString, generateTenantSigningKey, sha256Hex } from '@xid-kit/crypto'
@@ -277,36 +277,35 @@ function setInstanceOptIn(value: boolean): void {
     .run(JSON.stringify({ ml_dsa_client_credentials: value }))
 }
 
-async function expectPaused(): Promise<void> {
-  const refused = await token('cli_pq', PQ_AUDIENCE)
-  expect(refused.status).toBe(400)
-  expect(await refused.json()).toMatchObject({ error: 'invalid_target' })
-}
-
 describe('ML-DSA-65 lane through management, TenantContext and cron', () => {
-  it('pauses issuance fail closed, including an Organization override, and keeps status checks', async () => {
+  it('ignores Instance, Organization, client and resource signing settings and keeps status checks', async () => {
     const kid = await rotate()
     const before = await issued('cli_pq', PQ_AUDIENCE)
     expect(before.kid).toBe(kid)
-    setOrgOverride(true)
-    setInstanceOptIn(false)
 
-    // The explicit Organization value wins, so turning only the Instance off does not pause.
-    expect((await issued('cli_pq', PQ_AUDIENCE)).kid).toBe(kid)
-
-    setOrgOverride(false)
-    await expectPaused()
-    setInstanceOptIn(true)
-    await expectPaused()
+    for (const [org, instance] of [
+      [true, false],
+      [false, false],
+      [false, true],
+    ] as const) {
+      setOrgOverride(org)
+      setInstanceOptIn(instance)
+      expect([org, instance, (await issued('cli_pq', PQ_AUDIENCE)).kid]).toEqual([
+        org,
+        instance,
+        kid,
+      ])
+      expect([org, instance, (await issued('cli_es', ES_AUDIENCE)).kid]).toEqual([
+        org,
+        instance,
+        kid,
+      ])
+    }
+    db.database.prepare(`UPDATE applications SET access_token_signing_alg = 'ES256'`).run()
+    db.database.prepare(`UPDATE resource_servers SET signing_alg = 'ES256'`).run()
+    const unset = await issued('cli_pq', PQ_AUDIENCE)
+    expect(unset.kid).toBe(kid)
     expect(await active(before.token)).toBe(true)
-    const classical = await issued('cli_es', ES_AUDIENCE)
-    expect(classical.kid).toBe('k_es')
-    expect(await active(classical.token)).toBe(true)
-
-    setOrgOverride(true)
-    db.database.prepare(`UPDATE applications SET access_token_signing_alg = NULL`).run()
-    await expectPaused()
-    expect((await issued('cli_pq', ES_AUDIENCE)).kid).toBe('k_es')
 
     const revoked = await post('/revoke', {
       token: before.token,
@@ -315,14 +314,15 @@ describe('ML-DSA-65 lane through management, TenantContext and cron', () => {
     })
     expect(revoked.status).toBe(200)
     expect(await active(before.token)).toBe(false)
-    expect(await active(classical.token)).toBe(true)
+    expect(await active(unset.token)).toBe(true)
   })
 
   it('overlaps both kids after rotation and stops the old kid only once the cron retires it', async () => {
     const first = await rotate()
     const second = await publishWarm()
     const old = await issued('cli_pq', PQ_AUDIENCE)
-    const classical = await issued('cli_es', ES_AUDIENCE)
+    const unconfigured = await issued('cli_es', ES_AUDIENCE)
+    expect(unconfigured.kid).toBe(first)
     const rotatedAt = Date.now()
     await activate(second)
     const fresh = await issued('cli_pq', PQ_AUDIENCE)
@@ -331,7 +331,7 @@ describe('ML-DSA-65 lane through management, TenantContext and cron', () => {
     expect((await jwksKids()).sort()).toEqual([first, second].sort())
     expect(await active(old.token)).toBe(true)
     expect(await active(fresh.token)).toBe(true)
-    expect(await active(classical.token)).toBe(true)
+    expect(await active(unconfigured.token)).toBe(true)
 
     vi.setSystemTime(rotatedAt + RETIRING_GRACE_MS - 1)
     await rotateSigningKeysCheck(env)
@@ -346,8 +346,9 @@ describe('ML-DSA-65 lane through management, TenantContext and cron', () => {
     expect(after.kid).toBe(second)
     expect(await active(after.token)).toBe(true)
     expect(await active(old.token)).toBe(false)
+    expect(await active(unconfigured.token)).toBe(false)
     const unrelated = await issued('cli_es', ES_AUDIENCE)
-    expect(unrelated.kid).toBe('k_es')
+    expect(unrelated.kid).toBe(second)
     expect(await active(unrelated.token)).toBe(true)
   })
 })

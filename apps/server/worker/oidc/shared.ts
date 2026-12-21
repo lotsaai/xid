@@ -2,7 +2,7 @@
 // JWKS 校验密钥集 / OAuth 错误响应。endpoint 复用本层,避免重复 wire D1/crypto。
 // 铁律:issuer/签名密钥/rpId 从 TenantContext(c.get('tenant'))取,禁模块级常量持有租户敏感值。
 
-import { importJwkForVerify, loadSigningKey } from '@xid-kit/crypto'
+import { importJwkForVerify, loadMlDsaSigningKey, loadSigningKey } from '@xid-kit/crypto'
 import type { VerifyKeySet } from '@xid-kit/crypto'
 import { createTenantDb, schema } from '@xid-kit/db'
 import { DEFAULT_TOKEN_POLICY } from '@xid-kit/types'
@@ -111,6 +111,21 @@ export async function loadActiveSigner(ctx: TenantContext, kekB64: string): Prom
   }
   const privateKey = await loadSigningKey(material.encryptedPrivateKey, decodeKek(kekB64))
   return { kid, alg: material.alg, privateKey }
+}
+
+// The only XID token signer for /token and /userinfo: the TenantContext's active ML-DSA-65 key,
+// imported as non-extractable. null when there is no active key or the runtime cannot import it,
+// so callers fail closed with temporarily_unavailable and never fall back to a classical key.
+export type PqSigner = { kid: string; privateKey: CryptoKey }
+
+export async function loadPqSigner(ctx: TenantContext, kekB64: string): Promise<PqSigner | null> {
+  const material = ctx.pqSigningKeys?.find((key) => key.status === 'active')
+  if (!material) return null
+  const kekRaw = decodeKek(kekB64)
+  const loaded = await loadMlDsaSigningKey(material.encryptedPrivateKey, kekRaw).finally(() =>
+    kekRaw.fill(0),
+  )
+  return loaded.ok ? { kid: material.kid, privateKey: loaded.value } : null
 }
 
 // 把 TenantContext 公钥集导入为 VerifyKeySet(校验本 issuer 签发的 token,如 token-exchange / end_session)。

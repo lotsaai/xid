@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { importJwkForVerify, verifyJwt } from '@xid-kit/crypto'
 import { authenticateClient } from '../client-auth'
 import { registerTokenRoutes } from '../token'
 import { readTlsClientAuth } from '../mtls'
-import { buildTestTenant, makeApp, makeEnv, makeFakeD1 } from './helpers'
+import { buildTestTenant, makeApp, makeEnv, makeFakeD1, verifyPqJwt } from './helpers'
 
 const TLS_HEADER = JSON.stringify({
   certVerified: 'SUCCESS',
@@ -272,19 +271,7 @@ describe('mTLS client authentication', () => {
     const body = (await res.json()) as Record<string, unknown>
     const accessToken = body['access_token']
     expect(typeof accessToken).toBe('string')
-    const jwk = ctx.signingKeys.keys[0]!
-    const publicKey = await importJwkForVerify({
-      ...jwk.publicKeyJwk,
-      kid: jwk.kid,
-      use: 'sig',
-      alg: jwk.alg,
-    })
-    const verified = await verifyJwt(accessToken as string, {
-      keys: [{ kid: jwk.kid, alg: jwk.alg, publicKey }],
-    })
-    expect(verified.ok).toBe(true)
-    if (verified.ok) {
-      expect(verified.value.payload.cnf).toEqual({ 'x5t#S256': X5T_S256 })
-    }
+    const verified = await verifyPqJwt(ctx, accessToken as string)
+    expect(verified?.payload['cnf']).toEqual({ 'x5t#S256': X5T_S256 })
   })
 })

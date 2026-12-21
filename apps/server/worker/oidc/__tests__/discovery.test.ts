@@ -140,6 +140,9 @@ describe('jwks endpoint', () => {
     expect(res.status).toBe(200)
     expect(res.headers.get('access-control-allow-origin')).toBe('*')
     expect(ctx.signingKeys.keys.map((k) => k.kid)).toEqual(['kid-test'])
-    expect(await res.json()).toEqual({ keys: [] })
+    const { keys } = (await res.json()) as { keys: Record<string, unknown>[] }
+    expect(keys.map((k) => [k['kid'], k['kty'], k['alg']])).toEqual([
+      ['pq_test', 'AKP', 'ML-DSA-65'],
+    ])
   })
 })

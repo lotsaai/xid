@@ -412,7 +412,6 @@ export async function grantCiba(
           scope: record.scope,
           nonce: null,
           authTime: tc.now,
-          accessToken,
         })
       : null
     issuedRefresh = await prepareRefreshIfAllowed(tc, {

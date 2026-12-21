@@ -6,7 +6,7 @@ import {
   signClaims,
 } from '@xid-kit/protocol'
 import { loadSigningKey } from '@xid-kit/crypto'
-import { decodeKek, loadActiveSigner } from '../shared'
+import { decodeKek, loadPqSigner } from '../shared'
 import { grantDeviceCode, grantTokenExchange } from '../token-exchange'
 import type { TokenContext } from '../token-issue'
 import { buildTestTenant, makeEnv, makeFakeD1, makeFakeDoNs } from './helpers'
@@ -27,7 +27,7 @@ async function makeGrantContext(
   tenant?: TestTenant,
 ): Promise<TokenContext> {
   const { ctx, kekB64 } = tenant ?? (await buildTestTenant())
-  const signer = await loadActiveSigner(ctx, kekB64)
+  const signer = (await loadPqSigner(ctx, kekB64))!
   const now = over.now ?? Math.floor(Date.now() / 1000)
   const c = {
     env: makeEnv({
