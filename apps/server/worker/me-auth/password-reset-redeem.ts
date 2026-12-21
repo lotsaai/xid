@@ -1,7 +1,8 @@
 // Atomic reset-token redemption: consume the token, apply the Email proof and the initial default
 // membership, write the new password (old hash to history) and revoke old D1 credentials in one D1
 // batch. Every statement requires that the user is still active and the recipient email bound at
-// issuance is still attached to that user/tenant; if any of this changes concurrently after the
+// issuance is still attached to that user/tenant and still eligible (current primary, or verified
+// when not primary); if any of this changes concurrently after the
 // precheck, the whole batch is a no-op (token unconsumed, password unchanged, credentials kept,
 // nothing verified or granted). A mid-batch failure rolls back the whole D1 transaction. A password
 // written concurrently after the precheck is also moved to history before it is replaced. A
@@ -55,7 +56,8 @@ export type RedeemResetInput = {
 
 type Guard = { sql: string; binds: readonly unknown[] }
 
-// Token unconsumed and unexpired + user active + recipient email still bound. Every write in the
+// Token unconsumed and unexpired + user active + recipient email still bound and still eligible
+// (current primary, or verified when not primary; same rule as issuance). Every write in the
 // batch depends on it, and the consume statements run last: earlier statements in the same
 // transaction see the same snapshot, and a concurrent redemption sees consumed_at set once this
 // transaction commits, so its whole batch is a no-op.
@@ -71,8 +73,16 @@ function redeemablePrecondition(tenantId: string, input: RedeemResetInput, now: 
          WHERE tenant_id = ? AND id = ? AND status = 'active' AND deleted_at IS NULL
       )
       AND EXISTS (
-        SELECT 1 FROM user_emails
-         WHERE tenant_id = ? AND id = ? AND user_id = ? AND email = ?
+        SELECT 1 FROM user_emails AS bound
+         WHERE bound.tenant_id = ? AND bound.id = ? AND bound.user_id = ? AND bound.email = ?
+           AND (
+             (bound.verified = 1 AND bound.verification_status = 'verified')
+             OR EXISTS (
+               SELECT 1 FROM users AS owner
+                WHERE owner.tenant_id = bound.tenant_id AND owner.id = bound.user_id
+                  AND owner.primary_email_id = bound.id
+             )
+           )
       )`,
     binds: [
       tenantId,

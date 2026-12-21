@@ -373,6 +373,7 @@ describe('POST /v1/me/password/setup-link', () => {
       user_id: 'u_1',
       email: 'ada@example.com',
       verified: 1,
+      verification_status: 'verified',
       is_primary: 1,
       created_at: now,
       updated_at: now,

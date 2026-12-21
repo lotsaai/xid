@@ -4,7 +4,7 @@
 import { sha256Hex } from '@xid-kit/crypto'
 import { createTenantDb, schema } from '@xid-kit/db'
 import type { Result } from '@xid-kit/types'
-import { and, eq, isNotNull, lte, or } from 'drizzle-orm'
+import { and, eq, isNotNull, lte, or, sql } from 'drizzle-orm'
 import type { HostedAuthFlowResolution } from '../../shared/hosted-auth-continuation'
 import { createResetToken } from '../auth/password'
 import type { ResetTokenContext } from '../auth/password'
@@ -36,13 +36,23 @@ type StaleRecipient = 'recipient_not_found'
 
 // Locate the recipient email row directly by tenant + user + normalized address and sign its row id
 // into the token: removing and re-adding the same address creates a new row, which invalidates old
-// links. No row, no token.
+// links. Only the current primary (verified or not) or a verified non-primary row is eligible; the
+// redemption guard re-checks the same rule. No eligible row, no token.
 async function resetTokenContext(
   input: IssueResetTokenInput,
 ): Promise<Partial<ResetTokenContext> | null> {
   const email = input.email.trim().toLowerCase()
+  const { users, userEmails } = schema
   const row = await input.db.userEmails.findOne(
-    and(eq(schema.userEmails.userId, input.userId), eq(schema.userEmails.email, email)),
+    and(
+      eq(userEmails.userId, input.userId),
+      eq(userEmails.email, email),
+      or(
+        and(eq(userEmails.verified, true), eq(userEmails.verificationStatus, 'verified')),
+        sql`${userEmails.id} IN (SELECT ${users.primaryEmailId} FROM ${users}
+              WHERE ${users.tenantId} = ${input.tenant.tenantId} AND ${users.id} = ${input.userId})`,
+      ),
+    ),
   )
   if (!row || row.userId !== input.userId) return null
   return {

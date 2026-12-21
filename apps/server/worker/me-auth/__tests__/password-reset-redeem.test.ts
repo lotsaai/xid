@@ -1,7 +1,7 @@
 // redeemResetToken atomicity on SQLite D1 with the real migrated schema: consume + Email proof +
 // initial default membership + password write + old-credential revocation commit in one
-// transaction. Concurrent redemptions have one winner; email/user changes after the precheck, a
-// mid-batch failure, and cross-tenant attempts write nothing.
+// transaction. Concurrent redemptions have one winner; email/user changes after the precheck, an
+// ineligible recipient, a mid-batch failure, and cross-tenant attempts write nothing.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createBillingDatabase } from '../../billing/__tests__/sqlite-d1'
@@ -22,11 +22,13 @@ function sessionNs(status = 200) {
   return { ns, fetch }
 }
 
+// user-1's recipient is its current (unverified) primary Email unless a test changes that.
 function seed(d1: SqliteD1, options: { withPassword?: boolean } = {}) {
   const db = d1.database
   db.prepare(
-    `INSERT INTO users (id, tenant_id, status, created_at, updated_at)
-     VALUES ('user-1', 'org_a', 'active', 1000, 1000), ('user-2', 'org_a', 'active', 1000, 1000)`,
+    `INSERT INTO users (id, tenant_id, status, primary_email_id, created_at, updated_at)
+     VALUES ('user-1', 'org_a', 'active', 'email-1', 1000, 1000),
+            ('user-2', 'org_a', 'active', NULL, 1000, 1000)`,
   ).run()
   db.prepare(
     `INSERT INTO user_emails (id, tenant_id, user_id, email, created_at, updated_at)
@@ -77,10 +79,7 @@ function snapshot(d1: SqliteD1) {
 function seedProofCandidate(d1: SqliteD1) {
   seed(d1, { withPassword: false })
   d1.database
-    .prepare(
-      `UPDATE users SET primary_email_id = 'email-1', provisioned_by = 'hosted_password'
-        WHERE id = 'user-1'`,
-    )
+    .prepare(`UPDATE users SET provisioned_by = 'hosted_password' WHERE id = 'user-1'`)
     .run()
 }
 
@@ -110,6 +109,27 @@ const PROVEN = {
 const UNPROVEN = {
   email: { verified: 0, verification_status: 'unverified', verified_at: null },
   memberships: [],
+}
+
+// Moves the primary to a new verified email-2, leaving email-1 attached as a non-primary row.
+function demoteBoundEmail(d1: SqliteD1) {
+  d1.database
+    .prepare(
+      `INSERT INTO user_emails (
+         id, tenant_id, user_id, email, verified, verification_status, created_at, updated_at
+       ) VALUES ('email-2', 'org_a', 'user-1', 'other@example.com', 1, 'verified', 1000, 1000)`,
+    )
+    .run()
+  d1.database.prepare(`UPDATE users SET primary_email_id = 'email-2' WHERE id = 'user-1'`).run()
+}
+
+function markBoundEmail(d1: SqliteD1, verified: 0 | 1, status: string) {
+  d1.database
+    .prepare(
+      `UPDATE user_emails SET verified = ?, verification_status = ?, verified_at = 5
+        WHERE id = 'email-1'`,
+    )
+    .run(verified, status)
 }
 
 describe('redeemResetToken', () => {
@@ -289,6 +309,53 @@ describe('redeemResetToken', () => {
     await expect(redeemResetToken(env, TENANT, input())).resolves.toEqual({ hadPassword: true })
   })
 
+  describe('recipient eligibility', () => {
+    const ineligible: Array<[string, (d1: SqliteD1) => void]> = [
+      ['the primary was demoted before it was ever verified', (db) => demoteBoundEmail(db)],
+      [
+        'a verified non-primary recipient lost its verification',
+        (db) => {
+          markBoundEmail(db, 1, 'verified')
+          demoteBoundEmail(db)
+          markBoundEmail(db, 0, 'unverified')
+        },
+      ],
+      [
+        'a non-primary recipient is flagged verified but its status is not verified',
+        (db) => {
+          markBoundEmail(db, 1, 'pending')
+          demoteBoundEmail(db)
+        },
+      ],
+      [
+        'the user has no primary and the recipient is unverified',
+        (db) => db.database.prepare(`UPDATE users SET primary_email_id = NULL`).run(),
+      ],
+    ]
+
+    it.each(ineligible)('writes and consumes nothing when %s', async (_case, arrange) => {
+      seedProofCandidate(d1)
+      arrange(d1)
+      const before = { ...snapshot(d1), proof: proofState(d1) }
+
+      await expect(redeemResetToken(env, TENANT, input())).rejects.toMatchObject({
+        code: 'token_invalid',
+      })
+
+      expect({ ...snapshot(d1), proof: proofState(d1) }).toEqual(before)
+      expect(before).toMatchObject({ consumedAt: null, hash: undefined, sessionStatus: 'active' })
+      expect(doFetch).not.toHaveBeenCalled()
+    })
+
+    it('an unverified current primary still completes first-password setup', async () => {
+      seedProofCandidate(d1)
+
+      await expect(redeemResetToken(env, TENANT, input())).resolves.toEqual({ hadPassword: false })
+
+      expect(proofState(d1)).toEqual(PROVEN)
+    })
+  })
+
   it('keeps the D1 credential cutoff committed when the SessionDO revoke fails afterwards', async () => {
     seed(d1)
     const failing = sessionNs(500)
@@ -367,20 +434,22 @@ describe('redeemResetToken', () => {
       expect(snapshot(d1)).toMatchObject({ consumedAt: null, hash: undefined })
     })
 
-    it('resets the password but proves and grants nothing when the bound Email is no longer primary', async () => {
+    it('resets the password of a verified non-primary recipient but proves and grants nothing', async () => {
       seedProofCandidate(d1)
-      d1.database
-        .prepare(
-          `INSERT INTO user_emails (id, tenant_id, user_id, email, created_at, updated_at)
-           VALUES ('email-2', 'org_a', 'user-1', 'other@example.com', 1000, 1000)`,
-        )
-        .run()
-      d1.database.prepare(`UPDATE users SET primary_email_id = 'email-2' WHERE id = 'user-1'`).run()
+      markBoundEmail(d1, 1, 'verified')
+      demoteBoundEmail(d1)
 
       await expect(redeemResetToken(env, TENANT, input())).resolves.toEqual({ hadPassword: false })
 
-      expect(proofState(d1)).toEqual(UNPROVEN)
-      expect(snapshot(d1)).toMatchObject({ consumedAt: NOW, hash: '$new' })
+      expect(proofState(d1)).toEqual({
+        email: { verified: 1, verification_status: 'verified', verified_at: 5 },
+        memberships: [],
+      })
+      expect(snapshot(d1)).toMatchObject({
+        consumedAt: NOW,
+        hash: '$new',
+        sessionStatus: 'revoked',
+      })
     })
 
     it('writes nothing when the bound row address changed after issuance', async () => {
