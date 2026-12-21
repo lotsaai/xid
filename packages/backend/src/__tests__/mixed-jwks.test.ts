@@ -113,3 +113,92 @@ describe('mixed classical and ML-DSA-65 JWKS', () => {
     await expect(toVerifyKeySet(mlDsaPublicJwk(pq) as never)).rejects.toThrow()
   })
 })
+
+// Current-SDK evidence only: cold fetch and TTL refresh of mixed sets in every key order. It says
+// nothing about earlier SDK releases or other JWKS libraries.
+describe('mixed JWKS key order on cold fetch and refresh', () => {
+  async function keys() {
+    const { es256, pq, jwks } = await mixedJwks()
+    const second = await makeEs256Key('kid_es256_b')
+    const akp = jwks.keys[1] as unknown as Jwks['keys'][number]
+    const loaded = await loadMlDsaSigningKey(pq.encryptedPrivateKey, KEK)
+    if (!loaded.ok) throw new Error('test runtime must support ML-DSA-65')
+    const pqToken = await signMlDsaJwt({ kid: 'pq_1', typ: 'at+jwt', payload }, loaded.value)
+    return { es256, second, akp, pqToken }
+  }
+
+  function cacheServing(sets: Jwks[]) {
+    let fetches = 0
+    const cache = new JwksCache({
+      jwksUri: `${ISSUER}/jwks`,
+      ttlSec: 60,
+      fetchFn: async () => Response.json(sets[Math.min(fetches++, sets.length - 1)]),
+    })
+    return { cache, fetches: () => fetches }
+  }
+
+  async function verifies(token: string, set: Awaited<ReturnType<JwksCache['getKeys']>>) {
+    return (await verifyJwt(token, set, { now: NOW, expectedIssuer: ISSUER })).ok
+  }
+
+  it('verifies every classical kid on a cold fetch whatever the AKP position', async () => {
+    const { es256, second, akp, pqToken } = await keys()
+    const orders = [
+      [akp, es256.publicJwk, second.publicJwk],
+      [es256.publicJwk, akp, second.publicJwk],
+      [es256.publicJwk, second.publicJwk, akp],
+    ]
+
+    for (const order of orders) {
+      const jwks = { keys: order } as unknown as Jwks
+      const { cache } = cacheServing([jwks])
+      const set = await cache.getKeys(NOW)
+
+      expect(set.keys.map((key) => key.kid).sort()).toEqual(['kid_es256', 'kid_es256_b'])
+      expect(await verifies(await mintToken(es256, payload), set)).toBe(true)
+      expect(await verifies(await mintToken(second, payload), set)).toBe(true)
+      expect(await verifies(pqToken, set)).toBe(false)
+      const direct = await verifyToken(await mintToken(second, payload), {
+        jwtKey: jwks,
+        issuer: ISSUER,
+        now: NOW,
+      })
+      expect(direct.ok).toBe(true)
+    }
+  })
+
+  it('keeps verifying after a TTL refresh adds an AKP key ahead of a new classical kid', async () => {
+    const { es256, second, akp, pqToken } = await keys()
+    const before = { keys: [es256.publicJwk] } as unknown as Jwks
+    const after = { keys: [akp, second.publicJwk, es256.publicJwk] } as unknown as Jwks
+    const { cache, fetches } = cacheServing([before, after])
+
+    const cold = await cache.getKeys(NOW)
+    expect(await verifies(await mintToken(es256, payload), cold)).toBe(true)
+    expect(await verifies(await mintToken(second, payload), cold)).toBe(false)
+    expect(await cache.getKeys(NOW + 59)).toBe(cold)
+    expect(fetches()).toBe(1)
+
+    const refreshed = await cache.getKeys(NOW + 60)
+
+    expect(fetches()).toBe(2)
+    expect(refreshed.keys.map((key) => key.kid)).toEqual(['kid_es256_b', 'kid_es256'])
+    expect(await verifies(await mintToken(es256, payload), refreshed)).toBe(true)
+    expect(await verifies(await mintToken(second, payload), refreshed)).toBe(true)
+    expect(await verifies(pqToken, refreshed)).toBe(false)
+  })
+
+  it('keeps verifying after a TTL refresh removes the AKP key again', async () => {
+    const { es256, akp } = await keys()
+    const mixed = { keys: [akp, es256.publicJwk] } as unknown as Jwks
+    const classical = { keys: [es256.publicJwk] } as unknown as Jwks
+    const { cache, fetches } = cacheServing([mixed, classical])
+
+    const cold = await cache.getKeys(NOW)
+    const refreshed = await cache.getKeys(NOW + 60)
+
+    expect(fetches()).toBe(2)
+    expect(await verifies(await mintToken(es256, payload), cold)).toBe(true)
+    expect(await verifies(await mintToken(es256, payload), refreshed)).toBe(true)
+  })
+})
