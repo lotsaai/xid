@@ -4,6 +4,7 @@
 
 import { generateMlDsaSigningKey } from '@xid-kit/crypto'
 import { schema } from '@xid-kit/db'
+import { errorMessages } from '@xid-kit/i18n'
 import { DEFAULT_HOSTED_AUTH_POLICY, PQ_SIGNING_ALG } from '@xid-kit/types'
 import { drizzle } from 'drizzle-orm/d1'
 import type { PqSigningKeyMaterial } from '@xid-kit/types'
@@ -367,7 +368,7 @@ async function prepareInstanceSigningKey(
 function signingKeyUnavailable(c: Context<XidHonoEnv>): Response {
   const body: ErrorBody = {
     code: 'temporarily_unavailable',
-    message: 'Native ML-DSA-65 signing is unavailable.',
+    message: c.get('i18n')._(errorMessages.temporarily_unavailable),
   }
   return json(c, body, 503)
 }

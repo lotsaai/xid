@@ -19,9 +19,15 @@ import { registerBootstrapRoute } from '../bootstrap'
 import { registerHostedAuthConfigRoutes } from '../../auth/config'
 import { registerDiscoveryRoutes } from '../../oidc/discovery'
 import { registerJwksRoutes } from '../../oidc/jwks'
+import { i18nMiddleware } from '../../middleware/i18n'
 import { tenantMiddleware } from '../../middleware/tenant'
 import type { XidHonoEnv } from '../../lib/types'
 import { makeFakeKv } from '../../oidc/__tests__/helpers'
+
+// Descriptor ids stand in for compiled Lingui messages; the node pool has no macro transform.
+vi.mock('@xid-kit/i18n', () => ({
+  errorMessages: new Proxy({}, { get: (_target, code) => ({ id: String(code) }) }),
+}))
 
 function asUnknown<T>(v: unknown): T {
   return v as T
@@ -344,6 +350,7 @@ async function insertTestOrg(
 
 function makeBootstrapApp(): Hono<XidHonoEnv> {
   const app = new Hono<XidHonoEnv>()
+  app.use('*', i18nMiddleware)
   registerBootstrapRoute(app)
   return app
 }
@@ -616,7 +623,10 @@ describe('bootstrap idempotency + gating', () => {
     try {
       const res = await callBootstrap(makeBootstrapApp(), env, { primaryDomain: 'xid.test' })
       expect(res.status).toBe(503)
-      expect(((await res.json()) as { code: string }).code).toBe('temporarily_unavailable')
+      expect(await res.json()).toEqual({
+        code: 'temporarily_unavailable',
+        message: 'temporarily_unavailable',
+      })
       expect(spy.mock.calls.map(([algorithm]) => algorithm)).toEqual([{ name: 'ML-DSA-65' }])
     } finally {
       spy.mockRestore()
