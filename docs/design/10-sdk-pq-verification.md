@@ -110,7 +110,7 @@ A failed check returns `400 invalid_grant`. A verifier failure returns `server_e
 
 XID signs every one-time link credential and every logout token with the TenantContext's `active` ML-DSA-65 key. It accepts them, and `id_token_hint`, only through the ML-DSA-65 verifier. This covers:
 
-- Password reset and first-password setup links, from every sender: forgot password, the account portal, the Management API and the Console, and the setup link returned after Email verification. Redemption is `POST /auth/password/reset`.
+- Password reset and first-password setup links, from every sender: forgot password, the account portal, the Management API and the Console, and the setup link returned after Email verification. Redemption is `POST /auth/reset-password`.
 - Email verification links.
 - Invitation Email claim links.
 - Magic links.
