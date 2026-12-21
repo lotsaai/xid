@@ -424,10 +424,12 @@ Flow:
    section 2); anything else returns `400 invalid_request`. When `actor_token` is present,
    `actor_token_type` is required; conversely `actor_token_type` MUST NOT appear on its own, which
    otherwise returns `400 invalid_request`.
-3. **Validate the subject_token**: it MUST have been issued by this issuer, be unexpired, have a valid
-   signature, and have JWT claims matching the declared `subject_token_type`. Failure returns
-   `400 invalid_grant` (RFC 8693 2.2.2 mandates `invalid_grant` for token validation failures).
-   Extract `sub` and the original scope.
+3. **Validate the subject_token and actor_token**: each MUST be an ML-DSA-65 JWT this issuer signed
+   for this Tenant, verified as chapter 10 "Token exchange verification" defines: exact header and
+   key, issuer, `tenant_id`, token type, claims, sender binding and revocation. A classical JWT is
+   never accepted. Failure returns `400 invalid_grant` (RFC 8693 2.2.2 mandates `invalid_grant` for
+   token validation failures); a verifier or denylist outage returns `server_error`. Extract `sub`
+   and the original scope from the subject token and `sub` from the actor token.
 4. **Policy authorization**: check whether `authenticatedClientId` is allowed to impersonate or
    delegate for that subject. If not, return `400 invalid_target` (when the resource or audience is
    unsupported) or `403` (when policy forbids it; this implementation uses `invalid_grant` uniformly
@@ -808,32 +810,31 @@ conditional UPDATE is a natural CAS):
   copies them into the denylist. Concurrent `/revoke` calls for the same token by its owner write
   with `ON CONFLICT (tenant_id, jti) DO NOTHING`: one row is stored and every caller gets the same
   `200`; any other storage failure is still `server_error`.
-- **ML-DSA-65 access tokens online**: `/introspect` and `/revoke` also accept the ML-DSA-65 access
-  tokens `/token` issues, for users and machines alike (chapter 10). The protected header only
-  selects a lane: `alg = 'ML-DSA-65'` selects the PQ lane, and its header may carry only `alg`,
-  `kid` and an access-token `typ` (`at+jwt` or `application/at+jwt`). The `kid` must name a
-  TenantContext PQ key that is exactly `active` or `retiring`; a `next` key, a retired key, or a
-  classical kid is not accepted, and a classical header never reaches PQ keys. Verification imports
-  only the public AKP key into native Web Crypto ML-DSA-65; it fetches no key over the network and
-  loads no private key. After the signature verifies, the PQ lane requires the signed `iss` to equal
-  the Tenant issuer, `tenant_id` to equal the Tenant (no legacy exemption), finite numeric `exp`,
-  `iat` and `nbf` within the 60-second tolerance, non-empty string `client_id` and `sub`, and a
-  string `jti`. Any failure is the same `active: false` (introspection) or empty `200` (revocation)
-  as an unknown token, with no fallback to the other lane. Verification does not consult signing
-  settings. The classical lane is unchanged: `/introspect` still accepts a classical token without
-  `tenant_id` and rejects an explicit foreign `tenant_id`; `/revoke` now also ignores an explicit
-  foreign `tenant_id`. Introspection stays limited to trusted first-party clients and revocation to
-  the client named by the token's `client_id`. When the PQ verifier or the denylist store is
-  unavailable, `/revoke` fails with `server_error` instead of reporting a revocation that did not
-  happen.
+- **ML-DSA-65 access tokens online**: `/introspect` and `/revoke` accept only the ML-DSA-65 access
+  tokens `/token` and `POST /v1/sessions/token` issue, for users and machines alike (chapter 10).
+  The protected header may carry only `alg = 'ML-DSA-65'`, `kid` and an access-token `typ`
+  (`at+jwt` or `application/at+jwt`). The `kid` must name a TenantContext PQ key that is exactly
+  `active` or `retiring`; a `next` key, a retired key, or a classical kid is not accepted.
+  Verification imports only the public AKP key into native Web Crypto ML-DSA-65; it fetches no key
+  over the network and loads no private key. After the signature verifies, the signed `iss` must
+  equal the Tenant issuer, `tenant_id` must equal the Tenant (no legacy exemption), `exp`, `iat`
+  and `nbf` must be finite numbers within the 60-second tolerance, `client_id` and `sub` must be
+  non-empty strings, and `jti` must be a string. There is no classical lane. A classical JWT is an
+  unknown token even when a classical key that signed it is still stored in
+  `instance_signing_keys` or present in a cached TenantContext, and even when its header names a
+  PQ `kid`. Any failure is the same `active: false` (introspection) or empty `200` (revocation) as
+  an unknown token. Verification does not consult signing settings. Introspection stays limited to
+  trusted first-party clients and revocation to the client named by the token's `client_id`. When
+  the PQ verifier or the denylist store is unavailable, `/revoke` fails with `server_error` instead
+  of reporting a revocation that did not happen.
 - **Introspection outages are not inactive**: `/introspect` authenticates the caller first. After
-  that, when either lane's verification key or native verifier fails, or the denylist read fails, it
+  that, when the ML-DSA-65 verification key or native verifier fails, or the denylist read fails, it
   answers the generic `server_error` and does not try the token as a refresh token. Only a token
   that is malformed, fails its signature or claims, is expired, is revoked, or carries an
   unrecognized `cnf` is `active: false`, and only those continue to the refresh-token lookup under
   the default hint order. The refresh-token lane, its hint order and its own failure handling are
   unchanged.
-- **Introspection echoes the verified binding**: for an active access token on either lane,
+- **Introspection echoes the verified binding**: for an active access token,
   `/introspect` returns the signed `cnf` exactly as verified. `cnf.jkt` (DPoP, RFC 9449) reports
   `token_type: DPoP`; `cnf["x5t#S256"]` (mTLS certificate binding, RFC 8705) reports
   `token_type: Bearer` with that `cnf`. A token without `cnf` is unbound `Bearer`. A token whose
@@ -842,7 +843,7 @@ conditional UPDATE is a natural CAS):
 - **mTLS confirmation encoding**: Cloudflare reports the verified client certificate as
   `certFingerprintSHA256`, the SHA-256 digest in hex. Client authentication and the
   `tls_client_auth_cert_thumbprints` allowlist keep comparing that lowercase hex form. Only the
-  signed access token's `cnf["x5t#S256"]`, on both the ES256 and ML-DSA-65 lanes, carries the RFC 8705
+  signed access token's `cnf["x5t#S256"]` carries the RFC 8705
   3.1 value: base64url without padding of the 32 digest bytes, decoded from the hex and never hashed
   again. A fingerprint that is not exactly 32 bytes of hex (colons allowed) fails `/token` with
   `server_error` and no token, never an unbound token. `/introspect` echoes that signed value

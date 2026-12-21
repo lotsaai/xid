@@ -83,3 +83,25 @@ Protected headers carry exactly `alg: "ML-DSA-65"`, the active `kid` and `typ`. 
 ID tokens from `/token` omit `at_hash`. OIDC Core 3.1.3.6 derives the hash from the hash algorithm JWA defines for the ID token's `alg`, and no such hash is defined for ML-DSA-65. `at_hash` is optional for ID tokens returned from the token endpoint, so leaving it out keeps OIDC semantics without guessing a hash. `c_hash` is not issued by `/token`. Flows that require `at_hash` or `c_hash` (hybrid and implicit responses from `/authorize`) are blocked on that definition and are not moved by this change.
 
 `/userinfo` accepts only access tokens that verify against a TenantContext ML-DSA-65 key that is `active` or `retiring`. The header may carry only `alg`, `kid` and an access-token `typ`. The signed claims need the Tenant issuer, `tenant_id` equal to the Tenant, and valid `exp`, `iat` and `nbf`. A classical JWT, including one that names the issuer's `kid`, returns 401 `invalid_token`. Audience, revocation, DPoP and mTLS checks follow verification as before. A signed response (`Accept: application/jwt`) uses the same `active` ML-DSA-65 signer and returns 503 `temporarily_unavailable` when it is missing.
+
+## Session tokens, introspection, revocation and token exchange
+
+`POST /v1/sessions/token` signs the hosted session token with the TenantContext's `active` ML-DSA-65 key and `typ: at+jwt`. Its claims are unchanged. With no `active` key, or a runtime that cannot import it, it returns 503 `temporarily_unavailable` and signs nothing. There is no classical fallback.
+
+ID tokens carry `tenant_id`, as access tokens do. Instance keys and the issuer are shared by every Tenant of an instance, so the issuer alone does not bind a token to one Tenant.
+
+`/introspect` and `/revoke` verify access JWTs only through the ML-DSA-65 verifier `/userinfo` uses (chapter 03 section 11). Neither endpoint reads `TenantContext.signingKeys`, so a classical key still stored in `instance_signing_keys` or held by a cached TenantContext authenticates nothing. A classical JWT introspects as `active: false`, and under the default hint order introspection then looks it up as an opaque refresh token. Revoking a classical JWT returns 200 and writes no denylist row. Opaque refresh tokens keep their lookup, family revocation and hint order. Introspection stays limited to trusted first-party clients and revocation to the client named by the token's `client_id`.
+
+### Token exchange verification
+
+The `subject_token` and `actor_token` of `urn:ietf:params:oauth:grant-type:token-exchange` pass the same checks for their declared type:
+
+- **Header and key**: the header holds only `alg: "ML-DSA-65"`, `kid` and `typ`, and `kid` names a TenantContext ML-DSA-65 key that is `active` or `retiring`. The public AKP key verifies natively. Classical keys are never read.
+- **Issuer and Tenant**: `iss` equals the Tenant issuer and `tenant_id` equals the Tenant.
+- **Times**: `exp` and `iat` are finite numbers within the 60-second clock tolerance. `nbf` is required for access tokens and, when present on an ID token, is a finite number that is not in the future.
+- **Access token type**: `typ` is `at+jwt` or `application/at+jwt`. `sub`, `client_id` and `jti` are non-empty strings, `azp` equals `client_id`, and `scope` is a string.
+- **ID token type**: `typ` is `JWT`. `sub` and `jti` are non-empty strings, `aud` is a single string equal to `azp`, and there is no `client_id`.
+- **Binding**: a token without `cnf` is unbound. `cnf.jkt` requires the exchange request's DPoP proof key thumbprint to be equal. `cnf["x5t#S256"]` requires the RFC 8705 thumbprint of the client certificate that `/token` reads for token binding to be equal. Any other `cnf` is rejected.
+- **Revocation**: the `jti` of an access token is not in `access_token_revocations`. A denylist read failure returns `server_error`.
+
+A failed check returns `400 invalid_grant`. A verifier failure returns `server_error`. Client gates, scope narrowing, resource checks, active-user checks and issued-token shapes are unchanged.
