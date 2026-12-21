@@ -43,6 +43,9 @@ function isAccessTokenJwtTyp(typ: string | undefined): boolean {
 // is not exactly one of the bindings this issuer writes, which must not introspect as unbound.
 type Confirmation = { jkt: string } | { 'x5t#S256': string }
 
+// RFC 8705 3.1 x5t#S256 as /token signs it: unpadded base64url of exactly 32 digest bytes.
+const X5T_S256 = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/
+
 function confirmationOf(payload: Record<string, unknown>): Confirmation | null | undefined {
   if (!('cnf' in payload)) return undefined
   const cnf = payload.cnf
@@ -52,7 +55,7 @@ function confirmationOf(payload: Record<string, unknown>): Confirmation | null |
   const [member, value] = members[0] as [string, unknown]
   if (typeof value !== 'string' || value === '') return null
   if (member === 'jkt') return { jkt: value }
-  if (member === 'x5t#S256') return { 'x5t#S256': value }
+  if (member === 'x5t#S256' && X5T_S256.test(value)) return { 'x5t#S256': value }
   return null
 }
 

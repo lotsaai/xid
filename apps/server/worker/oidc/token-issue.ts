@@ -15,11 +15,13 @@ import { and, eq, gt, isNull, or } from 'drizzle-orm'
 import type { ActClaim, AmrValue, AuthorizationDetails, Result, XidError } from '@xid-kit/types'
 import type { Context } from 'hono'
 import { normalizeIssuedAcr } from '../lib/auth-context'
+import { AppError } from '../lib/errors'
 import { createPersistedId } from '../lib/persisted-id'
 import type { XidHonoEnv } from '../lib/types'
 import { logWorkerError } from '../lib/safe-log'
 import { buildRbacClaims } from '../rbac'
 import type { GrantContext } from '../rbac'
+import { x5tS256FromThumbprint } from './mtls'
 import { isGrantEffective, refreshTtlSecOf, resolveAccessTtlSec } from './shared'
 import type { ActiveSigner, ClientRow } from './shared'
 
@@ -117,7 +119,12 @@ export function accessOptions(input: {
 }): AccessTokenOptions {
   const opts: AccessTokenOptions = {}
   if (input.tc.dpopJkt) opts.cnf = { jkt: input.tc.dpopJkt }
-  else if (input.tc.mtlsCertThumbprint) opts.cnf = { 'x5t#S256': input.tc.mtlsCertThumbprint }
+  else if (input.tc.mtlsCertThumbprint) {
+    const x5t = x5tS256FromThumbprint(input.tc.mtlsCertThumbprint)
+    // A malformed verified fingerprint must fail issuance, never fall back to an unbound token.
+    if (!x5t) throw new AppError('server_error')
+    opts.cnf = { 'x5t#S256': x5t }
+  }
   if (input.sid) opts.sid = input.sid
   if (input.authContext) {
     const acr = normalizeIssuedAcr(input.authContext.acr)
