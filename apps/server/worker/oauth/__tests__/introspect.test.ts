@@ -1,29 +1,24 @@
 // /introspect 单元测试:RFC7662 access token JWT / refresh token / inactive / confidential gate。
 import { describe, expect, it } from 'vitest'
 import { Hono } from 'hono'
-import {
-  buildAccessTokenClaims,
-  hashRefreshToken,
-  signAccessTokenClaims,
-  signClaims,
-} from '@xid-kit/protocol'
-import { loadSigningKey, sha256Hex } from '@xid-kit/crypto'
+import { buildAccessTokenClaims, hashRefreshToken } from '@xid-kit/protocol'
+import { sha256Hex } from '@xid-kit/crypto'
 import type { TenantContext } from '@xid-kit/types'
 import type { XidHonoEnv } from '../../lib/types'
 import { registerIntrospect } from '../introspect'
 import { testErrorHandler } from './mock-helpers'
-import { buildTestTenant, makeEnv, makeFakeD1, type TableSet } from '../../oidc/__tests__/helpers'
+import {
+  buildTestTenant,
+  makeEnv,
+  makeFakeD1,
+  signClassicalTestJwt,
+  signPqTestJwt,
+  type TableSet,
+} from '../../oidc/__tests__/helpers'
 
 const CLIENT_ID = 'cli_app'
 const CLIENT_SECRET = 'sec_introspect'
 const USER_ID = 'u_1'
-
-function decodeKek(b64: string): Uint8Array {
-  const bin = atob(b64)
-  const out = new Uint8Array(bin.length)
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
-  return out
-}
 
 async function appRow(overrides: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
   return {
@@ -135,14 +130,11 @@ async function postIntrospect(
   )
 }
 
-async function mintAccessToken(
+function accessClaims(
   ctx: TenantContext,
-  kekB64: string,
   options: Parameters<typeof buildAccessTokenClaims>[0]['options'] = { sid: 'sess_1' },
-): Promise<string> {
-  const material = ctx.signingKeys.keys[0]!
-  const key = await loadSigningKey(material.encryptedPrivateKey, decodeKek(kekB64))
-  const claims = buildAccessTokenClaims({
+) {
+  return buildAccessTokenClaims({
     ctx,
     subject: { userId: USER_ID },
     clientId: CLIENT_ID,
@@ -152,7 +144,14 @@ async function mintAccessToken(
     ttlSec: 3600,
     options,
   })
-  return signAccessTokenClaims(ctx, key, claims)
+}
+
+async function mintAccessToken(
+  ctx: TenantContext,
+  kekB64: string,
+  options?: Parameters<typeof buildAccessTokenClaims>[0]['options'],
+): Promise<string> {
+  return signPqTestJwt(ctx, kekB64, accessClaims(ctx, options))
 }
 
 async function mintAccessTokenWithJti(
@@ -160,38 +159,7 @@ async function mintAccessTokenWithJti(
   kekB64: string,
   jti: string,
 ): Promise<string> {
-  const material = ctx.signingKeys.keys[0]!
-  const key = await loadSigningKey(material.encryptedPrivateKey, decodeKek(kekB64))
-  const claims = buildAccessTokenClaims({
-    ctx,
-    subject: { userId: USER_ID },
-    clientId: CLIENT_ID,
-    scope: 'openid profile',
-    audience: 'https://api.example.com',
-    now: Math.floor(Date.now() / 1000),
-    ttlSec: 3600,
-    options: { sid: 'sess_1' },
-  })
-  claims.jti = jti
-  return signAccessTokenClaims(ctx, key, claims)
-}
-
-// 切换前签发的存量 token:无 tenant_id claim(兼容路径用例)。
-async function mintLegacyAccessToken(ctx: TenantContext, kekB64: string): Promise<string> {
-  const material = ctx.signingKeys.keys[0]!
-  const key = await loadSigningKey(material.encryptedPrivateKey, decodeKek(kekB64))
-  const claims = buildAccessTokenClaims({
-    ctx,
-    subject: { userId: USER_ID },
-    clientId: CLIENT_ID,
-    scope: 'openid profile',
-    audience: 'https://api.example.com',
-    now: Math.floor(Date.now() / 1000),
-    ttlSec: 3600,
-    options: { sid: 'sess_1' },
-  })
-  delete claims['tenant_id']
-  return signAccessTokenClaims(ctx, key, claims)
+  return signPqTestJwt(ctx, kekB64, { ...accessClaims(ctx), jti })
 }
 
 describe('/introspect: access token', () => {
@@ -242,16 +210,7 @@ describe('/introspect: access token', () => {
 
   it('非 access-token typ 的 JWT 返回 inactive', async () => {
     const { ctx, kekB64 } = await buildTestTenant()
-    const material = ctx.signingKeys.keys[0]!
-    const key = await loadSigningKey(material.encryptedPrivateKey, decodeKek(kekB64))
-    const token = await signClaims(ctx, key, {
-      iss: ctx.issuer,
-      sub: USER_ID,
-      aud: 'https://api.example.com',
-      exp: Math.floor(Date.now() / 1000) + 3600,
-      iat: Math.floor(Date.now() / 1000),
-      jti: crypto.randomUUID(),
-    })
+    const token = await signPqTestJwt(ctx, kekB64, accessClaims(ctx), 'JWT')
     const tables: TableSet = { applications: [await appRow()] }
     const env = makeEnv({ DB: makeFakeD1(tables), KEK: kekB64 })
     const app = makeApp(ctx)
@@ -305,19 +264,36 @@ describe('/introspect: access token', () => {
     expect(await res.json()).toEqual({ active: false })
   })
 
-  it('无 tenant_id 的旧 access token 按原路径放行(存量兼容)', async () => {
+  it('reads an ML-DSA-65 access token without tenant_id inactive', async () => {
     const { ctx, kekB64 } = await buildTestTenant()
-    const token = await mintLegacyAccessToken(ctx, kekB64)
+    const { tenant_id: _omitted, ...claims } = accessClaims(ctx)
+    const token = await signPqTestJwt(ctx, kekB64, claims)
     const tables: TableSet = { applications: [await appRow()] }
     const env = makeEnv({ DB: makeFakeD1(tables), KEK: kekB64 })
-    const app = makeApp(ctx)
-    const res = await postIntrospect(app, env, { token, token_type_hint: 'access_token' })
+    const res = await postIntrospect(makeApp(ctx), env, { token, token_type_hint: 'access_token' })
 
     expect(res.status).toBe(200)
-    const body = await res.json<Record<string, unknown>>()
-    expect(body['active']).toBe(true)
-    expect(body['sub']).toBe(USER_ID)
+    expect(await res.json()).toEqual({ active: false })
   })
+
+  it.each([
+    ['the stored classical kid', undefined],
+    ['the active PQ kid', 'pq_test'],
+  ])(
+    'reads a genuine ES256 token naming %s inactive, with or without tenant_id',
+    async (_label, kid) => {
+      const { ctx, kekB64 } = await buildTestTenant()
+      const tables: TableSet = { applications: [await appRow()] }
+      const env = makeEnv({ DB: makeFakeD1(tables), KEK: kekB64 })
+      const { tenant_id: _omitted, ...legacy } = accessClaims(ctx)
+      for (const claims of [accessClaims(ctx), legacy]) {
+        const token = await signClassicalTestJwt(ctx, kekB64, claims, kid ? { kid } : {})
+        const res = await postIntrospect(makeApp(ctx), env, { token })
+        expect(res.status).toBe(200)
+        expect(await res.json()).toEqual({ active: false })
+      }
+    },
+  )
 })
 
 describe('/introspect: refresh token', () => {

@@ -6,9 +6,14 @@ import {
   base64UrlDecodeToString,
   generateMlDsaSigningKey,
   generateTenantSigningKey,
+  loadMlDsaSigningKey,
+  loadSigningKey,
   mlDsaPublicJwk,
+  signJwt,
+  signMlDsaJwt,
   toBufferSource,
 } from '@xid-kit/crypto'
+import type { JwtClaims } from '@xid-kit/crypto'
 import type { TenantContext } from '@xid-kit/types'
 import { Hono } from 'hono'
 import type { Context } from 'hono'
@@ -47,6 +52,44 @@ export async function buildTestTenant(): Promise<TestTenant> {
     policy: {},
   }
   return { ctx, kekB64: toBase64(kekRaw) }
+}
+
+function kekBytes(kekB64: string): Uint8Array {
+  return Uint8Array.from(atob(kekB64), (ch) => ch.charCodeAt(0))
+}
+
+// Signs with the tenant's active ML-DSA-65 key, as XID does.
+export async function signPqTestJwt(
+  ctx: TenantContext,
+  kekB64: string,
+  payload: JwtClaims,
+  typ = 'at+jwt',
+): Promise<string> {
+  const material = ctx.pqSigningKeys?.find((key) => key.status === 'active')
+  if (!material) throw new Error('tenant has no active ML-DSA-65 key')
+  const loaded = await loadMlDsaSigningKey(material.encryptedPrivateKey, kekBytes(kekB64))
+  if (!loaded.ok) throw new Error('runtime lacks native ML-DSA-65')
+  return signMlDsaJwt({ kid: material.kid, typ, payload }, loaded.value)
+}
+
+// Genuine ES256 signature by the classical key still stored in the TenantContext; every XID
+// verifier must reject it. kid defaults to the classical kid; pass a PQ kid to test kid confusion.
+export async function signClassicalTestJwt(
+  ctx: TenantContext,
+  kekB64: string,
+  payload: JwtClaims,
+  header: { typ?: string; kid?: string } = {},
+): Promise<string> {
+  const material = ctx.signingKeys.keys[0]
+  if (!material) throw new Error('tenant has no classical key')
+  const key = await loadSigningKey(material.encryptedPrivateKey, kekBytes(kekB64))
+  return signJwt(
+    {
+      header: { alg: material.alg, kid: header.kid ?? material.kid, typ: header.typ ?? 'at+jwt' },
+      payload,
+    },
+    key,
+  )
 }
 
 export type VerifiedTestJwt = {
