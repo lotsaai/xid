@@ -294,7 +294,12 @@ detail goes to the audit log):
 - The reset token also carries `email_id`, the `user_emails` row id of the recipient Email at
   issuance, and `email_hash`, the SHA-256 of that address. Issuance resolves the row by direct
   lookup scoped to the Tenant, the user and the normalized address, and issues nothing when the row
-  is missing. In `POST /auth/forgot-password` a row that disappeared or moved to another user
+  is missing or not eligible for recovery. Only two rows are eligible: the user's current primary
+  Email (`users.primary_email_id` names the row; verified or not, so first-password setup and the
+  proof of an unverified primary keep working), or a non-primary Email that is verified (`verified`
+  set and `verification_status = 'verified'`). Attachment alone is not enough: an unverified
+  non-primary Email, such as a former primary demoted before it was ever verified, is treated like a
+  missing row. In `POST /auth/forgot-password` a row that disappeared or moved to another user
   between the address lookup and issuance is treated like an unknown Email: that Tenant sends
   nothing, the other matching Organizations are still processed, and the response stays the same
   `200`; any other failure still propagates. Administrator and self-service senders keep rejecting
@@ -317,7 +322,8 @@ detail goes to the audit log):
 - Reset redemption re-checks eligibility at the moment it writes, not only in the precheck: the
   token row is in the token's Tenant, bound to the same user, unconsumed and unexpired; the user is
   still `active` and not deleted; and the recipient Email is still the `user_emails` row named by
-  `email_id`, with the address matching `email_hash`, on that user in that Tenant. Token
+  `email_id`, with the address matching `email_hash`, on that user in that Tenant, and that row is
+  still eligible under the issuance rule (current primary, or verified when not primary). Token
   consumption, the Email proof, the initial default Membership, the password write (old hash
   archived to history), and the D1 credential cutoff commit in one D1 batch. Every statement
   re-asserts those conditions, so any failed condition, a lost concurrent redemption, or a mid-batch
@@ -327,9 +333,10 @@ detail goes to the audit log):
   current primary Email (`users.primary_email_id = email_id`). The initial default Membership is
   inserted only when, in the same snapshot, the bound row is the current primary and verified, the
   user is `hosted_password`, no password row existed before this redemption, and the continuation
-  does not intentionally skip default Membership. These statements may change zero rows (already
-  verified, no longer primary, existing password, existing Membership); only the final single-use
-  consume of the redeemed token decides success.
+  does not intentionally skip default Membership. A verified non-primary recipient therefore resets
+  the password but never receives the proof or the initial Membership. These statements may change
+  zero rows (already verified, verified but no longer primary, existing password, existing
+  Membership); only the final single-use consume of the redeemed token decides success.
 - SessionDO revoke-all runs after that commit; D1 and SessionDO are separate stores and are not
   committed atomically. Session reads require both the D1 status and SessionDO, so the committed D1
   cutoff already rejects old sessions. If SessionDO fails the request fails closed with
