@@ -13,6 +13,9 @@ module Xid
     # 期望的 audience（aud claim），通常是你的 client_id 或 API resource URL
     attr_accessor :audience
 
+    # Optional exact binding to a signed tenant ID.
+    attr_accessor :tenant_id
+
     # JWKS 缓存 TTL（秒），默认 3600
     attr_accessor :jwks_ttl
 

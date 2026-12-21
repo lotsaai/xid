@@ -8,8 +8,8 @@ class RequestAuthenticatorTest < Minitest::Test
   KID      = "auth-kid"
 
   def setup
-    @ec_key = OpenSSL::PKey::EC.generate("prime256v1")
-    cache     = TestHelpers.mock_jwks_cache(KID => @ec_key)
+    @pq_key = OpenSSL::PKey.generate_key("ML-DSA-65")
+    cache     = TestHelpers.mock_jwks_cache(KID => OpenSSL::PKey.read(@pq_key.public_to_der))
     @verifier = Xid::TokenVerifier.new(
       jwks_cache: cache,
       issuer: ISSUER,
@@ -25,9 +25,11 @@ class RequestAuthenticatorTest < Minitest::Test
       "iss" => ISSUER,
       "aud" => AUDIENCE,
       "exp" => now + 3600,
-      "iat" => now
+      "iat" => now,
+      "nbf" => now,
+      "tenant_id" => "test-tenant"
     }
-    TestHelpers.build_jwt_es256(@ec_key, payload: payload, header_overrides: { "kid" => KID })
+    TestHelpers.build_pq_jwt(@pq_key, payload: payload, header_overrides: { "kid" => KID })
   end
 
   # --- Bearer token in Authorization header -----------------------------------
@@ -119,8 +121,8 @@ class RequestAuthenticatorTest < Minitest::Test
   def test_unauthenticated_when_token_is_expired
     now  = Time.now.to_i
     payload = { "sub" => "usr_x", "iss" => ISSUER, "aud" => AUDIENCE,
-                "exp" => now - 7200, "iat" => now - 7200 }
-    expired_token = TestHelpers.build_jwt_es256(@ec_key, payload: payload, header_overrides: { "kid" => KID })
+                "exp" => now - 7200, "iat" => now - 7500, "nbf" => now - 7500, "tenant_id" => "test-tenant" }
+    expired_token = TestHelpers.build_pq_jwt(@pq_key, payload: payload, header_overrides: { "kid" => KID })
     env = { "HTTP_AUTHORIZATION" => "Bearer #{expired_token}" }
 
     state = @auth.authenticate_env(env)

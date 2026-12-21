@@ -20,6 +20,7 @@ module Xid
         jwks_cache: @jwks_cache,
         issuer:     configuration.issuer,
         audience:   configuration.audience,
+        tenant_id:  configuration.tenant_id,
         leeway:     configuration.leeway
       )
       @request_authenticator = RequestAuthenticator.new(
