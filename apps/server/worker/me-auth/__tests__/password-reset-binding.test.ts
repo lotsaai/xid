@@ -255,7 +255,13 @@ describe('reset link email row binding', () => {
         session = await readSessionById(c, 'sess-old')
         return c.json({})
       })
-      await app.request('/', { headers: { cookie: '__Host-xid.rt.sess-old=rt-old' } }, env)
+      const res = await app.request(
+        '/',
+        { headers: { cookie: '__Host-xid.rt.sess-old=rt-old' } },
+        env,
+      )
+      // A thrown read would also leave session null; require the read itself to succeed.
+      expect(res.status).toBe(200)
       return session
     }
     const { db, context } = await issue()
