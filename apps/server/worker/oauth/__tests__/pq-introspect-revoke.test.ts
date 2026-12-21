@@ -214,6 +214,20 @@ async function sign(
   return `${encoded}.${p}.${Buffer.from(signature).toString('base64url')}`
 }
 
+// Signs a raw payload text, to carry JSON numbers such as 1e999 that parse to a non-finite value.
+async function signPayloadText(key: PqSigningKeyMaterial, payloadText: string): Promise<string> {
+  const loaded = await loadMlDsaSigningKey(key.encryptedPrivateKey, kekRaw.slice())
+  if (!loaded.ok) throw new Error('test runtime must support ML-DSA-65')
+  const h = Buffer.from(JSON.stringify({ alg: 'ML-DSA-65', kid: key.kid, typ: 'at+jwt' }))
+  const signingInput = `${h.toString('base64url')}.${Buffer.from(payloadText).toString('base64url')}`
+  const signature = await crypto.subtle.sign(
+    { name: 'ML-DSA-65' },
+    loaded.value,
+    new TextEncoder().encode(signingInput),
+  )
+  return `${signingInput}.${Buffer.from(signature).toString('base64url')}`
+}
+
 describe('ML-DSA-65 access token introspection and revocation', () => {
   it('introspects active, owner revokes, then inactive; repeating the revoke changes nothing', async () => {
     db = await seed()
@@ -346,6 +360,18 @@ describe('ML-DSA-65 access token introspection and revocation', () => {
       ['future iat', await sign(PQ_A, { ...claims, iat: (claims.iat ?? 0) + 3600 })],
       ['expired', await sign(PQ_A, { ...claims, exp: Math.floor(NOW / 1000) - 120 })],
       ['missing jti', await sign(PQ_A, { ...claims, jti: '' })],
+      ...(await Promise.all(
+        (['exp', 'iat', 'nbf'] as const).map(async (name): Promise<[string, string]> => [
+          `non-finite ${name}`,
+          await signPayloadText(
+            PQ_A,
+            JSON.stringify({ ...claims, [name]: 0 }).replace(
+              `"${name}":0`,
+              `"${name}":${name === 'exp' ? '' : '-'}1e999`,
+            ),
+          ),
+        ]),
+      )),
     ]
 
     await expect(introspect(both, await sign(PQ_A, claims))).resolves.toMatchObject({

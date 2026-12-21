@@ -82,10 +82,14 @@ async function signatureValid(material: PqSigningKeyMaterial, segments: Segments
   }
 }
 
+function finite(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
 function claimsValid(ctx: TenantContext, claims: Record<string, unknown>, now: number): boolean {
   const { exp, iat, nbf } = claims
   if (claims.iss !== ctx.issuer || claims.tenant_id !== ctx.tenantId) return false
-  if (typeof exp !== 'number' || typeof iat !== 'number' || typeof nbf !== 'number') return false
+  if (!finite(exp) || !finite(iat) || !finite(nbf)) return false
   if (now > exp + ACCESS_TOKEN_CLOCK_TOLERANCE_SEC) return false
   if (now + ACCESS_TOKEN_CLOCK_TOLERANCE_SEC < nbf) return false
   if (now + ACCESS_TOKEN_CLOCK_TOLERANCE_SEC < iat) return false
