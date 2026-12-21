@@ -850,6 +850,14 @@ conditional UPDATE is a natural CAS):
   unchanged; a signed `x5t#S256` that is not the canonical 43-character base64url of 32 bytes (for
   example the hex text) is a binding this issuer never writes and reads `active: false`. DPoP
   `cnf.jkt` is unaffected.
+- **`/userinfo` enforces the certificate binding**: an access token whose signed `cnf` carries
+  `x5t#S256` is accepted at `/userinfo` only when the request presents a client certificate that
+  Cloudflare reports as verified (`certVerified: SUCCESS`) and whose `certFingerprintSHA256`, encoded
+  as above, equals the signed value exactly. A missing or unverified certificate, a different
+  certificate, a fingerprint that is not exactly 32 bytes of hex, or a signed value other than that
+  canonical encoding answers 401 `invalid_token` with the generic verification-failure description
+  and no claims. The check runs after the signature, `typ`, tenant, audience and revocation checks.
+  DPoP `cnf.jkt` and unbound Bearer tokens are unchanged.
 - **Offline verification is not revocation**: a resource server that verifies an access token
   offline against JWKS (classical or ML-DSA-65, including the independent PQ verifier) never sees
   `access_token_revocations`. A revoked token keeps verifying offline until its `exp`; only
