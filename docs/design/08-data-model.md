@@ -1416,6 +1416,15 @@ publishes every unexpired public key with `status IN (active,next,retiring)` (mu
 so rotation never interrupts verification, see the signing-keys rule); `ML-DSA-65` rows are emitted
 as RFC 9964 `AKP` keys and never enter the classical signer set.
 
+Migration `0033_pq_signing_keys.sql` narrows the classical `next` index by dropping and recreating it
+under the same name; older code never writes `ML-DSA-65` rows, so it sees the same constraint. The
+migration compatibility gate (`apps/server/scripts/assert-migration-compatibility.mjs`) accepts that
+`DROP INDEX` only inside that file and only as the exact ordered block it ships: the drop, then
+`instance_signing_keys_instance_pq_next_unq`, `instance_signing_keys_instance_pq_active_unq` and the
+narrowed `instance_signing_keys_instance_next_unq`, each a `CREATE UNIQUE INDEX` with exactly those
+columns and predicates. A bare drop, a replacement with a different name, column, predicate or
+uniqueness, a partial block, a reordered block, or the drop in another file fails the gate.
+
 ### 16.5 directories (SCIM directory connections, see chapter 04 sections 6 and 10.2)
 
 | Field                   | Type          | Constraints                                        | Default       | Notes                                                                                                                                                |
