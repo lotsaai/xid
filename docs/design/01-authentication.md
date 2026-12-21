@@ -369,6 +369,16 @@ detail goes to the audit log):
   otherwise the request fails with `unauthorized`, records no session activation and issues no
   step-up. A credential cutoff that set the session to `revoked` after it was read therefore wins
   even when its SessionDO revoke-all failed, because a revoked row never matches.
+- Enrolling a factor (passkey registration, or activating a pending TOTP factor) re-checks the
+  authorizing session inside the D1 write itself, not only when the request was authenticated. The
+  passkey insert and the TOTP `pending` -> `active` update each carry one condition on the session
+  row: same Tenant, user and session id, the exact status it was read with (`active`, or
+  `pending_mfa_setup` for mandatory setup), and `expires_at` still in the future. The TOTP update
+  also requires the factor to be the user's own `totp` factor still in `pending`. The write must
+  change exactly one row before the request reports success, activates the session, or issues
+  step-up; otherwise it fails with `unauthorized` and leaves no credential behind. A credential
+  cutoff that revoked the session after it was read therefore also prevents the new factor from
+  landing. Credentials enrolled before the cutoff are unaffected.
 - Setting a new password (reset, first password, or change) applies one gate in order: length
   12-128 (`validation_failed`), HIBP (`password_breached`), recent history (`password_reused`).
   Every failure carries `meta.paramName` for the password field.
