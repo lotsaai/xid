@@ -840,6 +840,14 @@ conditional UPDATE is a natural CAS):
   `token_type: Bearer` with that `cnf`. A token without `cnf` is unbound `Bearer`. A token whose
   `cnf` is not an object holding exactly one of those members as a non-empty string is
   `active: false`, so a binding the issuer did not write is never reported as an unbound token.
+- **mTLS confirmation encoding**: Cloudflare reports the verified client certificate as
+  `certFingerprintSHA256`, the SHA-256 digest in hex. Client authentication and the
+  `tls_client_auth_cert_thumbprints` allowlist keep comparing that lowercase hex form. Only the
+  signed access token's `cnf["x5t#S256"]`, on both the ES256 and ML-DSA-65 lanes, carries the RFC 8705
+  3.1 value: base64url without padding of the 32 digest bytes, decoded from the hex and never hashed
+  again. A fingerprint that is not exactly 32 bytes of hex (colons allowed) fails `/token` with
+  `server_error` and no token, never an unbound token. `/introspect` echoes that signed value
+  unchanged. DPoP `cnf.jkt` is unaffected.
 - **Offline verification is not revocation**: a resource server that verifies an access token
   offline against JWKS (classical or ML-DSA-65, including the independent PQ verifier) never sees
   `access_token_revocations`. A revoked token keeps verifying offline until its `exp`; only
