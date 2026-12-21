@@ -136,6 +136,29 @@ describe('reset link email row binding', () => {
     expect(d1.database.prepare(`SELECT COUNT(*) AS n FROM password_reset_tokens`).get()?.n).toBe(0)
   })
 
+  it('verified_primary refuses an unverified primary and a verified non-primary', async () => {
+    const db = createTenantDb(env.DB, TENANT)
+    const issueFor = (email: string) =>
+      issuePasswordResetToken({
+        env,
+        tenant: TENANT,
+        db,
+        userId: 'user-1',
+        email,
+        recipient: 'verified_primary',
+      })
+
+    await expect(issueFor('user@example.com')).rejects.toMatchObject({ code: 'invalid_request' })
+    demoteUnverifiedPrimary(d1)
+    d1.database.prepare(`UPDATE users SET primary_email_id = 'email-1' WHERE id = 'user-1'`).run()
+    await expect(issueFor('new@example.com')).rejects.toMatchObject({ code: 'invalid_request' })
+    expect(d1.database.prepare(`SELECT COUNT(*) AS n FROM password_reset_tokens`).get()?.n).toBe(0)
+
+    // The default rule still serves both: first-password setup and verified non-primary recovery.
+    await expect(issue('user@example.com')).resolves.toMatchObject({ token: expect.any(String) })
+    await expect(issue('new@example.com')).resolves.toMatchObject({ token: expect.any(String) })
+  })
+
   it('rejects an old link after the email is removed and the same address re-enrolled', async () => {
     const { db, context } = await issue()
     reEnroll(d1)

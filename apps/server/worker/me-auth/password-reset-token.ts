@@ -29,6 +29,9 @@ type IssueResetTokenInput = {
   userId: string
   flow?: ResetFlow | null
   email: string
+  // 'verified_primary' narrows eligibility to the authoritative primary_email_id row, verified on
+  // both fields; the account portal setup-link sender uses it. Default: the general rule below.
+  recipient?: 'verified_primary'
 }
 
 // The recipient row vanished or moved to another user after the caller looked it up.
@@ -43,15 +46,14 @@ async function resetTokenContext(
 ): Promise<Partial<ResetTokenContext> | null> {
   const email = input.email.trim().toLowerCase()
   const { users, userEmails } = schema
+  const verified = and(eq(userEmails.verified, true), eq(userEmails.verificationStatus, 'verified'))
+  const primary = sql`${userEmails.id} IN (SELECT ${users.primaryEmailId} FROM ${users}
+    WHERE ${users.tenantId} = ${input.tenant.tenantId} AND ${users.id} = ${input.userId})`
   const row = await input.db.userEmails.findOne(
     and(
       eq(userEmails.userId, input.userId),
       eq(userEmails.email, email),
-      or(
-        and(eq(userEmails.verified, true), eq(userEmails.verificationStatus, 'verified')),
-        sql`${userEmails.id} IN (SELECT ${users.primaryEmailId} FROM ${users}
-              WHERE ${users.tenantId} = ${input.tenant.tenantId} AND ${users.id} = ${input.userId})`,
-      ),
+      input.recipient === 'verified_primary' ? and(primary, verified) : or(verified, primary),
     ),
   )
   if (!row || row.userId !== input.userId) return null
