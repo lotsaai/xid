@@ -19,7 +19,7 @@ import { authenticateClient } from './lib/client-auth'
 import {
   ACCESS_TOKEN_CLOCK_TOLERANCE_SEC,
   isMlDsaAccessToken,
-  verifyMlDsaAccessToken,
+  verifyMlDsaAccessJwt,
 } from './lib/pq-access-token-verify'
 import {
   BASIC_AUTH_CHALLENGE,
@@ -125,7 +125,7 @@ async function revokeAccessToken(
   clientId: string,
 ): Promise<void> {
   const payload = isMlDsaAccessToken(token)
-    ? await verifyMlDsaAccessToken(ctx, token)
+    ? await verifyMlDsaAccessJwt(ctx, token)
     : await verifyClassicalAccessToken(ctx, token)
   if (!payload) return
   if (payload.client_id !== clientId) return

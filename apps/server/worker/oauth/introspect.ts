@@ -19,7 +19,7 @@ import { authenticateClient } from './lib/client-auth'
 import {
   ACCESS_TOKEN_CLOCK_TOLERANCE_SEC,
   isMlDsaAccessToken,
-  verifyMlDsaAccessToken,
+  verifyMlDsaAccessJwt,
 } from './lib/pq-access-token-verify'
 import { BASIC_AUTH_CHALLENGE, oauthError, oauthInvalidRequest, tokenJson } from '../oidc/shared'
 
@@ -143,7 +143,7 @@ async function introspectAccessToken(
   let payload: (JwtClaims & { jti: string }) | null
   try {
     payload = isMlDsaAccessToken(token)
-      ? await verifyMlDsaAccessToken(ctx, token)
+      ? await verifyMlDsaAccessJwt(ctx, token)
       : await verifyClassicalAccessToken(ctx, token)
   } catch (cause) {
     throw new AppError('server_error', { cause })

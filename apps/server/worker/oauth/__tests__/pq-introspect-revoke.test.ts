@@ -1,5 +1,6 @@
-// Online status of ML-DSA-65 client_credentials access tokens on a migrated SQLite D1: a token the
-// local /token route issues introspects active, its owner revokes it, and it then reads inactive.
+// Online status of ML-DSA-65 access tokens on a migrated SQLite D1: a client_credentials token the
+// local /token route issues introspects active, its owner revokes it, and it then reads inactive;
+// a user token is accepted the same way.
 // The header only selects the lane; only an active or retiring PQ key verifies, the signed claims
 // must hold, and a verifier or denylist failure is server_error, never a revocation or an inactive
 // status that did not happen.
@@ -318,6 +319,21 @@ describe('ML-DSA-65 access token introspection and revocation', () => {
     await expect(introspect(unset, token)).resolves.toEqual({ active: false })
   })
 
+  it('introspects and revokes a user token whose sub is not the client', async () => {
+    db = await seed()
+    const claims = { ...claimsOf(await issue()), sub: 'u_1', jti: 'jti_user' }
+    const token = await sign(PQ_A, claims)
+
+    await expect(introspect(ACTIVE_A, token)).resolves.toMatchObject({
+      active: true,
+      sub: 'u_1',
+      client_id: 'cli_pq',
+    })
+    expect((await revoke(ACTIVE_A, token)).status).toBe(200)
+    expect(revocations()).toMatchObject([{ jti: 'jti_user', client_id: 'cli_pq', subject: 'u_1' }])
+    await expect(introspect(ACTIVE_A, token)).resolves.toEqual({ active: false })
+  })
+
   it('verifies through rotation while retiring and stops once the key is retired', async () => {
     db = await seed()
     const old = await issue()
@@ -366,7 +382,7 @@ describe('ML-DSA-65 access token introspection and revocation', () => {
       ['wrong issuer', await sign(PQ_A, { ...claims, iss: 'https://evil.example' })],
       ['missing tenant_id', await sign(PQ_A, noTenant)],
       ['foreign tenant_id', await sign(PQ_A, { ...claims, tenant_id: 't_2' })],
-      ['sub is not the client', await sign(PQ_A, { ...claims, sub: 'u_1' })],
+      ['empty sub', await sign(PQ_A, { ...claims, sub: '' })],
       ['missing nbf', await sign(PQ_A, noNbf)],
       ['future iat', await sign(PQ_A, { ...claims, iat: (claims.iat ?? 0) + 3600 })],
       ['expired', await sign(PQ_A, { ...claims, exp: Math.floor(NOW / 1000) - 120 })],

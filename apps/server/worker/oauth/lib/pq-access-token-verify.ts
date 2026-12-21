@@ -1,9 +1,8 @@
-// Online verification of ML-DSA-65 access tokens: machine tokens for /introspect and /revoke, any
-// XID access token for /userinfo.
+// Online verification of ML-DSA-65 access tokens (human and machine) for /introspect, /revoke and
+// /userinfo.
 // The protected header only selects the lane; trust comes from the TenantContext PQ public key that
 // is exactly active or retiring, native Web Crypto, and the signed claims. No network keys, no
-// private keys, no fallback to the classical lane. Issuance opt-ins are not consulted, so pausing
-// issuance never stops online status checks of tokens already issued.
+// private keys, no fallback to the classical lane. Signing settings are not consulted.
 
 import {
   base64UrlDecode,
@@ -122,14 +121,4 @@ export async function verifyMlDsaAccessJwt(
   if (!(await signatureValid(material, segments))) return null
   if (!claimsValid(ctx, segments.payload, now)) return null
   return segments.payload as VerifiedAccessClaims
-}
-
-// Machine (client_credentials) tokens only: sub must equal client_id.
-export async function verifyMlDsaAccessToken(
-  ctx: TenantContext,
-  token: string,
-  now: number = Math.floor(Date.now() / 1000),
-): Promise<VerifiedAccessClaims | null> {
-  const claims = await verifyMlDsaAccessJwt(ctx, token, now)
-  return claims && claims.sub === claims.client_id ? claims : null
 }
