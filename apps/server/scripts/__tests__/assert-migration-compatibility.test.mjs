@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import {
   assertMigrationCompatibility,
@@ -313,20 +315,63 @@ END;`,
     ).toThrow('migration compatibility requires approved additive DDL only')
   })
 
-  it('accepts dropping only the classical signing key next index that 0033 recreates', () => {
-    const exact = 'DROP INDEX IF EXISTS `instance_signing_keys_instance_next_unq`;'
+  it('accepts the 0033 index drop only as its exact ordered replacement block', () => {
+    const drop = 'DROP INDEX IF EXISTS `instance_signing_keys_instance_next_unq`;'
+    const index = (name, status, op) =>
+      `CREATE UNIQUE INDEX \`${name}\` ON \`instance_signing_keys\` (\`instance_id\`) WHERE "instance_signing_keys"."status" = '${status}' AND "instance_signing_keys"."alg" ${op} 'ML-DSA-65';`
+    const pqNext = index('instance_signing_keys_instance_pq_next_unq', 'next', '=')
+    const pqActive = index('instance_signing_keys_instance_pq_active_unq', 'active', '=')
+    const classicalNext = index('instance_signing_keys_instance_next_unq', 'next', '<>')
+    const addColumn = 'ALTER TABLE `applications` ADD `access_token_signing_alg` text;'
+    const file = '0033_pq_signing_keys.sql'
+    const accepts = (sql, name = file) =>
+      expect(() => assertMigrationCompatibility(migrationSet(name, sql))).not.toThrow()
+    const rejects = (sql, name = file) =>
+      expect(() => assertMigrationCompatibility(migrationSet(name, sql)), sql).toThrow(
+        'migration compatibility requires approved additive DDL only',
+      )
 
-    expect(() =>
-      assertMigrationCompatibility(migrationSet('0033_pq_signing_keys.sql', exact)),
-    ).not.toThrow()
-    for (const statement of [
+    accepts([drop, pqNext, pqActive, classicalNext, addColumn].join('--> statement-breakpoint\n'))
+    accepts(['-- lane split', drop, `  ${pqNext}`, pqActive, classicalNext].join('\n'))
+    accepts(
+      readFileSync(
+        fileURLToPath(new URL(`../../../../packages/db/drizzle/${file}`, import.meta.url)),
+        'utf8',
+      ),
+    )
+    for (const sql of [
+      drop,
       'DROP INDEX `instance_signing_keys_instance_next_unq`;',
       'DROP INDEX IF EXISTS `instance_signing_keys_instance_kid_unq`;',
+      [drop, pqNext, pqActive].join('\n'),
+      [drop, pqNext, classicalNext].join('\n'),
+      [drop, classicalNext].join('\n'),
+      [drop, pqActive, pqNext, classicalNext].join('\n'),
+      [drop, pqNext, pqActive, addColumn, classicalNext].join('\n'),
+      [pqNext, pqActive, classicalNext, drop].join('\n'),
+      [drop, pqNext, pqActive, classicalNext.replace('<>', '=')].join('\n'),
+      [drop, pqNext, pqActive, classicalNext.replace("'next'", "'active'")].join('\n'),
+      [drop, pqNext, pqActive, classicalNext.replace('CREATE UNIQUE INDEX', 'CREATE INDEX')].join(
+        '\n',
+      ),
+      [drop, pqNext, pqActive, classicalNext.replace('(`instance_id`)', '(`kid`)')].join('\n'),
+      [
+        drop,
+        pqNext,
+        pqActive,
+        classicalNext.replace(' AND "instance_signing_keys"."alg" <> \'ML-DSA-65\'', ''),
+      ].join('\n'),
+      [
+        drop,
+        pqNext,
+        pqActive,
+        classicalNext.replace('instance_next_unq', 'instance_next_v2_unq'),
+      ].join('\n'),
+      [drop, pqNext, pqActive, classicalNext, drop, classicalNext].join('\n'),
     ]) {
-      expect(() =>
-        assertMigrationCompatibility(migrationSet('0033_pq_signing_keys.sql', statement)),
-      ).toThrow('migration compatibility requires approved additive DDL only')
+      rejects(sql)
     }
+    rejects([drop, pqNext, pqActive, classicalNext].join('\n'), '0034_pq_signing_keys.sql')
   })
 
   it('accepts only the exact cleanup of never-applied preset idpId values', () => {
