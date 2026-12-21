@@ -270,8 +270,9 @@ are not production routes, ordinary entry points, compatibility redirects, or de
 semantics. The apex-domain entry point MUST NOT be hard-coded to `admin`, `app`, or `default`; it
 MUST go through the instance login resolver.
 
-The instance, root Organization and quota, signing key, initial manager User and Email, owner
-Membership, and `instance_manager` assignment MUST be created by one D1 batch transaction. A failed
+The instance, root Organization and quota, ML-DSA-65 signing key, initial manager User and Email,
+owner Membership, and `instance_manager` assignment MUST be created by one D1 batch transaction.
+Bootstrap provisions no classical signing key (chapter 10). A failed
 statement leaves no bootstrap resource rows and keeps the complete request retryable.
 
 Note: under multi-tenancy the RPID MUST be the specific tenant subdomain and MUST NOT be set to the

@@ -212,8 +212,9 @@ instance login resolver 负责在根域入口下选择目标 org / tenant:
 
 默认 bootstrap 只创建 default organization,不是 `admin org + app org` 双默认模型。`default.xid.dev` 可作为 default organization 的 org-scoped UI、branding 或 RPID entry,但不是独立 issuer。`admin.xid.dev` 与 `app.xid.dev` 不作为生产 route、普通 entry、兼容 redirect 或默认产品语义。根域入口不得硬编码为 `admin`、`app` 或 `default`,必须通过 instance login resolver。
 
-instance、root Organization 与 quota、signing key、初始 manager User 与 Email、owner Membership
-以及 `instance_manager` assignment 必须由一个 D1 batch transaction 创建。任一 statement 失败
+instance、root Organization 与 quota、ML-DSA-65 signing key、初始 manager User 与 Email、owner
+Membership 以及 `instance_manager` assignment 必须由一个 D1 batch transaction 创建。
+Bootstrap 不创建任何 classical signing key(见第 10 章)。任一 statement 失败
 都不会留下 bootstrap resource row,完整请求可以安全重试。
 
 注意:多租户下 RPID 必须用具体租户子域,不能设父域,否则 A 租户用户在 B 租户登录页会看到自己的 passkey,违反隔离与隐私。
