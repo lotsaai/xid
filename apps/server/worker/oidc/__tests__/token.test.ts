@@ -1,7 +1,7 @@
 // /token 端点测试:authorization_code(+PKCE)happy path 签发 access+id_token;
 // PKCE 不匹配 / 未知 client / 缺 grant_type / Content-Type 错 拒绝。client_secret_post 认证。
 // /token 用真实 ML-DSA-65 签名密钥(loadPqSigner 解密)签发,用原生 ML-DSA-65 公钥验签;
-// token_exchange 的 subject/actor token 仍由 ES256 测试密钥签出。
+// token_exchange 的 subject/actor token 也由同一 ML-DSA-65 测试密钥签出。
 
 import { describe, it, expect, vi } from 'vitest'
 import {
@@ -10,15 +10,14 @@ import {
   generateCodeVerifier,
   generateRefreshToken,
   hashRefreshToken,
-  signAccessTokenClaims,
-  signClaims,
   buildIdTokenClaims,
 } from '@xid-kit/protocol'
-import { loadSigningKey, sha256Hex } from '@xid-kit/crypto'
+import { sha256Hex } from '@xid-kit/crypto'
 import type { TenantContext } from '@xid-kit/types'
 import { registerTokenRoutes } from '../token'
 import {
   buildTestTenant,
+  signPqTestJwt,
   makeApp,
   makeEnv,
   makeFakeD1,
@@ -105,20 +104,11 @@ function activeUserRow(overrides: Record<string, unknown> = {}): Record<string, 
   }
 }
 
-function decodeKek(b64: string): Uint8Array {
-  const bin = atob(b64)
-  const out = new Uint8Array(bin.length)
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
-  return out
-}
-
 async function mintSubjectAccessToken(
   ctx: TenantContext,
   kekB64: string,
   scope = 'openid profile',
 ): Promise<string> {
-  const material = ctx.signingKeys.keys[0]!
-  const key = await loadSigningKey(material.encryptedPrivateKey, decodeKek(kekB64))
   const claims = buildAccessTokenClaims({
     ctx,
     subject: { userId: USER_ID },
@@ -128,12 +118,10 @@ async function mintSubjectAccessToken(
     now: Math.floor(Date.now() / 1000),
     ttlSec: 3600,
   })
-  return signAccessTokenClaims(ctx, key, claims)
+  return signPqTestJwt(ctx, kekB64, claims)
 }
 
 async function mintSubjectIdToken(ctx: TenantContext, kekB64: string): Promise<string> {
-  const material = ctx.signingKeys.keys[0]!
-  const key = await loadSigningKey(material.encryptedPrivateKey, decodeKek(kekB64))
   const claims = buildIdTokenClaims({
     ctx,
     subject: { userId: USER_ID },
@@ -143,7 +131,7 @@ async function mintSubjectIdToken(ctx: TenantContext, kekB64: string): Promise<s
     now: Math.floor(Date.now() / 1000),
     ttlSec: 3600,
   })
-  return signClaims(ctx, key, claims)
+  return signPqTestJwt(ctx, kekB64, claims, 'JWT')
 }
 
 async function postForm(
