@@ -9,6 +9,7 @@ import { and, eq, isNull } from 'drizzle-orm'
 import type { Context, Hono } from 'hono'
 import type { XidHonoEnv } from '../lib/types'
 import { verifyResourceDpop } from './dpop'
+import { mtlsCertThumbprint, readTlsClientAuth, x5tS256FromThumbprint } from './mtls'
 import {
   applyPublicClientCors,
   buildVerifyKeySet,
@@ -167,6 +168,16 @@ async function checkDpopBinding(
   return null
 }
 
+// RFC 8705 3: a cnf x5t#S256 token needs the verified client certificate whose digest it signed.
+// The computed value is always canonical, so a malformed signed value never matches.
+function mtlsBindingHolds(c: Context<XidHonoEnv>, cnf: unknown): boolean {
+  if (typeof cnf !== 'object' || cnf === null || !Object.hasOwn(cnf, 'x5t#S256')) return true
+  const tls = readTlsClientAuth(c)
+  if (!tls) return false
+  const presented = x5tS256FromThumbprint(mtlsCertThumbprint(tls))
+  return presented !== null && presented === (cnf as Record<string, unknown>)['x5t#S256']
+}
+
 async function handleUserinfo(c: Context<XidHonoEnv>): Promise<Response> {
   const ctx = c.get('tenant')
   const bearer = extractBearer(c.req.header('authorization'))
@@ -224,6 +235,9 @@ async function handleUserinfo(c: Context<XidHonoEnv>): Promise<Response> {
     cnf: payload['cnf'] as { jkt?: string } | undefined,
   })
   if (dpopErr) return withCors(dpopErr)
+  if (!mtlsBindingHolds(c, payload['cnf'])) {
+    return withCors(unauthorized(c, bearer.scheme, 'access token verification failed'))
+  }
 
   const sub = payload.sub
   const scope = typeof payload['scope'] === 'string' ? payload['scope'] : ''
