@@ -359,7 +359,14 @@ describe('applications 项目归属与项目管理者授权', () => {
       application_type: 'native',
       frontchannel_logout_uri: 'https://driver.northwind.com/logout',
       first_party: true,
+      id_token_signed_alg: 'ML-DSA-65',
     })
+    // The migrated column still declares DEFAULT 'ES256'; the create path must not reach it.
+    expect(
+      d1.database
+        .prepare(`SELECT id_token_signed_alg AS alg FROM applications WHERE name = 'Driver App'`)
+        .all(),
+    ).toEqual([{ alg: 'ML-DSA-65' }])
   })
 
   it('项目管理者不能把应用移到自己不管理的项目', async () => {

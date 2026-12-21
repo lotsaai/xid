@@ -48,6 +48,7 @@ describe('POST /register', () => {
     expect(typeof body['client_secret']).toBe('string')
     expect(typeof body['registration_access_token']).toBe('string')
     expect(body['token_endpoint_auth_method']).toBe('client_secret_basic')
+    expect(body['id_token_signed_response_alg']).toBe('ML-DSA-65')
   })
 
   it('接受可兑现的 OIDC client metadata 并回显', async () => {
@@ -56,7 +57,7 @@ describe('POST /register', () => {
       redirect_uris: ['https://example.com/cb'],
       post_logout_redirect_uris: ['https://example.com/logout'],
       backchannel_logout_uri: 'https://example.com/backchannel-logout',
-      id_token_signed_response_alg: 'ES256',
+      id_token_signed_response_alg: 'ML-DSA-65',
       subject_type: 'public',
     })
     expect(res.status).toBe(201)
@@ -64,7 +65,7 @@ describe('POST /register', () => {
     expect(body['post_logout_redirect_uris']).toEqual(['https://example.com/logout'])
     expect(body['backchannel_logout_uri']).toBe('https://example.com/backchannel-logout')
     expect(body['backchannel_logout_session_required']).toBe(false)
-    expect(body['id_token_signed_response_alg']).toBe('ES256')
+    expect(body['id_token_signed_response_alg']).toBe('ML-DSA-65')
     expect(body['subject_type']).toBe('public')
   })
 
@@ -351,6 +352,7 @@ describe('POST /register', () => {
   it('拒绝不可兑现的 OIDC client metadata(invalid_client_metadata)', async () => {
     const { app, env } = makeEmptyApp()
     for (const body of [
+      { redirect_uris: [], id_token_signed_response_alg: 'ES256' },
       { redirect_uris: [], id_token_signed_response_alg: 'RS256' },
       { redirect_uris: [], subject_type: 'pairwise' },
       { redirect_uris: [], sector_identifier_uri: 'https://example.com/sector.json' },
@@ -555,14 +557,14 @@ describe('PATCH /register/:clientId', () => {
           post_logout_redirect_uris: ['https://example.com/logout'],
           backchannel_logout_uri: 'https://example.com/backchannel-logout',
           backchannel_logout_session_required: true,
-          id_token_signed_response_alg: 'ES256',
+          id_token_signed_response_alg: 'ML-DSA-65',
         }),
       },
       env,
     )
     expect(res.status).toBe(200)
     const body = await res.json<Record<string, unknown>>()
-    expect(body['id_token_signed_response_alg']).toBe('ES256')
+    expect(body['id_token_signed_response_alg']).toBe('ML-DSA-65')
     expect(body['backchannel_logout_uri']).toBe('https://example.com/backchannel-logout')
     expect(body['backchannel_logout_session_required']).toBe(true)
 

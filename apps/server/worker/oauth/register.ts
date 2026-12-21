@@ -7,7 +7,7 @@ import { sha256Hex, base64UrlEncode } from '@xid-kit/crypto'
 import { createTenantDb, schema } from '@xid-kit/db'
 import { normalizePublicJwks, STANDARD_OIDC_SCOPES } from '@xid-kit/protocol'
 import type { NormalizedPublicJwks } from '@xid-kit/protocol'
-import { TOKEN_POLICY_BOUNDS } from '@xid-kit/types'
+import { PQ_SIGNING_ALG, TOKEN_POLICY_BOUNDS } from '@xid-kit/types'
 import type { Result } from '@xid-kit/types'
 import type { Context } from 'hono'
 import type { XidHonoEnv } from '../lib/types'
@@ -228,7 +228,7 @@ function validatePublicRefreshPolicy(input: {
 function validateOidcMetadata(body: Partial<RegistrationRequest>): DcrError | null {
   if (
     body.id_token_signed_response_alg !== undefined &&
-    body.id_token_signed_response_alg !== 'ES256'
+    body.id_token_signed_response_alg !== PQ_SIGNING_ALG
   ) {
     return metaErr(`unsupported id_token_signed_response_alg: ${body.id_token_signed_response_alg}`)
   }
@@ -420,7 +420,8 @@ function buildInsert(opts: {
     accessTokenFormat: 'jwt',
     // 未提供时存 NULL = 继承租户 token 策略;不能回落内置默认,否则 policy 层永远轮不到。
     accessTokenTtlSec: opts.accessTokenTtlSec,
-    idTokenSignedAlg: body.id_token_signed_response_alg ?? 'ES256',
+    // Explicit: the released DDL default is 'ES256' (design chapter 10).
+    idTokenSignedAlg: PQ_SIGNING_ALG,
     firstParty: false,
     requireOrgContext: false,
     customClaimsConfig: buildCustomClaimsConfig(body),

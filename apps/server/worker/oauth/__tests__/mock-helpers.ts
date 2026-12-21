@@ -168,7 +168,7 @@ function applyAppUpdate(row: AppRow, sql: string, params: unknown[]): void {
     if (setClause.includes('backchannel_logout_uri') && value.startsWith('https://')) {
       row.backchannel_logout_uri = value
     }
-    if (setClause.includes('id_token_signed_alg') && value === 'ES256') {
+    if (setClause.includes('id_token_signed_alg') && value === 'ML-DSA-65') {
       row.id_token_signed_alg = value
     }
     if (setClause.includes('allowed_response_types') && value.startsWith('[')) {
