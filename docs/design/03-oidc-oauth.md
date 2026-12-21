@@ -800,7 +800,12 @@ conditional UPDATE is a natural CAS):
   millisecond of second `exp + 60`. The hourly cleanup therefore deletes a row only once
   `now >= expires_at + 61000` (the 60-second tolerance plus that whole last accepted second), so a
   revoked token never reads as active again while any lane would still accept it. Retention never
-  changes which tokens verify. Concurrent `/revoke` calls for the same token by its owner write
+  changes which tokens verify. Every bulk revocation that copies rows from `access_token_issuances`
+  (family and code replay, credential change, application authorization revocation, privacy
+  erasure, SCIM deprovisioning) selects with the same acceptance window, `expires_at > now - 61000`,
+  so a token past `exp` but still accepted within the tolerance is revoked too. Nothing deletes an
+  `access_token_issuances` row by time; only privacy erasure deletes them, in the batch that first
+  copies them into the denylist. Concurrent `/revoke` calls for the same token by its owner write
   with `ON CONFLICT (tenant_id, jti) DO NOTHING`: one row is stored and every caller gets the same
   `200`; any other storage failure is still `server_error`.
 - **ML-DSA-65 access tokens online**: `/introspect` and `/revoke` also accept the optional ML-DSA-65

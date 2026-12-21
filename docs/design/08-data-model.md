@@ -1256,7 +1256,7 @@ signature does not imply the token belongs to the current tenant.
 | jti        | text          | NOT NULL                         | --            | The access token `jti`                                                      |
 | client_id  | text          | NOT NULL                         | --            | The token's owning client; `/revoke` only permits the same client to revoke |
 | subject    | text          | nullable                         | null          | The token `sub`, used only for audit and cleanup targeting                  |
-| expires_at | integer ts_ms | NOT NULL                         | token exp     | The denylist row can be cleaned up once the token expires                   |
+| expires_at | integer ts_ms | NOT NULL                         | token exp     | Cleaned up only once no lane accepts the token (`expires_at + 61000`)       |
 | revoked_at | integer ts_ms | NOT NULL                         | now           | When the revoke was received                                                |
 | created_at | integer ts_ms | NOT NULL                         | See 9.3       |                                                                             |
 
@@ -1266,8 +1266,11 @@ Indexes: `UNIQUE(tenant_id, jti)`, `INDEX(tenant_id, client_id)`, `INDEX(expires
 
 Stores only the metadata of access JWTs that can be revoked in cascade by a replay; the token
 plaintext never enters the database. `authorization_code` and `refresh_family_id` locate the affected
-jti values when a family or a code is revoked, copying the unexpired jti values into the
-access_token_revocations denylist (see 15.4a).
+jti values when a family or a code is revoked, and the subject or client locates them on credential
+change, authorization revocation, erasure or SCIM deprovisioning. Every such revocation copies the
+jti values still in the acceptance window (`expires_at > now - 61000`, the cleanup cutoff of 15.4a)
+into the access_token_revocations denylist (see 15.4a). No time-based cleanup deletes these rows;
+privacy erasure deletes a subject's rows in the batch that first copies them into the denylist.
 
 | Field              | Type          | Constraints                      | Default | Notes                                                              |
 | ------------------ | ------------- | -------------------------------- | ------- | ------------------------------------------------------------------ |
@@ -1278,7 +1281,7 @@ access_token_revocations denylist (see 15.4a).
 | subject            | text          | NOT NULL                         | --      | The token `sub`                                                    |
 | authorization_code | text          | nullable                         | null    | The originating code (for code replay cascading targeting)         |
 | refresh_family_id  | text          | nullable                         | null    | The originating family (for family revocation cascading targeting) |
-| expires_at         | integer ts_ms | NOT NULL                         | --      | The token exp; the row can be cleaned up after expiry              |
+| expires_at         | integer ts_ms | NOT NULL                         | --      | The token exp; no time-based cleanup                               |
 | created_at         | integer ts_ms | NOT NULL                         | See 9.3 |                                                                    |
 
 Indexes: `UNIQUE(tenant_id, jti)`, `INDEX(tenant_id, authorization_code)`,
