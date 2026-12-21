@@ -1,5 +1,6 @@
 // PKCE / deeplink / code 换 token 与 keychain 持久化；私钥不入客户端，S256 走 WebView Web Crypto。
 
+import { verifyXidJwt, XidJwksCache, xidIssuerOrigin } from '@xid-kit/core'
 import { generateBase64UrlRandom, generatePkce } from './pkce'
 import { createMemoryKeychainAdapter } from './keychain'
 import { createSessionStore } from './session-store'
@@ -9,10 +10,12 @@ import type { SessionStore } from './session-store'
 import type { XidTauriClientOptions, SignInOptions, TauriSession, XidTauriClient } from './types'
 
 export function createXidTauriClient(options: XidTauriClientOptions): XidTauriClient {
-  const { issuer, clientId, redirectUri } = options
+  const { clientId, redirectUri } = options
+  const issuer = xidIssuerOrigin(options.issuer)
   const defaultScopes: readonly string[] = options.scopes ?? ['openid', 'profile', 'email']
   const now = options.now ?? (() => Math.floor(Date.now() / 1000))
   const fetcher = options.fetcher ?? globalThis.fetch.bind(globalThis)
+  const jwks = new XidJwksCache({ issuer, fetchFn: fetcher })
 
   let store: SessionStore = createSessionStore(options.keychain ?? createMemoryKeychainAdapter())
 
@@ -79,25 +82,41 @@ export function createXidTauriClient(options: XidTauriClientOptions): XidTauriCl
       now,
     })
 
-    await persistTokenSet(tokenSet)
+    const verified = await verifySessionToken(tokenSet.accessToken)
+    if (!verified)
+      throw new TauriTokenError('XID access token verification failed', 'invalid_token')
+    await persistTokenSet(tokenSet, verified)
   }
 
   async function getSession(): Promise<TauriSession | null> {
-    const accessToken = await getAccessToken()
-    if (!accessToken) return null
-
-    const session = await store.getSession()
-    if (!session) return null
-
-    return {
-      userId: session.userId,
-      organizationId: session.organizationId,
-      accessToken,
-      expiresAt: session.expiresAt,
-    }
+    return loadVerifiedSession()
   }
 
   async function getAccessToken(callOptions: { skipCache?: boolean } = {}): Promise<string | null> {
+    return (await loadVerifiedSession(callOptions.skipCache))?.accessToken ?? null
+  }
+
+  async function verifySessionToken(
+    accessToken: string,
+  ): Promise<{ sub: string; exp: number } | null> {
+    const result = await verifyXidJwt(accessToken, (kid) => jwks.getKeys(undefined, kid), {
+      kind: 'access',
+      issuer,
+      audience: clientId,
+      now: now(),
+    })
+    if (
+      !result.ok ||
+      result.value.cnf !== undefined ||
+      result.value.client_id !== clientId ||
+      (result.value.azp !== undefined && result.value.azp !== clientId)
+    )
+      return null
+    const { sub, exp } = result.value
+    return typeof sub === 'string' && typeof exp === 'number' ? { sub, exp } : null
+  }
+
+  async function loadVerifiedSession(skipCache = false): Promise<TauriSession | null> {
     await store.clearLegacyCredentials()
     const [existing, session] = await Promise.all([store.getAccessToken(), store.getSession()])
     if (!existing || !session) {
@@ -110,9 +129,18 @@ export function createXidTauriClient(options: XidTauriClientOptions): XidTauriCl
       return null
     }
 
-    // 无网络 refresh；skipCache 不会拿到更新 token，直接返回 null。
-    if (callOptions.skipCache) return null
-    return existing
+    if (skipCache) return null
+    const verified = await verifySessionToken(existing)
+    if (!verified || verified.sub !== session.userId || verified.exp <= now()) {
+      await store.clearSession()
+      return null
+    }
+    return {
+      userId: verified.sub,
+      organizationId: null,
+      accessToken: existing,
+      expiresAt: Math.min(session.expiresAt, verified.exp),
+    }
   }
 
   async function signOut(): Promise<void> {
@@ -134,21 +162,22 @@ export function createXidTauriClient(options: XidTauriClientOptions): XidTauriCl
     store = createSessionStore(adapter)
   }
 
-  async function persistTokenSet(tokenSet: {
-    accessToken: string
-    expiresAt: number
-    idToken: string | null
-  }): Promise<void> {
-    const userId = extractSubClaim(tokenSet.accessToken) ?? 'unknown'
-
+  async function persistTokenSet(
+    tokenSet: {
+      accessToken: string
+      expiresAt: number
+    },
+    verified: { sub: string; exp: number },
+  ): Promise<void> {
+    const expiresAt = Math.min(tokenSet.expiresAt, verified.exp)
     await store.clearSession()
     await Promise.all([
       store.setAccessToken(tokenSet.accessToken),
       store.setSession({
-        userId,
+        userId: verified.sub,
         organizationId: null,
-        expiresAt: tokenSet.expiresAt,
-        abandonAt: tokenSet.expiresAt,
+        expiresAt,
+        abandonAt: expiresAt,
       }),
     ])
   }
@@ -169,25 +198,5 @@ function assertAuthorizationCodeOnlyScopes(scopes: readonly string[]): void {
     throw new TypeError(
       '[xid-tauri] offline_access requires DPoP sender binding, which this SDK does not implement',
     )
-  }
-}
-
-// 不校验签名：token 来自本 issuer，仅用于 userId 标注，不作信任决策。
-function extractSubClaim(jwt: string): string | null {
-  const parts = jwt.split('.')
-  if (parts.length !== 3 || !parts[1]) return null
-  try {
-    const padded = parts[1]
-      .replace(/-/g, '+')
-      .replace(/_/g, '/')
-      .padEnd(parts[1].length + ((4 - (parts[1].length % 4)) % 4), '=')
-    const decoded: unknown = JSON.parse(atob(padded))
-    if (typeof decoded === 'object' && decoded !== null) {
-      const payload = decoded as Record<string, unknown>
-      if (typeof payload.sub === 'string') return payload.sub
-    }
-    return null
-  } catch {
-    return null
   }
 }

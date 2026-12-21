@@ -47,7 +47,7 @@ cd xid
 git checkout <commit>
 pnpm install --frozen-lockfile
 pnpm --filter @xid-kit/react-native... build
-for pkg in types crypto protocol react-native; do
+for pkg in types crypto protocol core react-native; do
   pnpm --dir "packages/$pkg" pack --pack-destination /path/to/your-app/vendor/xid
 done
 ```
@@ -60,6 +60,7 @@ Reference every tarball from the application's `package.json`:
     "@xid-kit/types": "file:vendor/xid/xid-kit-types-0.1.0-alpha.0.tgz",
     "@xid-kit/crypto": "file:vendor/xid/xid-kit-crypto-0.1.0-alpha.0.tgz",
     "@xid-kit/protocol": "file:vendor/xid/xid-kit-protocol-0.1.0-alpha.0.tgz",
+    "@xid-kit/core": "file:vendor/xid/xid-kit-core-0.1.0-alpha.0.tgz",
     "@xid-kit/react-native": "file:vendor/xid/xid-kit-react-native-0.1.0-alpha.0.tgz"
   }
 }
@@ -73,7 +74,7 @@ pnpm add react@^19 react-native
 
 See the [SDK distribution guide](../../docs/sdks/distribution.md) for details.
 
-The package does not depend on `@xid-kit/react`, `@xid-kit/core` or `react-dom`.
+The package shares XID JWT verification with `@xid-kit/core`. It does not depend on `@xid-kit/react` or `react-dom` at runtime.
 
 ## Quick start
 

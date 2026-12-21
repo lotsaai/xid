@@ -2,6 +2,16 @@ import { describe, expect, it } from 'vitest'
 
 import { createMemoryKeychainAdapter } from '../keychain'
 import { createXidTauriClient } from '../client'
+import { makeTokenFetcher, TOKEN } from './session-fixture'
+
+function trackFetches(serve: typeof fetch) {
+  let count = 0
+  const fetcher: typeof fetch = async (input, init) => {
+    count++
+    return serve(input, init)
+  }
+  return { fetcher, count: () => count }
+}
 
 const BASE_OPTIONS = {
   issuer: 'https://xid.dev',
@@ -9,18 +19,6 @@ const BASE_OPTIONS = {
   redirectUri: 'myapp://auth/callback',
   keychain: createMemoryKeychainAdapter(),
   now: () => 1_000_000,
-}
-
-function makeTokenFetcher(accessToken = 'at.jwt', expiresIn = 3600) {
-  return async (_input: RequestInfo | URL, _init?: RequestInit): Promise<Response> =>
-    new Response(
-      JSON.stringify({
-        access_token: accessToken,
-        token_type: 'Bearer',
-        expires_in: expiresIn,
-      }),
-      { status: 200 },
-    )
 }
 
 function makeCallbackUrl(code: string, state: string): string {
@@ -47,11 +45,23 @@ describe('createXidTauriClient.getSession', () => {
 
     const session = await client.getSession()
     expect(session).not.toBeNull()
-    expect(session?.accessToken).toBe('at.jwt')
+    expect(session).toMatchObject({ userId: 'tauri_user', accessToken: TOKEN })
   })
 })
 
 describe('createXidTauriClient.getAccessToken', () => {
+  it('does not trust previously stored tokens that fail signature verification', async () => {
+    const keychain = createMemoryKeychainAdapter()
+    const client = createXidTauriClient({ ...BASE_OPTIONS, keychain, fetcher: makeTokenFetcher() })
+    await signInFully(client)
+    const [header, payload, signature] = TOKEN.split('.')
+    await keychain.setItem(
+      'xid.access_token',
+      `${header}.${payload}.${signature?.[0] === 'A' ? 'B' : 'A'}${signature?.slice(1)}`,
+    )
+    expect(await client.getSession()).toBeNull()
+    expect(await keychain.getItem('xid.access_token')).toBeNull()
+  })
   it('returns null when not signed in', async () => {
     const client = createXidTauriClient({ ...BASE_OPTIONS })
 
@@ -68,24 +78,12 @@ describe('createXidTauriClient.getAccessToken', () => {
     await signInFully(client)
     await keychain.setItem('xid.refresh_token', 'rt.legacy')
 
-    await expect(client.getAccessToken()).resolves.toBe('at.jwt')
+    await expect(client.getAccessToken()).resolves.toBe(TOKEN)
     expect(await keychain.getItem('xid.refresh_token')).toBeNull()
   })
 
   it('clears an expired session without making a refresh request', async () => {
-    let fetchCount = 0
-    const fetcher = async (_input: RequestInfo | URL, _init?: RequestInit): Promise<Response> => {
-      fetchCount++
-      return new Response(
-        JSON.stringify({
-          access_token: 'at.expired',
-          token_type: 'Bearer',
-          expires_in: 0,
-          refresh_token: 'rt.unexpected',
-        }),
-        { status: 200 },
-      )
-    }
+    const { fetcher, count } = trackFetches(makeTokenFetcher(TOKEN, 'rt.unexpected', 0))
 
     const keychain = createMemoryKeychainAdapter()
     const client = createXidTauriClient({
@@ -97,8 +95,9 @@ describe('createXidTauriClient.getAccessToken', () => {
 
     await signInFully(client)
 
+    const afterExchange = count()
     expect(await client.getAccessToken()).toBeNull()
-    expect(fetchCount).toBe(1)
+    expect(count()).toBe(afterExchange)
     expect(await keychain.getItem('xid.access_token')).toBeNull()
     expect(await keychain.getItem('xid.refresh_token')).toBeNull()
     expect(await keychain.getItem('xid.session')).toBeNull()
@@ -107,28 +106,18 @@ describe('createXidTauriClient.getAccessToken', () => {
 
 describe('createXidTauriClient.signOut', () => {
   it('clears local credentials without making a revocation request', async () => {
-    let fetchCount = 0
-    const fetcher = async (_input: RequestInfo | URL, _init?: RequestInit): Promise<Response> => {
-      fetchCount++
-      return new Response(
-        JSON.stringify({
-          access_token: 'at.jwt',
-          token_type: 'Bearer',
-          expires_in: 3600,
-        }),
-        { status: 200 },
-      )
-    }
+    const { fetcher, count } = trackFetches(makeTokenFetcher())
     const keychain = createMemoryKeychainAdapter()
     const client = createXidTauriClient({ ...BASE_OPTIONS, keychain, fetcher })
 
     await signInFully(client)
     await keychain.setItem('xid.refresh_token', 'rt.legacy')
+    const afterExchange = count()
     await client.signOut()
 
     expect(await client.getAccessToken()).toBeNull()
     expect(await keychain.getItem('xid.refresh_token')).toBeNull()
-    expect(fetchCount).toBe(1)
+    expect(count()).toBe(afterExchange)
   })
 
   it('returns null from getSession after sign-out', async () => {
@@ -175,7 +164,7 @@ describe('createXidTauriClient.setTokenStorage', () => {
     const client = createXidTauriClient({
       ...BASE_OPTIONS,
       keychain: adapter1,
-      fetcher: makeTokenFetcher('at.old'),
+      fetcher: makeTokenFetcher(),
     })
 
     await signInFully(client)

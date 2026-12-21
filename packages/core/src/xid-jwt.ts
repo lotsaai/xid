@@ -38,6 +38,7 @@ export type XidJwtError =
   | 'issued_in_future'
   | 'issuer_mismatch'
   | 'audience_mismatch'
+  | 'azp_mismatch'
 
 export function isXidRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -115,7 +116,7 @@ function numericDate(value: unknown): value is number {
 }
 
 function claimError(claims: JwtClaims, options: VerifyPolicy): XidJwtError | undefined {
-  const { sub, aud, exp, iat, nbf, sid } = claims
+  const { sub, aud, exp, iat, nbf, sid, client_id, tenant_id, jti, scope, azp } = claims
   const audiences = Array.isArray(aud) ? aud : [aud]
   const now = options.now ?? Math.floor(Date.now() / 1000)
   const tolerance = options.clockToleranceSec ?? 60
@@ -133,6 +134,12 @@ function claimError(claims: JwtClaims, options: VerifyPolicy): XidJwtError | und
     tolerance < 0
   )
     return 'invalid_claims'
+  if (options.kind === 'access') {
+    if (![client_id, tenant_id, jti].every(isNonemptyString) || typeof scope !== 'string') {
+      return 'invalid_claims'
+    }
+    if (azp !== undefined && azp !== client_id) return 'azp_mismatch'
+  }
   if (!isNonemptyString(options.issuer) || claims.iss !== options.issuer) return 'issuer_mismatch'
   if (!isNonemptyString(options.audience) || !audiences.includes(options.audience))
     return 'audience_mismatch'

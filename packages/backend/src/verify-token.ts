@@ -5,7 +5,7 @@ import { AppError } from './errors'
 import type { JwtKey } from './jwks'
 import { toVerifyKeySet } from './jwks'
 
-export type VerifyTokenError = XidJwtError | 'azp_mismatch' | 'invalid_org_role'
+export type VerifyTokenError = XidJwtError | 'invalid_org_role'
 
 export type VerifyTokenOptions = {
   jwtKey: JwtKey
@@ -45,21 +45,12 @@ export async function verifyToken(
     audience: options.audience,
   })
   if (!verified.ok) return verified
-  const { client_id, tenant_id, jti, scope, org_role, azp } = verified.value
-  if (
-    typeof scope !== 'string' ||
-    [client_id, tenant_id, jti].some((value) => typeof value !== 'string' || !value)
-  ) {
-    return { ok: false, error: 'invalid_claims' }
-  }
+  const { org_role } = verified.value
   if (org_role !== undefined && !isOrganizationMembershipRole(org_role)) {
     return { ok: false, error: 'invalid_org_role' }
   }
   const claims = verified.value as AccessTokenClaims
-  if (
-    (azp !== undefined && azp !== client_id) ||
-    !checkAuthorizedParties(claims, options.authorizedParties)
-  ) {
+  if (!checkAuthorizedParties(claims, options.authorizedParties)) {
     return { ok: false, error: 'azp_mismatch' }
   }
 

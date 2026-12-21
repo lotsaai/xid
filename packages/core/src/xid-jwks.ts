@@ -83,6 +83,7 @@ export class XidJwksCache {
   async #json(url: string): Promise<unknown> {
     const response = await this.#fetch(url, {
       headers: { Accept: 'application/json' },
+      cache: 'no-cache',
       redirect: 'error',
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     })
