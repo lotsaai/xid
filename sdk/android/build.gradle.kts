@@ -2,7 +2,6 @@
 // MIT
 plugins {
     id("com.android.library") version "9.3.1"
-    id("org.jetbrains.kotlin.android") version "2.4.10"
     id("org.jetbrains.kotlin.plugin.serialization") version "2.4.10"
     id("maven-publish")
 }
@@ -12,7 +11,9 @@ version = "0.1.0-alpha.0"
 
 android {
     namespace = "dev.xid.sdk"
-    compileSdk = 35
+    compileSdk {
+        version = release(37)
+    }
 
     defaultConfig {
         minSdk = 26  // Android 8.0+; EncryptedSharedPreferences requires API 23+; Keystore 26+
@@ -29,9 +30,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-    }
 
     testOptions {
         targetSdk = 35
@@ -44,6 +42,16 @@ android {
         singleVariant("release") {
             withSourcesJar()
         }
+    }
+}
+
+tasks.withType<Test>().configureEach {
+    systemProperty("xid.pq.vectors", layout.projectDirectory.file("../testdata/pq/vectors.json").asFile.absolutePath)
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
 }
 
@@ -70,8 +78,7 @@ dependencies {
     // JSON -- Kotlinx Serialization (KMP-friendly, no reflection)
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
 
-    // JWT verification -- nimbus-jose-jwt (ES256/RS256 via standard Java crypto)
-    implementation("com.nimbusds:nimbus-jose-jwt:10.9.1")
+    implementation("org.bouncycastle:bcprov-jdk18on:1.87")
 
     // Unit tests (JVM, no device required)
     testImplementation("junit:junit:4.13.2")

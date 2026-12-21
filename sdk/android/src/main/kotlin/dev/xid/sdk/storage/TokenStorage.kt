@@ -30,6 +30,7 @@ internal object StorageKeys {
     const val PKCE_STATE = "xid_pkce_state"
     const val PKCE_VERIFIER = "xid_pkce_verifier"
     const val OIDC_NONCE = "xid_oidc_nonce"
+    const val ID_TOKEN_NONCE = "xid_id_token_nonce"
     // guest 会话凭证是 cookie 而非 OAuth token, 单独一组 key 持久化
     const val GUEST_SESSION_ID = "xid_guest_session_id"
     const val GUEST_SESSION_COOKIES = "xid_guest_session_cookies"

@@ -1,189 +1,167 @@
 /*
  * Copyright 2024 XID contributors
  * SPDX-License-Identifier: MIT
- *
- * ID token (JWT) signature verification using nimbus-jose-jwt.
- *
- * Security contract:
- * - alg whitelist: ES256 required, RS256 accepted for compatibility; "none" and alg confusion rejected.
- * - exp/iat validation with configurable clock tolerance (default 60s, aligned with @xid-kit/backend).
- * - iss and aud mandatory checks when provided.
- * - nonce validation when provided.
- * - JWKS fetched from discovery.jwksUri, cached in memory with TTL (default 3600s).
  */
 
 package dev.xid.sdk.token
 
-import com.nimbusds.jose.JOSEException
-import com.nimbusds.jose.JWSAlgorithm
-import com.nimbusds.jose.jwk.JWKSet
-import com.nimbusds.jose.jwk.source.ImmutableJWKSet
-import com.nimbusds.jose.proc.BadJOSEException
-import com.nimbusds.jose.proc.JWSVerificationKeySelector
-import com.nimbusds.jose.proc.SecurityContext
-import com.nimbusds.jwt.JWTClaimsSet
-import com.nimbusds.jwt.SignedJWT
-import com.nimbusds.jwt.proc.BadJWTException
-import com.nimbusds.jwt.proc.DefaultJWTClaimsVerifier
-import com.nimbusds.jwt.proc.DefaultJWTProcessor
 import dev.xid.sdk.model.XidException
+import dev.xid.sdk.model.XidUser
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.longOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import java.text.ParseException
-import java.util.Date
+import org.bouncycastle.crypto.params.MLDSAParameters
+import org.bouncycastle.crypto.params.MLDSAPublicKeyParameters
+import org.bouncycastle.crypto.signers.MLDSASigner
+import java.util.Base64
 import java.util.concurrent.TimeUnit
 
-/**
- * JWKS cache entry: raw JSON string + fetch timestamp (ms).
- */
-private data class JwksCacheEntry(val jwksJson: String, val fetchedAt: Long)
-
-/**
- * Verifies OIDC ID tokens (signed JWTs) using nimbus-jose-jwt.
- *
- * Thread-safe: the JWKS cache is guarded by [synchronized].
- *
- * @param jwksUri       JWKS endpoint URL from OIDC discovery.
- * @param issuer        Expected iss claim. Mandatory.
- * @param clientId      Expected aud claim (client ID). Mandatory.
- * @param httpClient    OkHttpClient instance (shared with TokenManager).
- * @param jwksCacheTtlMs JWKS in-memory cache TTL in milliseconds (default 3600000 = 1h).
- * @param clockToleranceSec Clock skew tolerance in seconds (default 60, aligned with backend).
- */
+/** Verify ID tokens against the public ML-DSA-65 keys of the configured issuer. */
 internal class IdTokenVerifier(
-    private val jwksUri: String,
+    jwksUri: String,
     private val issuer: String,
     private val clientId: String,
-    private val httpClient: OkHttpClient,
+    httpClient: OkHttpClient,
+    private val tenantId: String? = null,
     private val jwksCacheTtlMs: Long = 3_600_000L,
     private val clockToleranceSec: Int = 60,
+    private val monotonicMs: () -> Long = { TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) },
 ) {
-    private var cache: JwksCacheEntry? = null
+    private companion object {
+        const val ALG = "ML-DSA-65"
+        const val MAX_JWKS = 1_048_576L
+        const val MISS_INTERVAL_MS = 5_000L
+        val BASE64URL = Regex("[A-Za-z0-9_-]+")
+    }
 
-    // Allowed signing algorithms: ES256 primary, RS256 for legacy compatibility.
-    // "none" is never in this list; alg confusion is blocked by using JWSVerificationKeySelector.
-    private val allowedAlgorithms = setOf(JWSAlgorithm.ES256, JWSAlgorithm.RS256)
+    private val url = jwksUri.toHttpUrlOrNull()?.takeIf {
+        it.isHttps && it.username.isEmpty() && it.password.isEmpty() && it.fragment == null
+    } ?: invalid("JWKS requires a trusted HTTPS URL")
+    private val http = httpClient.newBuilder().followRedirects(false).followSslRedirects(false).build()
+    private var keys = emptyMap<String, MLDSAPublicKeyParameters>()
+    private var fetchedAt: Long? = null
+    private var lastMiss: Long? = null
 
-    /**
-     * Fetches JWKS from [jwksUri], returns cached value if still valid.
-     */
     @Synchronized
-    private fun getJwks(): JWKSet {
-        val now = System.currentTimeMillis()
-        val cached = cache
-        if (cached != null && (now - cached.fetchedAt) < jwksCacheTtlMs) {
-            return JWKSet.parse(cached.jwksJson)
+    private fun getKey(kid: String): MLDSAPublicKeyParameters {
+        val now = monotonicMs()
+        val stale = fetchedAt?.let { now - it >= jwksCacheTtlMs } ?: true
+        if (!stale) {
+            keys[kid]?.let { return it }
+            if (lastMiss?.let { now - it < MISS_INTERVAL_MS } == true) invalid("Unknown JWKS key")
+            lastMiss = now
         }
 
-        val req = Request.Builder()
-            .url(jwksUri)
-            .get()
-            .header("Accept", "application/json")
-            .build()
+        val request = Request.Builder().url(url).header("Accept", "application/json").build()
+        val jwks = http.newCall(request).execute().use { response ->
+            if (response.code != 200 || response.request.url != url) invalid("JWKS fetch failed")
+            val source = response.body.source()
+            if (source.request(MAX_JWKS + 1)) invalid("JWKS exceeds size limit")
+            readObject(source.readByteArray())
+        }
+        val entries = jwks["keys"] as? JsonArray ?: invalid("Missing JWKS keys array")
+        val seen = mutableSetOf<String>()
+        val next = mutableMapOf<String, MLDSAPublicKeyParameters>()
+        for (value in entries) {
+            val jwk = value as? JsonObject ?: continue
+            val keyId = jwk.text("kid")?.takeIf { it.isNotBlank() } ?: continue
+            if (!seen.add(keyId)) invalid("Duplicate JWKS key identifier")
+            if (jwk.text("kty") != "AKP" || jwk.text("alg") != ALG || "priv" in jwk || "d" in jwk) continue
+            if ("use" in jwk && jwk.text("use") != "sig") continue
+            if ("key_ops" in jwk && jwk["key_ops"] != JsonArray(listOf(JsonPrimitive("verify")))) continue
+            val encoded = jwk.text("pub") ?: continue
+            val raw = try { decode(encoded) } catch (_: XidException.TokenValidationFailed) { continue }
+            if (raw.size == 1952) next[keyId] = MLDSAPublicKeyParameters(MLDSAParameters.ml_dsa_65, raw)
+        }
+        keys = next
+        fetchedAt = now
+        return keys[kid] ?: run {
+            lastMiss = now
+            invalid("Unknown JWKS key")
+        }
+    }
 
-        val body = try {
-            httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    throw XidException.TokenValidationFailed("JWKS fetch failed: HTTP ${resp.code}")
-                }
-                resp.body?.string()
-                    ?: throw XidException.TokenValidationFailed("JWKS response body was empty")
+    fun verify(idToken: String, nonce: String): XidUser {
+        try {
+            val parts = idToken.split('.', limit = 4)
+            if (parts.size != 3) invalid("Invalid compact JWT")
+            val header = readObject(decode(parts[0]))
+            val kid = header.text("kid")?.takeIf { it.isNotBlank() } ?: invalid("Missing JWT kid")
+            if (header.size != 3 || header.text("typ") != "JWT" || header.text("alg") != ALG) {
+                invalid("Invalid ID token header; expected ML-DSA-65")
             }
-        } catch (e: XidException) {
+            val payload = decode(parts[1])
+            val signature = decode(parts[2])
+            if (signature.size != 3309) invalid("Invalid ML-DSA-65 signature encoding")
+
+            val verifier = MLDSASigner()
+            verifier.init(false, getKey(kid))
+            val input = "${parts[0]}.${parts[1]}".toByteArray(Charsets.US_ASCII)
+            verifier.update(input, 0, input.size)
+            if (!verifier.verifySignature(signature)) invalid("ID token signature verification failed")
+            return validateClaims(readObject(payload), nonce)
+        } catch (e: XidException.TokenValidationFailed) {
             throw e
-        } catch (e: Exception) {
-            throw XidException.TokenValidationFailed("JWKS network error: ${e.message}")
-        }
-
-        val parsed = try {
-            JWKSet.parse(body)
-        } catch (e: ParseException) {
-            throw XidException.TokenValidationFailed("JWKS parse failed: ${e.message}")
-        }
-
-        cache = JwksCacheEntry(jwksJson = body, fetchedAt = now)
-        return parsed
-    }
-
-    /**
-     * Verifies an ID token JWT and returns the claims.
-     *
-     * @param idToken  Raw JWT string.
-     * @param nonce    Expected nonce claim (optional; if provided, must match).
-     * @return Verified [JWTClaimsSet].
-     * @throws [XidException.TokenValidationFailed] on any verification failure.
-     */
-    fun verify(idToken: String, nonce: String? = null): JWTClaimsSet {
-        val signedJwt = try {
-            SignedJWT.parse(idToken)
-        } catch (e: ParseException) {
-            throw XidException.TokenValidationFailed("ID token is not a valid JWT: ${e.message}")
-        }
-
-        // Reject any algorithm not in the whitelist (blocks "none" and unexpected algs).
-        val alg = signedJwt.header.algorithm
-        if (alg !in allowedAlgorithms) {
-            throw XidException.TokenValidationFailed(
-                "ID token algorithm '${alg.name}' is not allowed (only ES256, RS256)"
-            )
-        }
-
-        val jwks = getJwks()
-        val keySelector = JWSVerificationKeySelector<SecurityContext>(alg, ImmutableJWKSet(jwks))
-
-        val processor = DefaultJWTProcessor<SecurityContext>()
-        processor.jwsKeySelector = keySelector
-
-        // Claims verifier: mandatory iss/sub/aud/exp/iat; optional nonce.
-        val exactMatchClaims = JWTClaimsSet.Builder()
-            .issuer(issuer)
-            .build()
-        val requiredClaims = mutableSetOf("iss", "sub", "aud", "exp", "iat")
-        if (nonce != null) requiredClaims += "nonce"
-
-        val claimsVerifier = object : DefaultJWTClaimsVerifier<SecurityContext>(
-            exactMatchClaims,
-            requiredClaims,
-        ) {
-            override fun verify(claimsSet: JWTClaimsSet, context: SecurityContext?) {
-                super.verify(claimsSet, context)
-
-                // aud must contain clientId
-                if (clientId !in claimsSet.audience) {
-                    throw BadJWTException("ID token audience does not include clientId=$clientId")
-                }
-
-                // exp/iat with clock tolerance
-                val nowMs = System.currentTimeMillis()
-                val exp = claimsSet.expirationTime?.time
-                    ?: throw BadJWTException("ID token missing exp")
-                val iat = claimsSet.issueTime?.time
-                    ?: throw BadJWTException("ID token missing iat")
-                val toleranceMs = clockToleranceSec * 1000L
-
-                if (nowMs - toleranceMs > exp) {
-                    throw BadJWTException("ID token is expired")
-                }
-                if (iat - toleranceMs > nowMs) {
-                    throw BadJWTException("ID token issued in the future")
-                }
-
-                // nonce validation
-                if (nonce != null && claimsSet.getStringClaim("nonce") != nonce) {
-                    throw BadJWTException("ID token nonce mismatch")
-                }
-            }
-        }
-        processor.jwtClaimsSetVerifier = claimsVerifier
-
-        return try {
-            processor.process(signedJwt, null)
-        } catch (e: BadJOSEException) {
-            throw XidException.TokenValidationFailed("ID token verification failed: ${e.message}")
-        } catch (e: BadJWTException) {
-            throw XidException.TokenValidationFailed("ID token claims invalid: ${e.message}")
-        } catch (e: JOSEException) {
-            throw XidException.TokenValidationFailed("ID token JOSE error: ${e.message}")
+        } catch (_: Exception) {
+            invalid("Unable to verify ID token with the trusted ML-DSA-65 JWKS")
         }
     }
+
+    private fun validateClaims(claims: JsonObject, nonce: String): XidUser {
+        val subject = claims.text("sub")?.takeIf { it.isNotBlank() } ?: invalid("Missing ID token subject")
+        val tenant = claims.text("tenant_id")?.takeIf { it.isNotBlank() } ?: invalid("Missing ID token tenant")
+        if (issuer.isBlank() || claims.text("iss") != issuer) invalid("ID token issuer mismatch")
+        if (tenantId != null && tenant != tenantId) invalid("ID token tenant mismatch")
+        val audiences = when (val aud = claims["aud"]) {
+            is JsonPrimitive -> listOf(aud.takeIf { it.isString }?.content)
+            is JsonArray -> aud.map { (it as? JsonPrimitive)?.takeIf { v -> v.isString }?.content }
+            else -> emptyList()
+        }
+        if (clientId.isBlank() || audiences.any { it.isNullOrBlank() } || clientId !in audiences ||
+            ((audiences.size > 1 || "azp" in claims) && claims.text("azp") != clientId)
+        ) invalid("ID token audience mismatch")
+        if (nonce.isBlank() || claims.text("nonce") != nonce) invalid("ID token nonce mismatch")
+
+        val exp = claims.date("exp")
+        val iat = claims.date("iat")
+        val start = maxOf(iat, if ("nbf" in claims) claims.date("nbf") else iat)
+        val now = System.currentTimeMillis() / 1000.0
+        if (exp <= start || exp <= now - clockToleranceSec || start > now + clockToleranceSec) {
+            invalid("Invalid ID token lifetime")
+        }
+        return XidUser(
+            sub = subject,
+            email = claims.text("email"),
+            emailVerified = (claims["email_verified"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull ?: false,
+            name = claims.text("name"),
+            picture = claims.text("picture"),
+            organization = claims.text("org_id"),
+        )
+    }
+
+    private fun decode(segment: String): ByteArray {
+        if (!BASE64URL.matches(segment)) invalid("Invalid base64url encoding")
+        val bytes = Base64.getUrlDecoder().decode(segment)
+        if (Base64.getUrlEncoder().withoutPadding().encodeToString(bytes) != segment) invalid("Noncanonical base64url encoding")
+        return bytes
+    }
+
+    private fun readObject(bytes: ByteArray): JsonObject =
+        Json.parseToJsonElement(bytes.decodeToString(throwOnInvalidSequence = true)) as? JsonObject
+            ?: invalid("Expected JSON object")
+
+    private fun JsonObject.text(name: String): String? =
+        (get(name) as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+    private fun JsonObject.date(name: String): Long =
+        (get(name) as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
+            ?.takeIf { it in -62135596800L..253402300799L } ?: invalid("Invalid $name claim")
+
+    private fun invalid(reason: String): Nothing = throw XidException.TokenValidationFailed(reason)
 }

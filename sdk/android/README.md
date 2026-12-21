@@ -272,7 +272,7 @@ Xid.setTokenStorage(object : TokenStorageAdapter {
 
 ## 已实现的增强能力
 
-1. **JWT 签名验证** -- `IdTokenVerifier`(nimbus-jose-jwt) + JWKS,校验
+1. **JWT 签名验证** -- `IdTokenVerifier` uses Bouncy Castle ML-DSA-65 and public AKP JWKS. It validates
    iss/aud/exp/iat/nonce
 2. **Custom Tabs 预热** -- `AuthSession.warmupCustomTabs`
 3. **Biometric 解锁** -- `XidConfig.requireBiometricUnlock` → `EncryptedPrefsStorage`
