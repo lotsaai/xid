@@ -12,14 +12,12 @@ export async function jwksCacheKey(
   activeKid: string,
   pqKids: readonly string[] = [],
 ): Promise<string> {
-  // 含 activeKid:轮换 publish_next 改变密钥集时 key 变化,旧缓存自然失效。
-  // Includes a SHA-256 (Web Crypto) of the sorted PQ kid set: publishing or retiring an ML-DSA-65
-  // public key changes the key at once, so a cache entry missing a new kid is never served before
-  // activation. The digest is fixed-length, so retiring kids accumulated over rotations never grow
-  // the KV key without bound. Every invalidation must derive its key through this function.
-  const base = `jwks:${issuer}:${activeKid}`
-  if (pqKids.length === 0) return base
-  return `${base}:pq:${await sha256Hex([...pqKids].sort().join(','))}`
+  // Versioned, fixed-length and unambiguous: JSON keeps a ':' or ',' inside the issuer or a kid from
+  // colliding with another tuple, and the digest bounds the KV key for any issuer, kid or rotation
+  // count. Publishing or retiring a PQ key changes the key, so a JWKS cached before it is never
+  // served. /jwks reads and every invalidation must derive the key through this function.
+  const tuple = JSON.stringify([issuer, activeKid, [...pqKids].sort()])
+  return `jwks:v2:${await sha256Hex(tuple)}`
 }
 
 // Classical kids come first in their original order; optional ML-DSA-65 public keys are appended in

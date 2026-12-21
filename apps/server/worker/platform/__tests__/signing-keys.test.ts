@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { TOKEN_POLICY_BOUNDS } from '@xid-kit/types'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { JWKS_CACHE_TTL_SEC } from '../../lib/ttl'
@@ -257,7 +258,9 @@ describe('POST /v1/platform/signing-keys/:kid/activate', () => {
       previousKid: 'key_active',
     })
     expect(h.auditSend).toHaveBeenCalledTimes(1)
-    expect(h.cacheDelete).toHaveBeenCalledWith('jwks:https://xid.dev:key_active')
+    expect(h.cacheDelete).toHaveBeenCalledWith(
+      `jwks:v2:${createHash('sha256').update('["https://xid.dev","key_active",[]]').digest('hex')}`,
+    )
   })
 
   it('invalidates the same JWKS cache key /jwks derives when PQ keys are published', async () => {

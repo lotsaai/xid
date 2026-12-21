@@ -23,6 +23,9 @@ const PQ_AUDIENCE = 'https://pq-api.example/v1'
 const ES_AUDIENCE = 'https://api.example/v1'
 const OTHER_TENANT_AUDIENCE = 'https://other-tenant-pq.example/v1'
 
+// Independent oracle for the cache key: Node hashes the string as UTF-8, as Web Crypto does.
+const sha256 = (input: string) => createHash('sha256').update(input).digest('hex')
+
 type Setup = { tenantOptIn: boolean; clientAlg: string | null; pqStatus: SigningKeyStatus | null }
 
 async function appRow(clientAlg: string | null): Promise<Record<string, unknown>> {
@@ -301,37 +304,53 @@ describe('/jwks ML-DSA-65 publication', () => {
     ).toEqual(jwks)
   })
 
-  it('keeps the classical cache key when no PQ key exists', async () => {
+  it('stores a classical-only JWKS under the versioned key for an empty PQ kid set', async () => {
     const { ctx, env } = await setup({ ...FULL_OPT_IN, pqStatus: null })
 
     const res = await makeApp(ctx, registerJwksRoutes).request('https://acme.xid.dev/jwks', {}, env)
+    const key = await jwksCacheKey(ctx.issuer, ctx.signingKeys.activeKid, [])
 
     expect(res.status).toBe(200)
-    expect(await jwksCacheKey(ctx.issuer, ctx.signingKeys.activeKid, [])).toBe(
-      'jwks:https://acme.xid.dev:kid-test',
-    )
-    expect(await env.CACHE.get('jwks:https://acme.xid.dev:kid-test', 'json')).toEqual(
-      await res.json(),
-    )
+    expect(key).toBe(`jwks:v2:${sha256('["https://acme.xid.dev","kid-test",[]]')}`)
+    expect(await env.CACHE.get(key, 'json')).toEqual(await res.json())
   })
 
-  it('derives the PQ cache key from a SHA-256 digest of the sorted kid set', async () => {
-    const digest = createHash('sha256').update('pq_a,pq_b').digest('hex')
-
+  it('derives the key from a SHA-256 of the JSON tuple with the PQ kids sorted', async () => {
     expect(await jwksCacheKey('https://i', 'k1', ['pq_b', 'pq_a'])).toBe(
-      `jwks:https://i:k1:pq:${digest}`,
+      `jwks:v2:${sha256('["https://i","k1",["pq_a","pq_b"]]')}`,
     )
     expect(await jwksCacheKey('https://i', 'k1', ['pq_a'])).not.toBe(
       await jwksCacheKey('https://i', 'k1', ['pq_a', 'pq_b']),
     )
   })
 
-  it('keeps the PQ cache key length fixed under repeated rotations', async () => {
-    const kids = Array.from({ length: 200 }, (_, i) => `pq_${'x'.repeat(40)}_${i}`)
-    const one = await jwksCacheKey('https://i', 'k1', kids.slice(0, 1))
-    const many = await jwksCacheKey('https://i', 'k1', kids)
+  it('keeps tuples apart when separators or multibyte text appear inside a component', async () => {
+    const keys = await Promise.all([
+      jwksCacheKey('https://i:k1', 'pq', []),
+      jwksCacheKey('https://i', 'k1:pq', []),
+      jwksCacheKey('https://i', 'k1', ['pq_a,pq_b']),
+      jwksCacheKey('https://i', 'k1', ['pq_a', 'pq_b']),
+      jwksCacheKey('https://i', 'k1', ['pq_a"', 'pq_b']),
+      jwksCacheKey('https://ä.example', 'k1', []),
+      jwksCacheKey('https://a\u0308.example', 'k1', []),
+      jwksCacheKey('https://i', 'k1', ['\ud800']),
+      jwksCacheKey('https://i', 'k1', ['\udc00']),
+    ])
 
-    expect(many.length).toBe(one.length)
-    expect(new TextEncoder().encode(many).byteLength).toBeLessThan(512)
+    expect(new Set(keys).size).toBe(keys.length)
+    expect(await jwksCacheKey('https://例え.example', 'kid-🔑', ['pq_🔑'])).toBe(
+      `jwks:v2:${sha256('["https://例え.example","kid-🔑",["pq_🔑"]]')}`,
+    )
+  })
+
+  it('keeps the key at 72 bytes for any issuer, kid or rotation count', async () => {
+    const kids = Array.from({ length: 200 }, (_, i) => `pq_${'界'.repeat(40)}_${i}`)
+    const keys = await Promise.all([
+      jwksCacheKey('https://i', 'k1', kids.slice(0, 1)),
+      jwksCacheKey('https://i', 'k1', kids),
+      jwksCacheKey(`https://${'界'.repeat(600)}.example`, '🔑'.repeat(300), kids),
+    ])
+
+    for (const key of keys) expect(new TextEncoder().encode(key).byteLength).toBe(72)
   })
 })
