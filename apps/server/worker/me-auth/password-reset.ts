@@ -73,7 +73,8 @@ async function sendResetForTenant(
   const db = createTenantDb(c.env.DB, tenant)
   const emailRow = await db.userEmails.findOne(eq(schema.userEmails.email, email))
   if (!emailRow) return
-  // A recipient removed or moved after this lookup sends nothing and keeps the opaque 200.
+  // A recipient removed or moved after this lookup, or a reset signer failure, sends nothing and
+  // keeps the opaque 200.
   await queuePasswordResetEmail({
     env: c.env,
     tenant,

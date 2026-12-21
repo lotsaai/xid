@@ -7,11 +7,12 @@ import type { Result } from '@xid-kit/types'
 import { and, eq, isNotNull, lte, or, sql } from 'drizzle-orm'
 import type { HostedAuthFlowResolution } from '../../shared/hosted-auth-continuation'
 import { createResetToken } from '../auth/password'
-import type { ResetTokenContext } from '../auth/password'
+import type { CreateResetTokenResult, ResetTokenContext } from '../auth/password'
 import { recordAuthTokenIssued } from '../auth/token-audit'
 import { hostedAuthOriginForTenant } from '../lib/hosted-origin'
 import { enqueueTransactionalEmail } from '../lib/transactional-email'
 import { AppError } from '../lib/errors'
+import { logWorkerError } from '../lib/safe-log'
 import type { TenantVar } from '../lib/types'
 import { loadPqSigner } from '../oidc/shared'
 
@@ -40,6 +41,9 @@ type IssueResetTokenInput = {
 // The recipient row vanished, moved to another user or stopped being eligible after the caller
 // looked it up, up to the moment the token row is persisted.
 type StaleRecipient = 'recipient_not_found'
+
+// No active ML-DSA-65 key, a key the runtime cannot import, or a signing failure.
+type SignerUnavailable = 'signer_unavailable'
 
 // Locate the recipient email row directly by tenant + user + normalized address and sign its row id
 // into the token: removing and re-adding the same address creates a new row, which invalidates old
@@ -120,19 +124,44 @@ async function persistResetToken(
   return result.meta.changes === 1
 }
 
+// Covers only loading the signer and signing: nothing is persisted, audited or queued yet, so a
+// failure leaves no unusable token row or Email. The log carries no Email, user id or token.
+async function signResetToken(
+  input: IssueResetTokenInput,
+  context: Partial<ResetTokenContext>,
+): Promise<Result<CreateResetTokenResult & { kid: string }, SignerUnavailable>> {
+  const { env, tenant, userId } = input
+  const log = { component: 'password_reset', operation: 'sign' }
+  try {
+    const signer = await loadPqSigner(tenant, env.KEK)
+    if (!signer) {
+      logWorkerError('password_reset.signer_unavailable', undefined, {
+        ...log,
+        reason: 'no_signer',
+      })
+      return { ok: false, error: 'signer_unavailable' }
+    }
+    const signed = await createResetToken(userId, signer, {
+      issuer: tenant.issuer,
+      tenantId: tenant.tenantId,
+      context,
+    })
+    return { ok: true, value: { ...signed, kid: signer.kid } }
+  } catch (error) {
+    logWorkerError('password_reset.signer_unavailable', error, { ...log, reason: 'signer_failed' })
+    return { ok: false, error: 'signer_unavailable' }
+  }
+}
+
 async function issueResetToken(
   input: IssueResetTokenInput,
-): Promise<Result<{ token: string; expiresAt: Date }, StaleRecipient>> {
+): Promise<Result<{ token: string; expiresAt: Date }, StaleRecipient | SignerUnavailable>> {
   const { env, tenant, db, userId } = input
   const context = await resetTokenContext(input)
   if (!context) return { ok: false, error: 'recipient_not_found' }
-  const signer = await loadPqSigner(tenant, env.KEK)
-  if (!signer) throw new AppError('temporarily_unavailable')
-  const { token, tokenHash, expiresAt } = await createResetToken(userId, signer, {
-    issuer: tenant.issuer,
-    tenantId: tenant.tenantId,
-    context,
-  })
+  const signed = await signResetToken(input, context)
+  if (!signed.ok) return signed
+  const { token, tokenHash, expiresAt, kid } = signed.value
   if (!(await persistResetToken(input, { tokenHash, expiresAt, emailId: context.emailId }))) {
     return { ok: false, error: 'recipient_not_found' }
   }
@@ -146,22 +175,31 @@ async function issueResetToken(
       ),
     ),
   )
-  await recordAuthTokenIssued({ env, tenant, purpose: RESET_PURPOSE, userId, kid: signer.kid })
+  await recordAuthTokenIssued({ env, tenant, purpose: RESET_PURPOSE, userId, kid })
   return { ok: true, value: { token, expiresAt } }
+}
+
+// Administrator, self-service and sign-up senders: a stale recipient is invalid_request, a signer
+// failure 503 temporarily_unavailable.
+function rejectIssuance(error: StaleRecipient | SignerUnavailable): AppError {
+  return new AppError(
+    error === 'signer_unavailable' ? 'temporarily_unavailable' : 'invalid_request',
+  )
 }
 
 export async function issuePasswordResetToken(
   input: IssueResetTokenInput,
 ): Promise<{ token: string; expiresAt: Date }> {
   const issued = await issueResetToken(input)
-  if (!issued.ok) throw new AppError('invalid_request')
+  if (!issued.ok) throw rejectIssuance(issued.error)
   return issued.value
 }
 
-// Enumeration-resistant senders (forgot-password) treat a stale recipient like an unknown Email.
+// Enumeration-resistant senders (forgot-password) treat a stale recipient or a signer failure like
+// an unknown Email.
 export async function queuePasswordResetEmail(
   input: IssueResetTokenInput & { locale: string },
-): Promise<Result<void, StaleRecipient>> {
+): Promise<Result<void, StaleRecipient | SignerUnavailable>> {
   const issued = await issueResetToken(input)
   if (!issued.ok) return issued
   const { token } = issued.value
@@ -186,5 +224,5 @@ export async function sendPasswordResetEmail(
   input: IssueResetTokenInput & { locale: string },
 ): Promise<void> {
   const queued = await queuePasswordResetEmail(input)
-  if (!queued.ok) throw new AppError('invalid_request')
+  if (!queued.ok) throw rejectIssuance(queued.error)
 }
