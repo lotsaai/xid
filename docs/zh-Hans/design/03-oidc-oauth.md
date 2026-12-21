@@ -1,4 +1,4 @@
-<!-- xid-translation source=docs/design/03-oidc-oauth.md source-commit=02e928d source-blob=90ec4eec387e4bebfb651285d0daf8f7e556bb37 -->
+<!-- xid-translation source=docs/design/03-oidc-oauth.md source-commit=93cfd49 source-blob=d97010eddc8992bb066142e4fa8f54de87612f50 -->
 
 > Translation of `docs/design/03-oidc-oauth.md` at commit `5d55b0c`. The English version is authoritative.
 > 本文是 [`docs/design/03-oidc-oauth.md`](../../design/03-oidc-oauth.md) 的中文翻译,英文版为准。两版不一致时以英文版为准。
@@ -531,6 +531,7 @@ function revokeFamily(familyId, tenantId):
 - **内省故障不是 inactive**:`/introspect` 先认证调用方。此后任一通道的验证密钥或原生验证方失败,或 denylist 读取失败时,返回通用的 `server_error`,也不会把该 token 当作 refresh token 再试。只有格式错误、签名或 claims 校验失败、已过期、已撤销或携带无法识别 `cnf` 的 token 才是 `active: false`,也只有这些 token 会按默认 hint 顺序继续查找 refresh token。refresh token 通道、其 hint 顺序及其自身的失败处理不变。
 - **内省回显已验证的绑定**:对任一通道上 active 的 access token,`/introspect` 按验证结果原样返回已签名的 `cnf`。`cnf.jkt`(DPoP,RFC 9449)报告 `token_type: DPoP`;`cnf["x5t#S256"]`(mTLS 证书绑定,RFC 8705)报告 `token_type: Bearer` 并带上该 `cnf`。没有 `cnf` 的 token 是未绑定的 `Bearer`。`cnf` 不是恰好以非空字符串持有上述成员之一的对象时,token 为 `active: false`,因此 issuer 未写入的绑定永远不会被报告为未绑定 token。
 - **mTLS 确认值编码**:Cloudflare 以 `certFingerprintSHA256` 报告已验证客户端证书的 SHA-256 摘要(hex)。客户端认证与 `tls_client_auth_cert_thumbprints` 白名单仍比对该小写 hex 形式。只有已签名 access token 的 `cnf["x5t#S256"]`(ES256 与 ML-DSA-65 两条通道)写入 RFC 8705 3.1 的值:由 hex 解码出的 32 字节摘要做无填充 base64url,绝不再次哈希。指纹不恰为 32 字节 hex(允许冒号)时,`/token` 返回 `server_error` 且不签发 token,绝不签发未绑定 token。`/introspect` 原样回显该已签名值;已签名的 `x5t#S256` 不是 32 字节的规范 43 字符 base64url(例如 hex 文本)时,属于本 issuer 从不写入的绑定,读作 `active: false`。DPoP `cnf.jkt` 不受影响。
+- **`/userinfo` 强制校验证书绑定**:已签名 `cnf` 携带 `x5t#S256` 的 access token,只有在请求出示 Cloudflare 报告为已验证(`certVerified: SUCCESS`)的客户端证书,且其 `certFingerprintSHA256` 按上述方式编码后与已签名值完全相等时,才被 `/userinfo` 接受。缺少证书或证书未验证、证书不同、指纹不恰为 32 字节 hex,或已签名值不是该规范编码时,返回 401 `invalid_token`,使用通用的验证失败描述,且不返回任何 claims。该检查在签名、`typ`、租户、audience 与撤销检查之后执行。DPoP `cnf.jkt` 与未绑定的 Bearer token 不变。
 - **离线验证不等于撤销**:离线用 JWKS 验证 access token 的 resource server(classical 或 ML-DSA-65,包括独立的 PQ 验证方)永远看不到 `access_token_revocations`。被撤销的 token 在其 `exp` 之前仍能离线验证通过;只有 `/introspect` 会立即反映撤销。需要即时撤销的 resource server 必须调用内省,或者缩短 access token 生命周期。
 
 ### 11.4 idle / absolute timeout 更新策略
