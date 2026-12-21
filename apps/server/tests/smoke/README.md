@@ -40,7 +40,12 @@ verifier's only key source is the issuer's public discovery and JWKS endpoints.
 
 The verifier rejects a real ES256 token minted for the same client, audience, and scope. It also
 rejects a PQ token with insufficient scope, for the wrong tenant, or for an unbound org. The issuer
-rejects a token request for another tenant's resource. For rotation, the test warms one verifier
+rejects a token request for another tenant's resource. For online status, the test registers a
+second confidential client and marks it first-party in the isolated D1 so it may call `/introspect`.
+It introspects an issued PQ token as active, the owning client revokes it, and it then introspects
+as inactive; a second revocation also returns 200 and leaves it inactive. The independent verifier
+still accepts the revoked, unexpired token, because offline JWKS verification does not see
+revocation. For rotation, the test warms one verifier
 with a token from the first key. The fixture inserts a next ML-DSA-65 row into `instance_signing_keys`.
 The issuer's JWKS cache key includes the PQ kid set, so no cache deletion is needed. The test checks the public JWKS,
 promotes the next key in D1, and requires both the old and new tokens to work without restarting the

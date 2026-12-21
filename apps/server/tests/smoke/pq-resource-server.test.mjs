@@ -212,6 +212,67 @@ describe('XID PQ client credentials and standalone resource verifier', () => {
     expect(result).toEqual({ error: 'forbidden' })
   })
 
+  it('reflects owner revocation online while the offline verifier still accepts the token', async () => {
+    const metadata = await fetchDiscovery(issuer)
+    const introspectionEndpoint = issuerEndpoint(issuer, metadata.introspection_endpoint)
+    const revocationEndpoint = issuerEndpoint(issuer, metadata.revocation_endpoint)
+    const introspector = await jsonResponse(
+      issuerEndpoint(issuer, metadata.registration_endpoint),
+      201,
+      postJson({
+        client_name: 'PQ Resource Smoke Introspector',
+        token_endpoint_auth_method: 'client_secret_basic',
+        grant_types: ['client_credentials'],
+        response_types: [],
+        scope,
+      }),
+    )
+    await fixture.d1(
+      `UPDATE applications SET first_party = 1, updated_at = ${Date.now()}
+         WHERE tenant_id = ${sqlString(bootstrap.tenantId)}
+           AND client_id = ${sqlString(introspector.client_id)};`,
+      'trust the local introspection client',
+    )
+    const basicPost = (credentials, params) => ({
+      method: 'POST',
+      headers: {
+        authorization: `Basic ${Buffer.from(
+          `${credentials.client_id}:${credentials.client_secret}`,
+        ).toString('base64')}`,
+      },
+      body: new URLSearchParams(params),
+    })
+    const introspect = (token) =>
+      jsonResponse(introspectionEndpoint, 200, basicPost(introspector, { token }))
+    const revoke = async (token) => {
+      const response = await fetchLocal(
+        revocationEndpoint,
+        basicPost(client, { token, token_type_hint: 'access_token' }),
+      )
+      expect(response.status, 'POST /revoke').toBe(200)
+    }
+    const token = await requestToken()
+    expectPqToken(token, firstKid)
+    const [, claims] = jwtParts(token)
+
+    expect(await introspect(token)).toMatchObject({
+      active: true,
+      iss: issuer,
+      client_id: client.client_id,
+      sub: client.client_id,
+      jti: claims.jti,
+      exp: claims.exp,
+    })
+    await revoke(token)
+    expect(await introspect(token)).toEqual({ active: false })
+    await revoke(token)
+    expect(await introspect(token)).toEqual({ active: false })
+    expect(claims.exp * 1000).toBeGreaterThan(Date.now())
+
+    // Offline verification never sees the denylist: the revoked token keeps working until exp.
+    await expectAuthorized(token)
+  })
+
   it('accepts both PQ kids across rotation without restarting the warm verifier', async () => {
     const original = await requestToken()
     expectPqToken(original, firstKid)
