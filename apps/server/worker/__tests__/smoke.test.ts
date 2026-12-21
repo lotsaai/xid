@@ -197,9 +197,8 @@ describe('worker app smoke: protocol endpoints', () => {
     const app = await mk()
     const res = await app.request('https://acme.xid.dev/jwks', {}, smokeEnv({}))
     expect(res.status).toBe(200)
-    const body = (await res.json()) as { keys: unknown[] }
-    expect(Array.isArray(body.keys)).toBe(true)
-    expect(body.keys.length).toBeGreaterThan(0)
+    // The smoke tenant holds only a classical key, which /jwks never publishes.
+    expect(await res.json()).toEqual({ keys: [] })
   })
 
   it('GET /v1/health -> 200', async () => {

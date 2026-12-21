@@ -266,15 +266,15 @@ describe('/token client_credentials ML-DSA-65', () => {
 })
 
 describe('/jwks ML-DSA-65 publication', () => {
-  it('publishes a next key as an AKP JWK after the unchanged classical keys', async () => {
+  it('publishes a next key as an AKP JWK and never the classical keys', async () => {
     const { ctx, env, pq } = await setup({ ...FULL_OPT_IN, pqStatus: 'next' })
 
     const res = await makeApp(ctx, registerJwksRoutes).request('https://acme.xid.dev/jwks', {}, env)
     const jwks = (await res.json()) as { keys: Record<string, unknown>[] }
 
-    expect(jwks.keys.map((k) => k['kid'])).toEqual(['kid-test', pq[0]?.kid])
-    expect(jwks.keys[0]).toMatchObject({ kty: 'EC', alg: 'ES256' })
-    expect(jwks.keys[1]).toEqual({
+    expect(ctx.signingKeys.keys.map((k) => k.kid)).toEqual(['kid-test'])
+    expect(jwks.keys.map((k) => k['kid'])).toEqual([pq[0]?.kid])
+    expect(jwks.keys[0]).toEqual({
       kty: 'AKP',
       alg: 'ML-DSA-65',
       pub: pq[0]?.publicKeyJwk['pub' as keyof JsonWebKey],
@@ -295,7 +295,7 @@ describe('/jwks ML-DSA-65 publication', () => {
     const jwks = (await res.json()) as { keys: Record<string, unknown>[] }
     const pqKid = pq[0]?.kid ?? ''
 
-    expect(jwks.keys.map((k) => k['kid'])).toEqual(['kid-test', pqKid])
+    expect(jwks.keys.map((k) => k['kid'])).toEqual([pqKid])
     expect(
       await env.CACHE.get(
         await jwksCacheKey(ctx.issuer, ctx.signingKeys.activeKid, [pqKid]),
@@ -304,13 +304,14 @@ describe('/jwks ML-DSA-65 publication', () => {
     ).toEqual(jwks)
   })
 
-  it('stores a classical-only JWKS under the versioned key for an empty PQ kid set', async () => {
+  it('stores an empty JWKS under the versioned key for an empty PQ kid set', async () => {
     const { ctx, env } = await setup({ ...FULL_OPT_IN, pqStatus: null })
 
     const res = await makeApp(ctx, registerJwksRoutes).request('https://acme.xid.dev/jwks', {}, env)
     const key = await jwksCacheKey(ctx.issuer, ctx.signingKeys.activeKid, [])
 
     expect(res.status).toBe(200)
+    expect(await res.clone().json()).toEqual({ keys: [] })
     expect(key).toBe(`jwks:v2:${sha256('["https://acme.xid.dev","kid-test",[]]')}`)
     expect(await env.CACHE.get(key, 'json')).toEqual(await res.json())
   })

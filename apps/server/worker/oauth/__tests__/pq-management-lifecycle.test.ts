@@ -328,7 +328,7 @@ describe('ML-DSA-65 lane through management, TenantContext and cron', () => {
     const fresh = await issued('cli_pq', PQ_AUDIENCE)
 
     expect([old.kid, fresh.kid]).toEqual([first, second])
-    expect((await jwksKids()).sort()).toEqual(['k_es', first, second].sort())
+    expect((await jwksKids()).sort()).toEqual([first, second].sort())
     expect(await active(old.token)).toBe(true)
     expect(await active(fresh.token)).toBe(true)
     expect(await active(classical.token)).toBe(true)
