@@ -21,14 +21,14 @@ and bounded refresh for an unknown `kid`; do not follow JWKS redirects. Verify
 the original ASCII JWS signing input and a 3,309-byte signature using pure
 ML-DSA-65 with empty context.
 
-| SDK | Provider |
-| --- | --- |
-| Python | `cryptography` 50.0.0 |
-| Go | Cloudflare CIRCL 1.6.3 with the existing JWT claims validator |
-| Rust and Linux desktop | RustCrypto `ml-dsa` 0.1.3 |
-| .NET and Windows | Bouncy Castle 2.7.0 through shared managed verification code, without changing target frameworks |
-| PHP and Ruby | OpenSSL 3.5+ with one-shot, no-external-digest verification; verified with PHP 8.5 and Ruby OpenSSL 3.2 on Voltaire |
-| Android | Bouncy Castle 1.87 lightweight API; no dependency on Android's installed JCA provider |
+| SDK                    | Provider                                                                                                            |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Python                 | `cryptography` 50.0.0                                                                                               |
+| Go                     | Cloudflare CIRCL 1.6.3 with the existing JWT claims validator                                                       |
+| Rust and Linux desktop | RustCrypto `ml-dsa` 0.1.3                                                                                           |
+| .NET and Windows       | Bouncy Castle 2.7.0 through shared managed verification code, without changing target frameworks                    |
+| PHP and Ruby           | OpenSSL 3.5+ with one-shot, no-external-digest verification; verified with PHP 8.5 and Ruby OpenSSL 3.2 on Voltaire |
+| Android                | Bouncy Castle 1.87 lightweight API; no dependency on Android's installed JCA provider                               |
 
 Tests use synthetic signed inputs with public-only JWKS, valid tokens,
 classical and unsigned rejection, claims failures and trusted key rotation.
