@@ -4,45 +4,9 @@
 
 import { loadMlDsaSigningKey, planRotation } from '@xid-kit/crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SIGNING_KEY_OVERLAP_MS } from '../../lib/ttl'
-import { asUnknown } from '../../me/__tests__/harness'
 import { SqliteD1 } from '../../me/__tests__/sqlite-d1'
-import { backfillRetiringKeyRetireAfter, rotateSigningKeysCheck } from '../daily'
-
-const NOW = Date.now()
-const DAY_MS = 24 * 60 * 60 * 1000
-const KEK_RAW = new Uint8Array(32).fill(7)
-const KEK_B64 = btoa(String.fromCharCode(...KEK_RAW))
-
-function seedKey(
-  db: SqliteD1,
-  input: { kid: string; alg?: string; status: string; retireAfter?: number; activatedAt?: number },
-): void {
-  db.insert('instance_signing_keys', {
-    id: `sk_${input.kid}`,
-    instance_id: 'inst_1',
-    kid: input.kid,
-    alg: input.alg ?? 'ML-DSA-65',
-    public_key_jwk: '{}',
-    private_key_iv: new Uint8Array([1]),
-    private_key_ciphertext: new Uint8Array([2]),
-    private_key_tag: new Uint8Array([3]),
-    kek_version: 1,
-    status: input.status,
-    activated_at: input.activatedAt ?? NOW - 1000,
-    retire_after: input.retireAfter ?? null,
-    created_at: NOW - 1000,
-    updated_at: NOW - 1000,
-  })
-}
-
-function rows(db: SqliteD1): Record<string, unknown>[] {
-  return db.rows('SELECT kid, alg, status FROM instance_signing_keys ORDER BY kid')
-}
-
-function env(db: SqliteD1): Env {
-  return asUnknown<Env>({ DB: db.asD1(), KEK: KEK_B64 })
-}
+import { rotateSigningKeysCheck } from '../daily'
+import { DAY_MS, KEK_RAW, NOW, env, rows, seedKey } from './signing-key-fixture'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -105,30 +69,22 @@ describe('rotateSigningKeysCheck', () => {
     ])
   })
 
-  it('retires only retiring keys past retire_after and never promotes', async () => {
+  it('publishes a next key only for the instance whose active key is stale', async () => {
     const db = new SqliteD1()
-    seedKey(db, { kid: 'pq_past', status: 'retiring', retireAfter: NOW - 1 })
-    seedKey(db, { kid: 'pq_future', status: 'retiring', retireAfter: NOW + 60_000 })
-    seedKey(db, { kid: 'pq_next', status: 'next' })
-    seedKey(db, { kid: 'pq_active', status: 'active', activatedAt: NOW - 91 * DAY_MS })
+    seedKey(db, { kid: 'pq_stale', status: 'active', activatedAt: NOW - 91 * DAY_MS })
+    seedKey(db, {
+      kid: 'pq_fresh',
+      status: 'active',
+      activatedAt: NOW - 30 * DAY_MS,
+      instanceId: 'inst_2',
+    })
 
     await rotateSigningKeysCheck(env(db))
 
-    expect(rows(db)).toEqual([
-      { kid: 'pq_active', alg: 'ML-DSA-65', status: 'active' },
-      { kid: 'pq_future', alg: 'ML-DSA-65', status: 'retiring' },
-      { kid: 'pq_next', alg: 'ML-DSA-65', status: 'next' },
-      { kid: 'pq_past', alg: 'ML-DSA-65', status: 'retired' },
-    ])
-  })
-
-  it('publishes nothing within the 90-day window', async () => {
-    const db = new SqliteD1()
-    seedKey(db, { kid: 'pq_active', status: 'active', activatedAt: NOW - 30 * DAY_MS })
-
-    await rotateSigningKeysCheck(env(db))
-
-    expect(rows(db)).toEqual([{ kid: 'pq_active', alg: 'ML-DSA-65', status: 'active' }])
+    const published = db.rows(
+      "SELECT instance_id, alg FROM instance_signing_keys WHERE status = 'next'",
+    )
+    expect(published).toEqual([{ instance_id: 'inst_1', alg: 'ML-DSA-65' }])
   })
 
   it('fails closed without native ML-DSA-65: no key, no classical fallback', async () => {
@@ -144,22 +100,5 @@ describe('rotateSigningKeysCheck', () => {
     expect(log).toHaveBeenCalledWith(
       expect.objectContaining({ event: 'cron.daily.signing_key_unsupported' }),
     )
-  })
-})
-
-describe('backfillRetiringKeyRetireAfter', () => {
-  it('gives a retiring key without retire_after the full signing key overlap', async () => {
-    const db = new SqliteD1()
-    seedKey(db, { kid: 'pq_retiring', status: 'retiring' })
-    const before = Date.now()
-
-    await backfillRetiringKeyRetireAfter(env(db))
-
-    const [row] = db.rows(
-      "SELECT retire_after FROM instance_signing_keys WHERE kid = 'pq_retiring'",
-    )
-    const retireAfter = Number(row?.['retire_after'])
-    expect(retireAfter).toBeGreaterThanOrEqual(before + SIGNING_KEY_OVERLAP_MS)
-    expect(retireAfter).toBeLessThanOrEqual(Date.now() + SIGNING_KEY_OVERLAP_MS)
   })
 })
