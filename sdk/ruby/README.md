@@ -200,6 +200,8 @@ claims   = client_a.verify_token(token)
 | `.claims`     | 已认证时返回 Claims；未认证时 nil      |
 | `.reason`     | 未认证时的失败原因字符串；已认证时 nil |
 
+If the JWKS cannot be fetched or an ML-DSA-65 key cannot be imported, the request is unauthenticated with `reason` set to `"JWKS unavailable"`, without upstream error text. `Xid.verify_token` still raises `Xid::JwksError` in that case.
+
 ---
 
 ### `Xid.exchange_session_token(...) -> String`

@@ -255,7 +255,7 @@ sdk/dotnet/
 ## 已实现的增强能力
 
 - [x] **ILogger 接入**:`JwksCache` 构造器接受 `ILogger<JwksCache>?`,单条 JWK 解析失败时 `LogWarning`
-- [x] **分布式缓存接口**:`IJwksExternalCache` + `JwksCache` 可选注入,多实例共享 JWKS 快照
+- [x] **分布式缓存接口**:`IJwksExternalCache` + `JwksCache` 可选注入,多实例共享 JWKS 快照。The store must enforce the TTL passed to `SetAsync`; a snapshot hit answers that lookup only and is not copied into memory, so lookups read the store again until an origin fetch.
 - [x] **测试覆盖**:`dotnet test` covers ML-DSA-65, classical rejection, issuer/audience/lifetime and webhooks.
 
 ---

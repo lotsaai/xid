@@ -51,6 +51,7 @@ module Xid
 
     # 从 Rack request 对象或 Rack env Hash 中提取并验证 token，返回 AuthState。
     # 本方法不抛异常。
+    # When the JWKS is unavailable, the reason is "JWKS unavailable".
     #
     # @param request_or_env [#get_header | Hash]
     # @return [Xid::AuthState]

@@ -95,6 +95,50 @@ public class JwksCacheConcurrencyTests
     }
 
     [Fact]
+    public async Task ExternalSnapshotHit_IsNotTrustedAfterTheStoreExpiresIt()
+    {
+        var store = new ExpiringExternalCache(KeySet);
+        string originSet = PqTestTokens.Jwks(PqTestTokens.Generate(), Kid);
+        var handler = new ScriptedJwksHandler((_, _) => Task.FromResult(Json(originSet)));
+        using var http = new HttpClient(handler);
+        using var cache = new JwksCache(Uri, httpClient: http, externalCache: store);
+
+        var fromSnapshot = await cache.GetKeyAsync(Kid);
+        Assert.Equal(0, handler.Requests);
+
+        // The store's entry expires; the snapshot key must not outlive it in memory.
+        store.Expire();
+        var fromOrigin = await cache.GetKeyAsync(Kid);
+        Assert.Equal(1, handler.Requests);
+        Assert.NotEqual(fromSnapshot.GetEncoded(), fromOrigin.GetEncoded());
+
+        // The origin-fetched set is a fresh local hit: no further store read or origin fetch.
+        int reads = store.Reads;
+        Assert.Equal(fromOrigin.GetEncoded(), (await cache.GetKeyAsync(Kid)).GetEncoded());
+        Assert.Equal(reads, store.Reads);
+        Assert.Equal(1, handler.Requests);
+    }
+
+    [Fact]
+    public async Task ExternalSnapshotHit_StillThrottlesUnknownKids()
+    {
+        var store = new ExpiringExternalCache(KeySet);
+        var handler = new ScriptedJwksHandler((_, _) => Task.FromResult(Json(KeySet)));
+        using var http = new HttpClient(handler);
+        using var cache = new JwksCache(Uri, httpClient: http, externalCache: store);
+        await cache.GetKeyAsync(Kid);
+        Assert.Equal(0, handler.Requests);
+
+        // The snapshot lacks the kid, so the origin is fetched once and starts the interval.
+        await Assert.ThrowsAsync<TokenVerificationException>(() => cache.GetKeyAsync("unknown"));
+        Assert.Equal(1, handler.Requests);
+        int reads = store.Reads;
+        await Assert.ThrowsAsync<TokenVerificationException>(() => cache.GetKeyAsync("other"));
+        Assert.Equal(1, handler.Requests);
+        Assert.Equal(reads, store.Reads);
+    }
+
+    [Fact]
     public async Task WarmRefreshThatFindsItsKey_StillThrottlesMisses()
     {
         var handler = new ScriptedJwksHandler((request, _) =>
@@ -391,5 +435,25 @@ file sealed class SnapshotExternalCache(string snapshot) : IJwksExternalCache
         return snapshot;
     }
 
+    public Task SetAsync(string key, string value, TimeSpan ttl, CancellationToken ct = default) => Task.CompletedTask;
+}
+
+/// <summary>External JWKS store whose single snapshot can be expired by the test.</summary>
+file sealed class ExpiringExternalCache(string snapshot) : IJwksExternalCache
+{
+    private string? _snapshot = snapshot;
+    private int _reads;
+
+    public int Reads => Volatile.Read(ref _reads);
+
+    public void Expire() => Volatile.Write(ref _snapshot, null);
+
+    public Task<string?> GetAsync(string key, CancellationToken ct = default)
+    {
+        Interlocked.Increment(ref _reads);
+        return Task.FromResult(Volatile.Read(ref _snapshot));
+    }
+
+    // Origin writes are not read back, so a later read never sees the origin set.
     public Task SetAsync(string key, string value, TimeSpan ttl, CancellationToken ct = default) => Task.CompletedTask;
 }

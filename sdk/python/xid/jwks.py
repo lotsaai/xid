@@ -41,6 +41,13 @@ def set_logger(logger: logging.Logger) -> None:
     _logger = logger
 
 
+def _unknown_kid(kid: str) -> TokenVerificationError:
+    return TokenVerificationError(
+        f"Public key not found for kid={kid!r}. "
+        "The token may use a rotated key not yet published, or the kid is invalid."
+    )
+
+
 class JwksCache:
     """
     从 JWKS endpoint 拉取公钥并按 kid 缓存。
@@ -74,12 +81,14 @@ class JwksCache:
         # kid -> (public_key_object, algorithm_str)
         self._keys: dict[str, tuple[MLDSA65PublicKey, str]] = {}
         self._fetched_at = float("-inf")
-        self._last_miss_refresh = float("-inf")
+        # End of the last refresh attempt that started the warm-miss interval.
+        self._last_attempt_end = float("-inf")
+        # Message of the last failed origin fetch, cleared by a successful one.
+        self._failure: str | None = None
         self._lock = asyncio.Lock()
 
         if preset_jwks is not None:
             self._load_keys(preset_jwks)
-            self._fetched_at = time.monotonic()
 
     def _is_stale(self) -> bool:
         if self._preset:
@@ -88,6 +97,10 @@ class JwksCache:
 
     def _load_keys(self, data: dict[str, Any]) -> None:
         """解析 JWKS 文档并更新内存 kid 索引。"""
+        self._keys = self._parse_keys(data)
+        self._fetched_at = time.monotonic()
+
+    def _parse_keys(self, data: dict[str, Any]) -> dict[str, tuple[MLDSA65PublicKey, str]]:
         keys: dict[str, tuple[MLDSA65PublicKey, str]] = {}
         seen: set[str] = set()
         entries = data.get("keys")
@@ -118,32 +131,33 @@ class JwksCache:
                 keys[kid] = (MLDSA65PublicKey.from_public_bytes(raw), ALG)
             except ValueError:
                 self._logger.warning("Skipping unparsable ML-DSA-65 JWK.")
+        return keys
 
-        self._keys = keys
-        self._fetched_at = time.monotonic()
+    async def _read_external(self) -> dict[str, tuple[MLDSA65PublicKey, str]] | None:
+        """
+        Read the external JWKS snapshot; return None on a miss or a parse failure.
 
-    async def _refresh(
-        self, http_client: httpx.AsyncClient | None = None, *, bypass_external: bool = False
-    ) -> None:
-        """拉取并解析 JWKS,更新内存缓存。"""
-        if self._preset:
-            return
+        The snapshot is returned without being published: the store enforces its TTL, and a
+        local copy would outlive it.
+        """
+        if self._external_cache is None:
+            return None
+        cached = await self._external_cache.get(self._external_cache_key)
+        if cached is None:
+            return None
+        try:
+            raw = cached if isinstance(cached, bytes) else cached.encode()
+            return self._parse_keys(json_object(raw))
+        except Exception as exc:
+            self._logger.warning(
+                "External JWKS cache hit but parse failed for key=%r: %s",
+                self._external_cache_key,
+                exc,
+            )
+            return None
 
-        if self._external_cache is not None and not bypass_external:
-            cached = await self._external_cache.get(self._external_cache_key)
-            if cached is not None:
-                try:
-                    raw = cached if isinstance(cached, bytes) else cached.encode()
-                    data = json_object(raw)
-                    self._load_keys(data)
-                    return
-                except Exception as exc:
-                    self._logger.warning(
-                        "External JWKS cache hit but parse failed for key=%r: %s",
-                        self._external_cache_key,
-                        exc,
-                    )
-
+    async def _fetch_origin(self, http_client: httpx.AsyncClient | None) -> None:
+        """Fetch JWKS from the origin, publish it in memory and write it to the external cache."""
         own_client = http_client is None
         client = http_client or httpx.AsyncClient(timeout=self._http_timeout)
         try:
@@ -189,28 +203,38 @@ class JwksCache:
         刷新后仍找不到 kid -> 可能是极罕见的轮换竞态,抛 TokenVerificationError。
         """
         async with self._lock:
-            if not self._preset:
-                if self._is_stale():
-                    await self._refresh(http_client)
-                    if kid not in self._keys and self._external_cache is not None:
-                        await self._refresh_on_miss(http_client)
-                    elif kid not in self._keys:
-                        self._last_miss_refresh = time.monotonic()
-                elif kid not in self._keys:
-                    await self._refresh_on_miss(http_client)
+            warm = self._preset or not self._is_stale()
+            if warm:
+                if kid in self._keys:
+                    return self._keys[kid]
+                if self._preset:
+                    raise _unknown_kid(kid)
+                # A warm miss inside the interval shares the last attempt's outcome.
+                if time.monotonic() - self._last_attempt_end < _MISS_REFRESH_INTERVAL:
+                    if self._failure is not None:
+                        raise JwksError(f"JWKS refresh failed: {self._failure}")
+                    raise _unknown_kid(kid)
+            else:
+                # Expired local keys are never served: the store or the origin must answer.
+                snapshot = await self._read_external()
+                if snapshot is not None and kid in snapshot:
+                    return snapshot[kid]
 
+            # Cancellation propagates before the interval or outcome is recorded.
+            try:
+                await self._fetch_origin(http_client)
+            except JwksError as exc:
+                # Keep only the message: the exception would pin its traceback and request.
+                self._failure = str(exc)
+                if warm:
+                    self._last_attempt_end = time.monotonic()
+                raise
+            self._failure = None
+            if warm or kid not in self._keys:
+                self._last_attempt_end = time.monotonic()
             if kid not in self._keys:
-                raise TokenVerificationError(
-                    f"Public key not found for kid={kid!r}. "
-                    "The token may use a rotated key not yet published, or the kid is invalid."
-                )
+                raise _unknown_kid(kid)
             return self._keys[kid]
-
-    async def _refresh_on_miss(self, http_client: httpx.AsyncClient | None) -> None:
-        now = time.monotonic()
-        if now - self._last_miss_refresh >= _MISS_REFRESH_INTERVAL:
-            self._last_miss_refresh = now
-            await self._refresh(http_client, bypass_external=True)
 
     def invalidate(self) -> None:
         """手动清空缓存,强制下次请求重新拉 JWKS。预置 JWKS 模式下为 no-op。"""

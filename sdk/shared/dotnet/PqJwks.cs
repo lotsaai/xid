@@ -77,30 +77,30 @@ internal sealed class PqJwks : IDisposable
     private bool IsFresh(KeySet? keySet, long now) =>
         keySet is not null && now - keySet.FetchedAt < _ttl.TotalMilliseconds;
 
-    private void Publish(Dictionary<string, MLDsaPublicKeyParameters> keys) =>
-        Volatile.Write(ref _keySet, new KeySet(keys, Environment.TickCount64));
+    private void Publish(Dictionary<string, MLDsaPublicKeyParameters> keys, long fetchedAt) =>
+        Volatile.Write(ref _keySet, new KeySet(keys, fetchedAt));
 
     private async Task<MLDsaPublicKeyParameters> RefreshAsync(string kid, CancellationToken ct)
     {
         Dictionary<string, MLDsaPublicKeyParameters> fresh;
+        long fetchedAt;
         bool stale = !IsFresh(Volatile.Read(ref _keySet), Environment.TickCount64);
         try
         {
             // External snapshots must not prevent an origin refresh for a rotated key, so a
-            // snapshot hit is not a finished refresh that waiting lookups share.
+            // snapshot hit is not a finished refresh that waiting lookups share. It is not
+            // published either: the store enforces its TTL, and a local copy would outlive it.
             string? snapshot = stale && _readExternal is not null
                 ? await _readExternal(ct).ConfigureAwait(false) : null;
             if (snapshot is not null && snapshot.Length <= MaxBytes)
             {
                 var cached = PqJwt.ReadKeys(snapshot);
-                if (cached.TryGetValue(kid, out var key))
-                {
-                    Publish(cached);
-                    return key;
-                }
+                if (cached.TryGetValue(kid, out var key)) return key;
             }
             string raw = await FetchAsync(ct).ConfigureAwait(false);
             fresh = PqJwt.ReadKeys(raw);
+            // The TTL runs from the fetch, so a slow store write does not extend it.
+            fetchedAt = Environment.TickCount64;
             if (_writeExternal is not null) await _writeExternal(raw, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -119,7 +119,7 @@ internal sealed class PqJwks : IDisposable
             throw;
         }
         Volatile.Write(ref _failure, null);
-        Publish(fresh);
+        Publish(fresh, fetchedAt);
         Interlocked.Increment(ref _refreshes);
         if (!stale) Interlocked.Exchange(ref _missUntil, Environment.TickCount64 + 5000);
         if (fresh.TryGetValue(kid, out var selected)) return selected;

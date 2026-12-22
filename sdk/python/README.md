@@ -160,6 +160,9 @@ async def me(claims: TokenClaims = Depends(require_auth)):
 | logger             | logging.Logger / None             | None                   | SDK 内部 logger(如 JWK 解析 warning)                |
 | external_cache     | JwksExternalCache / None          | None                   | 多 worker JWKS 外部缓存(Redis 等)                   |
 
+`external_cache` must enforce the TTL passed to `set`. A snapshot hit answers that lookup
+only and is not copied into memory, so lookups read the store again until an origin fetch.
+
 ### `await client.verify_token(token, *, audience) -> TokenClaims`
 
 Accepts only XID ML-DSA-65 access tokens against trusted HTTPS or preset JWKS.
