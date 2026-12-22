@@ -154,7 +154,8 @@ import { verifyToken } from '@xid-kit/backend'
 const result = await verifyToken(accessToken, {
   jwtKey: jwks, // a JWK, a JWKS, or an imported CryptoKey
   issuer: 'https://auth.example.com',
-  authorizedParties: ['app_123'],
+  audience: 'client_abc123', // the requested resource, or the client ID when none was requested
+  authorizedParties: ['client_abc123'],
 })
 
 if (!result.ok) {

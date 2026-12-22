@@ -4234,8 +4234,8 @@ msgid "Construct one <0>XidClient</0> at startup and reuse it. The client caches
 msgstr "在启动时创建一个 <0>XidClient</0> 并复用。客户端在内部缓存 JWKS。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Construct the client. <0>Issuer</0> is required; other fields are optional."
-msgstr "构建客户端。<0>Issuer</0> 必填；其他字段可选。"
+msgid "Construct the client. <0>Issuer</0> is required, and token verification also requires <1>Audience</1>; other fields are optional."
+msgstr "构建客户端。<0>Issuer</0> 必填，令牌验证还需要 <1>Audience</1>；其他字段可选。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Constructor options for JwksCache: jwksUri, ttlSec, fetchFn"
@@ -5932,10 +5932,6 @@ msgstr "嵌入式注册面板"
 msgid "empty"
 msgstr "空"
 
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "empty (skip)"
-msgstr "空（跳过）"
-
 #: apps/console/src/routes/org/OrgWebhooks.tsx
 #: apps/console/src/routes/org/WebhookDetail.tsx
 msgid "Enable endpoint"
@@ -6498,32 +6494,12 @@ msgid "Expand diagram"
 msgstr "展开图表"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected aud claim; nil skips validation"
-msgstr "期望的 aud claim；nil 跳过验证"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected aud claim; None skips validation"
-msgstr "期望的 aud claim；None 跳过验证"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected aud claim; null skips validation"
-msgstr "期望的 aud claim；null 跳过验证"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected aud; null skips validation"
-msgstr "期望的 aud；null 跳过验证"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected audience; null skips validation"
-msgstr "期望的受众；null 跳过验证"
+msgid "Expected aud claim; required for token verification"
+msgstr "期望的 aud claim；令牌验证必填"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Expected failures return Result types; unexpected errors throw AppError."
 msgstr "预期失败返回 Result 类型；意外错误抛出 AppError。"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected JWT aud claim"
-msgstr "期望的 JWT aud claim"
 
 #: apps/console/src/routes/platform/AuditChainVerifyPanel.tsx
 msgid "Expected prev_hash"
@@ -10804,8 +10780,8 @@ msgid "Options for xidClient"
 msgstr "xidClient 的选项"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Options for xidMiddleware: jwtKey, issuer, sessionTokenExchange, protectedRoutes, publicRoutes"
-msgstr "xidMiddleware 的选项：jwtKey、issuer、sessionTokenExchange、protectedRoutes、publicRoutes"
+msgid "Options for xidMiddleware: jwtKey, issuer, audience, sessionTokenExchange, protectedRoutes, publicRoutes"
+msgstr "xidMiddleware 的选项：jwtKey、issuer、audience、sessionTokenExchange、protectedRoutes、publicRoutes"
 
 #: apps/console/src/routes/org/BrandPreview.tsx
 #: apps/server/src/routes/sign-in/IdentifierStep.tsx
@@ -14283,10 +14259,6 @@ msgid "Set by your instance operator as {0}"
 msgstr "由实例运营方设置为 {0}"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Set expected audience claim."
-msgstr "设置期望的 audience claim。"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Set issuer, clientId, redirectUri, and scopes. Call before all other methods."
 msgstr "设置 issuer、clientId、redirectUri 和 scopes。在所有其他方法之前调用。"
 
@@ -15941,6 +15913,10 @@ msgstr "授权许可或刷新令牌无效或已过期。"
 #: packages/i18n/src/messages.ts
 msgid "The authorization request is still pending."
 msgstr "授权请求仍在等待处理。"
+
+#: packages/i18n/src/messages.ts
+msgid "The authorization response signing algorithm is not supported. Use ML-DSA-65."
+msgstr "不支持该授权响应签名算法。请使用 ML-DSA-65。"
 
 #: packages/i18n/src/messages.ts
 msgid "The authorization server does not support this grant type."

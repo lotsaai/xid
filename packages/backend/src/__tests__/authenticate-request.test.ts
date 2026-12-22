@@ -159,6 +159,45 @@ describe('authenticateRequest', () => {
     expect(fetcher).toHaveBeenCalledOnce()
   })
 
+  it('pins each token flow to the audience Core issues for it', async () => {
+    const issuer = 'https://acme.xid.dev'
+    const key = await makeMlDsaKey('kid_flows')
+    // POST /v1/sessions/token signs aud = azp = client_id = issuer; /token without resource signs aud = client_id.
+    const exchanged = await mintToken(key, payload({ aud: issuer, azp: issuer, client_id: issuer }))
+    const access = await mintToken(key, payload())
+    const viaExchange = (audience: string) =>
+      authenticate(
+        new Request('https://app.example.com/api', {
+          headers: { cookie: '__Host-xid.rt.sess_xyz=opaque-refresh' },
+        }),
+        {
+          jwtKey: key.publicJwk,
+          now: NOW,
+          issuer,
+          audience,
+          sessionTokenExchange: {
+            endpoint: '/v1/sessions/token',
+            fetcher: (async () => Response.json({ token: exchanged })) as typeof fetch,
+          },
+        },
+      )
+    const viaBearer = (audience: string) =>
+      authenticate(
+        new Request('https://app.example.com/api', {
+          headers: { authorization: `Bearer ${access}` },
+        }),
+        { jwtKey: key.publicJwk, now: NOW, issuer, audience },
+      )
+
+    expect((await viaExchange(issuer)).isSignedIn).toBe(true)
+    expect(await viaExchange('client_abc')).toEqual({
+      isSignedIn: false,
+      reason: 'audience_mismatch',
+    })
+    expect((await viaBearer('client_abc')).isSignedIn).toBe(true)
+    expect(await viaBearer(issuer)).toEqual({ isSignedIn: false, reason: 'audience_mismatch' })
+  })
+
   it('never sends Core cookies to a cross-origin exchange endpoint', async () => {
     const key = await makeMlDsaKey('kid_exchange_origin')
     const fetcher = vi.fn()

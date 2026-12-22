@@ -4234,8 +4234,8 @@ msgid "Construct one <0>XidClient</0> at startup and reuse it. The client caches
 msgstr "起動時に <0>XidClient</0> を 1 つ作成して再利用します。クライアントは内部で JWKS をキャッシュします。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Construct the client. <0>Issuer</0> is required; other fields are optional."
-msgstr "クライアントを構築します。<0>Issuer</0> は必須で、他のフィールドはオプションです。"
+msgid "Construct the client. <0>Issuer</0> is required, and token verification also requires <1>Audience</1>; other fields are optional."
+msgstr "クライアントを構築します。<0>Issuer</0> は必須で、トークン検証には <1>Audience</1> も必要です。他のフィールドはオプションです。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Constructor options for JwksCache: jwksUri, ttlSec, fetchFn"
@@ -5932,10 +5932,6 @@ msgstr "埋め込み登録パネル"
 msgid "empty"
 msgstr "（空）"
 
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "empty (skip)"
-msgstr "（スキップ）"
-
 #: apps/console/src/routes/org/OrgWebhooks.tsx
 #: apps/console/src/routes/org/WebhookDetail.tsx
 msgid "Enable endpoint"
@@ -6498,32 +6494,12 @@ msgid "Expand diagram"
 msgstr "図を拡大"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected aud claim; nil skips validation"
-msgstr "expected aud クレーム。nil は検証をスキップします"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected aud claim; None skips validation"
-msgstr "expected aud クレーム。None は検証をスキップします"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected aud claim; null skips validation"
-msgstr "expected aud クレーム。null は検証をスキップします"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected aud; null skips validation"
-msgstr "expected aud。null は検証をスキップします"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected audience; null skips validation"
-msgstr "expected audience。null は検証をスキップします"
+msgid "Expected aud claim; required for token verification"
+msgstr "expected aud クレーム。トークン検証に必須です"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Expected failures return Result types; unexpected errors throw AppError."
 msgstr "想定される失敗は Result 型を返します。予期しないエラーは AppError をスローします。"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected JWT aud claim"
-msgstr "expected JWT aud クレーム"
 
 #: apps/console/src/routes/platform/AuditChainVerifyPanel.tsx
 msgid "Expected prev_hash"
@@ -10804,8 +10780,8 @@ msgid "Options for xidClient"
 msgstr "xidClient のオプション"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Options for xidMiddleware: jwtKey, issuer, sessionTokenExchange, protectedRoutes, publicRoutes"
-msgstr "xidMiddleware のオプション：jwtKey、issuer、sessionTokenExchange、protectedRoutes、publicRoutes"
+msgid "Options for xidMiddleware: jwtKey, issuer, audience, sessionTokenExchange, protectedRoutes, publicRoutes"
+msgstr "xidMiddleware のオプション：jwtKey、issuer、audience、sessionTokenExchange、protectedRoutes、publicRoutes"
 
 #: apps/console/src/routes/org/BrandPreview.tsx
 #: apps/server/src/routes/sign-in/IdentifierStep.tsx
@@ -14283,10 +14259,6 @@ msgid "Set by your instance operator as {0}"
 msgstr "インスタンスの運用者が {0} として設定"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Set expected audience claim."
-msgstr "期待される audience クレームを設定します。"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Set issuer, clientId, redirectUri, and scopes. Call before all other methods."
 msgstr "issuer、clientId、redirectUri、scopes を設定します。他のすべてのメソッドより前に呼び出します。"
 
@@ -15941,6 +15913,10 @@ msgstr "認可グラントまたはリフレッシュトークンが無効、ま
 #: packages/i18n/src/messages.ts
 msgid "The authorization request is still pending."
 msgstr "認可リクエストはまだ保留中です。"
+
+#: packages/i18n/src/messages.ts
+msgid "The authorization response signing algorithm is not supported. Use ML-DSA-65."
+msgstr "この認可レスポンス署名アルゴリズムはサポートされていません。ML-DSA-65 を使用してください。"
 
 #: packages/i18n/src/messages.ts
 msgid "The authorization server does not support this grant type."

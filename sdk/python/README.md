@@ -38,6 +38,7 @@ client = XidClient(
 # 纯 networkless(预置 JWKS,不发 HTTP)
 client = XidClient(
     issuer="https://xid.dev",
+    audience="https://api.yourapp.com",
     preset_jwks={"keys": [...]},  # 从控制台或 /.well-known/jwks.json 导出
 )
 ```
@@ -121,7 +122,7 @@ from fastapi import FastAPI, Depends, HTTPException, Request
 from xid import XidClient, TokenClaims
 
 app = FastAPI()
-xid = XidClient(issuer="https://xid.dev")
+xid = XidClient(issuer="https://xid.dev", audience="https://api.yourapp.com")
 
 @app.on_event("shutdown")
 async def shutdown():

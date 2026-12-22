@@ -60,6 +60,8 @@ export default {
     const state = await authenticateRequest(request, {
       jwtKey: env.XID_JWKS_PUBLIC_KEY,
       issuer: 'https://xid.dev',
+      // /v1/sessions/token JWTs use the issuer as their audience.
+      audience: 'https://xid.dev',
       // Only when /v1/sessions/token on this exact origin is routed to XID Core:
       sessionTokenExchange: { endpoint: '/v1/sessions/token' },
     })

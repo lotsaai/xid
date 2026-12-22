@@ -342,6 +342,126 @@ test('public browser SDK examples use the implemented client configuration contr
   assert.match(astroCode, /if \(!result\.ok\)/u)
 })
 
+test('server verifier examples pin the trusted issuer and flow-specific audience', async () => {
+  const bundle = await loadSourceAst()
+  const documents = new Map(bundle.documents.map((document) => [document.slug, document]))
+  const codeBlock = (slug, marker) => {
+    const blocks = (documents.get(slug)?.sections ?? []).flatMap((section) =>
+      section.blocks.filter((block) => block.kind === 'code' && block.value.includes(marker)),
+    )
+    assert.equal(blocks.length, 1, `${slug} must contain exactly one ${marker} example`)
+    return blocks[0].value
+  }
+  // Option values of the top-level object that opens at `marker`, without trailing comments.
+  const optionsOf = (code, marker) => {
+    const start = code.indexOf(marker)
+    assert.notEqual(start, -1, `${marker} is missing`)
+    const end = code.slice(start).search(/^\s*\}\)?,?$/mu)
+    assert.notEqual(end, -1, `${marker} options object is not closed`)
+    const body = code.slice(start, start + end)
+    const option = (name) =>
+      body.match(new RegExp(`^\\s+${name}:\\s*(\\S+?),?(?:\\s+//.*)?$`, 'mu'))?.[1] ?? null
+    return {
+      issuer: option('issuer'),
+      audience: option('audience'),
+      exchange: /sessionTokenExchange:/u.test(body),
+      sessionStorage: /^\s+sessionStorage,?$/mu.test(body),
+    }
+  }
+  const homePage = await readFile(path.join(SITE_ROOT, 'src/components/HomePage.astro'), 'utf8')
+  const homeLines = homePage.match(/const serverExample = \[([\s\S]*?)\]\.join\("\\n"\)/u)?.[1]
+  assert.ok(homeLines, 'HomePage server example is missing')
+  const homeClientId = homePage.match(/const exampleClientId = "([^"]+)"/u)?.[1]
+  assert.ok(homeClientId, 'HomePage exampleClientId is missing')
+  const homeExample = JSON.parse(`[${homeLines.trim().replace(/,$/u, '')}]`).join('\n')
+
+  const xid = "'https://xid.dev'"
+  const cases = [
+    // The homepage pairs this example with a decoded access token whose aud is exampleClientId.
+    ['HomePage', 'authenticateRequest(', xid, `'${homeClientId}'`, false],
+    ['getting-started', 'authenticateRequest(', xid, "'client_abc123'", false],
+    ['sdks/backend', 'authenticateRequest(', xid, xid, true],
+    ['sdks/backend', 'verifyToken(', xid, "'my-api'", false],
+    ['sdks/nextjs', 'xidMiddleware(', xid, xid, true],
+    ['sdks/nuxt', 'createXidServerMiddleware(', xid, xid, true],
+    ['sdks/svelte', 'handleXid(', xid, xid, true],
+    ['sdks/astro', 'xidIntegration(', xid, xid, true],
+    ['sdks/astro', 'createXidMiddleware(', xid, xid, true],
+    ['sdks/remix', 'const authOptions = {', xid, 'process.env.XID_CLIENT_ID!', false],
+  ]
+  for (const [slug, marker, issuer, audience, exchange] of cases) {
+    const code = slug === 'HomePage' ? homeExample : codeBlock(slug, marker)
+    const options = optionsOf(code, marker)
+    assert.equal(options.issuer, issuer, `${slug} ${marker} must pin the trusted issuer`)
+    assert.equal(
+      options.audience,
+      audience,
+      `${slug} ${marker} must pin the flow-specific audience`,
+    )
+    assert.equal(options.exchange, exchange, `${slug} ${marker} session exchange presence`)
+    if (exchange) {
+      assert.equal(
+        options.audience,
+        options.issuer,
+        `${slug} session exchange JWTs use aud = issuer`,
+      )
+      assert.equal(
+        options.sessionStorage,
+        false,
+        `${slug} must not mix exchange and callback tokens`,
+      )
+    }
+  }
+
+  const remixCode = documents
+    .get('sdks/remix')
+    .sections.flatMap((section) => section.blocks.filter((block) => block.kind === 'code'))
+    .map((block) => block.value)
+  for (const call of ['createXidSessionStorage', 'getAuth, requireAuth']) {
+    const code = remixCode.find((value) => value.includes(`import { ${call} }`))
+    assert.match(
+      code ?? '',
+      /from '@xid-kit\/remix\/server'/u,
+      `Remix ${call} must import the server entry`,
+    )
+  }
+
+  // Python keyword arguments and .NET initializers: values only, independent of layout and comments.
+  for (const [slug, marker, audience] of [
+    ['sdks/python', 'client = XidClient(', 'https://api.yourapp.com'],
+    ['sdks/python', 'xid = XidClient(', 'https://api.yourapp.com'],
+    ['sdks/dotnet', 'AddXid', 'your-client-id'],
+    ['sdks/dotnet', 'new XidClient', 'your-client-id'],
+  ]) {
+    const code = codeBlock(slug, marker)
+    const value = (key) => code.match(new RegExp(`\\b${key}\\s*=\\s*"([^"]*)"`, 'iu'))?.[1]
+    assert.equal(value('issuer'), 'https://xid.dev', `${slug} ${marker} must pin the issuer`)
+    assert.equal(value('audience'), audience, `${slug} ${marker} must pin the audience`)
+  }
+
+  for (const slug of [
+    'sdks/go',
+    'sdks/rust',
+    'sdks/python',
+    'sdks/ruby',
+    'sdks/php',
+    'sdks/java',
+    'sdks/dotnet',
+  ]) {
+    const rows = documents
+      .get(slug)
+      .sections.flatMap((section) => section.blocks.filter((block) => block.kind === 'table'))
+      .flatMap((table) => table.rows)
+      .filter((row) => /^\.?(?:with_)?audience\b/iu.test(row[0]?.value ?? ''))
+    assert.equal(rows.length, 1, `${slug} must document one audience option`)
+    assert.equal(
+      rows[0].at(-1).message,
+      'Expected aud claim; required for token verification',
+      `${slug} audience must not be documented as optional`,
+    )
+  }
+})
+
 test('public native SDK documents match the authorization-code-only client contract', async () => {
   const bundle = await loadSourceAst()
   const documents = new Map(bundle.documents.map((document) => [document.slug, document]))

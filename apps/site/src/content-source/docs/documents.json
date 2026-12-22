@@ -284,7 +284,7 @@
             {
               "kind": "code",
               "language": "ts",
-              "value": "import { authenticateRequest } from '@xid-kit/backend'\n\nconst state = await authenticateRequest(request, {\n  jwtKey: env.XID_JWKS_PUBLIC_KEY,\n  issuer: 'https://xid.dev',\n})\nif (!state.isSignedIn) return new Response('Unauthorized', { status: 401 })",
+              "value": "import { authenticateRequest } from '@xid-kit/backend'\n\nconst state = await authenticateRequest(request, {\n  jwtKey: env.XID_JWKS_PUBLIC_KEY,\n  issuer: 'https://xid.dev',\n  audience: 'client_abc123', // the requested resource, or the client ID when none was requested\n})\nif (!state.isSignedIn) return new Response('Unauthorized', { status: 401 })",
               "sourcePosition": "apps/site/src/content-source/docs/documents.json:getting-started/start-on-xid-cloud/backend"
             },
             {
@@ -7204,7 +7204,7 @@
             {
               "kind": "code",
               "language": "ts",
-              "value": "import { authenticateRequest } from '@xid-kit/backend'\n\nconst state = await authenticateRequest(request, {\n  jwtKey: env.XID_JWKS_PUBLIC_KEY,\n  issuer: 'https://xid.dev',\n  sessionTokenExchange: { endpoint: '/v1/sessions/token' },\n})\nif (state.isSignedIn) {\n  console.log(state.userId)\n}",
+              "value": "import { authenticateRequest } from '@xid-kit/backend'\n\nconst state = await authenticateRequest(request, {\n  jwtKey: env.XID_JWKS_PUBLIC_KEY,\n  issuer: 'https://xid.dev',\n  // /v1/sessions/token JWTs use the issuer as their audience.\n  audience: 'https://xid.dev',\n  sessionTokenExchange: { endpoint: '/v1/sessions/token' },\n})\nif (state.isSignedIn) {\n  console.log(state.userId)\n}",
               "sourcePosition": "apps/server/src/routes/docs/sdk-docs/backend.tsx:27"
             }
           ]
@@ -8551,7 +8551,7 @@
             {
               "kind": "code",
               "language": "ts",
-              "value": "import { xidMiddleware } from '@xid-kit/nextjs'\n\nexport default xidMiddleware({\n  jwtKey: JSON.parse(process.env.XID_JWKS_PUBLIC_KEY!),\n  issuer: 'https://xid.dev',\n  // This same-origin path must be routed to XID Core.\n  sessionTokenExchange: { endpoint: '/v1/sessions/token' },\n})\n\nexport const config = {\n  matcher: ['/dashboard(.*)', '/api/protected(.*)'],\n}",
+              "value": "import { xidMiddleware } from '@xid-kit/nextjs'\n\nexport default xidMiddleware({\n  jwtKey: JSON.parse(process.env.XID_JWKS_PUBLIC_KEY!),\n  issuer: 'https://xid.dev',\n  // /v1/sessions/token JWTs use the issuer as their audience.\n  audience: 'https://xid.dev',\n  // This same-origin path must be routed to XID Core.\n  sessionTokenExchange: { endpoint: '/v1/sessions/token' },\n})\n\nexport const config = {\n  matcher: ['/dashboard(.*)', '/api/protected(.*)'],\n}",
               "sourcePosition": "apps/server/src/routes/docs/sdk-docs/nextjs.tsx:18"
             }
           ]
@@ -8759,8 +8759,8 @@
                   },
                   {
                     "kind": "message",
-                    "id": "5zzEYF",
-                    "message": "Options for xidMiddleware: jwtKey, issuer, sessionTokenExchange, protectedRoutes, publicRoutes",
+                    "id": "GKoiV4",
+                    "message": "Options for xidMiddleware: jwtKey, issuer, audience, sessionTokenExchange, protectedRoutes, publicRoutes",
                     "values": {},
                     "tags": {}
                   }
@@ -10198,7 +10198,7 @@
             {
               "kind": "code",
               "language": "ts",
-              "value": "// server/middleware/xid.ts\nimport { createXidServerMiddleware } from '@xid-kit/nuxt'\n\nexport default createXidServerMiddleware({\n  jwtKey: JSON.parse(process.env.XID_JWKS_PUBLIC_KEY!),\n  issuer: 'https://acme.xid.dev',\n  sessionTokenExchange: { endpoint: '/v1/sessions/token' },\n  requestOrigin: process.env.XID_APP_ORIGIN!,\n  protectedRoutes: ['/api/admin'],\n})",
+              "value": "// server/middleware/xid.ts\nimport { createXidServerMiddleware } from '@xid-kit/nuxt'\n\nexport default createXidServerMiddleware({\n  jwtKey: JSON.parse(process.env.XID_JWKS_PUBLIC_KEY!),\n  issuer: 'https://xid.dev',\n  // /v1/sessions/token JWTs use the issuer as their audience.\n  audience: 'https://xid.dev',\n  sessionTokenExchange: { endpoint: '/v1/sessions/token' },\n  requestOrigin: process.env.XID_APP_ORIGIN!,\n  protectedRoutes: ['/api/admin'],\n})",
               "sourcePosition": "apps/server/src/routes/docs/sdk-docs/nuxt.tsx:65"
             }
           ]
@@ -10329,7 +10329,7 @@
                   },
                   {
                     "kind": "literal",
-                    "value": "jwtKey, issuer, authorizedParties, sessionTokenExchange, requestOrigin, protectedRoutes, onUnauthenticated"
+                    "value": "jwtKey, issuer, audience, authorizedParties, sessionTokenExchange, requestOrigin, protectedRoutes, onUnauthenticated"
                   }
                 ]
               ]
@@ -10532,7 +10532,7 @@
             {
               "kind": "code",
               "language": "ts",
-              "value": "// src/hooks.server.ts\nimport { handleXid } from '@xid-kit/svelte/server'\n\nexport const handle = handleXid({\n  jwtKey: JSON.parse(process.env.XID_JWKS_PUBLIC_KEY!),\n  issuer: 'https://xid.dev',\n  sessionTokenExchange: { endpoint: '/v1/sessions/token' },\n  protectedRoutes: ['/dashboard', '/account'],\n  signInUrl: '/sign-in',\n})",
+              "value": "// src/hooks.server.ts\nimport { handleXid } from '@xid-kit/svelte/server'\n\nexport const handle = handleXid({\n  jwtKey: JSON.parse(process.env.XID_JWKS_PUBLIC_KEY!),\n  issuer: 'https://xid.dev',\n  // /v1/sessions/token JWTs use the issuer as their audience.\n  audience: 'https://xid.dev',\n  sessionTokenExchange: { endpoint: '/v1/sessions/token' },\n  protectedRoutes: ['/dashboard', '/account'],\n  signInUrl: '/sign-in',\n})",
               "sourcePosition": "apps/server/src/routes/docs/sdk-docs/svelte.tsx:100"
             }
           ]
@@ -11530,7 +11530,7 @@
             {
               "kind": "code",
               "language": "js",
-              "value": "// astro.config.mjs\nimport { defineConfig } from 'astro/config'\nimport { xidIntegration } from '@xid-kit/astro'\nimport node from '@astrojs/node'\n\nconst jwtKeyJson = process.env.XID_JWKS_PUBLIC_KEY\nif (!jwtKeyJson) throw new Error('Missing XID_JWKS_PUBLIC_KEY')\n\nexport default defineConfig({\n  output: 'server',\n  adapter: node({ mode: 'standalone' }),\n  integrations: [\n    xidIntegration({\n      // This combined SSR setup requires Core routes on the application's exact origin.\n      browser: { mode: 'same-origin' },\n      jwtKey: JSON.parse(jwtKeyJson),\n      issuer: 'https://app.example.com',\n      sessionTokenExchange: { endpoint: '/v1/sessions/token' },\n      protectedRoutes: ['/dashboard', '/account'],\n      signInUrl: '/sign-in',\n    }),\n  ],\n})",
+              "value": "// astro.config.mjs\nimport { defineConfig } from 'astro/config'\nimport { xidIntegration } from '@xid-kit/astro'\nimport node from '@astrojs/node'\n\nconst jwtKeyJson = process.env.XID_JWKS_PUBLIC_KEY\nif (!jwtKeyJson) throw new Error('Missing XID_JWKS_PUBLIC_KEY')\n\nexport default defineConfig({\n  output: 'server',\n  adapter: node({ mode: 'standalone' }),\n  integrations: [\n    xidIntegration({\n      // This combined SSR setup requires Core routes on the application's exact origin.\n      browser: { mode: 'same-origin' },\n      jwtKey: JSON.parse(jwtKeyJson),\n      issuer: 'https://xid.dev',\n      // /v1/sessions/token JWTs use the issuer as their audience.\n      audience: 'https://xid.dev',\n      sessionTokenExchange: { endpoint: '/v1/sessions/token' },\n      protectedRoutes: ['/dashboard', '/account'],\n      signInUrl: '/sign-in',\n    }),\n  ],\n})",
               "sourcePosition": "apps/server/src/routes/docs/sdk-docs/astro.tsx:28"
             }
           ]
@@ -11547,7 +11547,7 @@
             {
               "kind": "code",
               "language": "ts",
-              "value": "// src/middleware.ts\nimport { sequence } from 'astro:middleware'\nimport { createXidMiddleware } from '@xid-kit/astro'\n\nexport const onRequest = sequence(\n  createXidMiddleware({\n    jwtKey: JSON.parse(import.meta.env.XID_JWKS_PUBLIC_KEY),\n    issuer: 'https://xid.dev',\n    sessionTokenExchange: { endpoint: '/v1/sessions/token' },\n    protectedRoutes: ['/dashboard', '/account'],\n    signInUrl: '/sign-in',\n  }),\n)",
+              "value": "// src/middleware.ts\nimport { sequence } from 'astro:middleware'\nimport { createXidMiddleware } from '@xid-kit/astro'\n\nexport const onRequest = sequence(\n  createXidMiddleware({\n    jwtKey: JSON.parse(import.meta.env.XID_JWKS_PUBLIC_KEY),\n    issuer: 'https://xid.dev',\n    // /v1/sessions/token JWTs use the issuer as their audience.\n    audience: 'https://xid.dev',\n    sessionTokenExchange: { endpoint: '/v1/sessions/token' },\n    protectedRoutes: ['/dashboard', '/account'],\n    signInUrl: '/sign-in',\n  }),\n)",
               "sourcePosition": "apps/server/src/routes/docs/sdk-docs/astro.tsx:48"
             }
           ]
@@ -11849,7 +11849,7 @@
             {
               "kind": "code",
               "language": "ts",
-              "value": "// app/sessions.server.ts\nimport { createXidSessionStorage } from '@xid-kit/remix'\nimport { db } from '~/db.server'\n\nexport const sessionStorage = createXidSessionStorage({\n  secret: process.env.SESSION_SECRET!, // required: cookie signing secret\n  strategy: {\n    async createData(data, expires) {\n      const id = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url')\n      await db.sessions.insert({ id, data, expires })\n      return id\n    },\n    async readData(id) {\n      const row = await db.sessions.findLive(id)\n      return row?.data ?? null\n    },\n    async updateData(id, data, expires) {\n      const updated = await db.sessions.updateLive(id, { data, expires })\n      if (!updated) throw new Error('session record not found')\n    },\n    async deleteData(id) {\n      await db.sessions.delete(id)\n    },\n  },\n  // cookieName: '__xid_session', maxAge: 2592000, secure: true\n})",
+              "value": "// app/sessions.server.ts\nimport { createXidSessionStorage } from '@xid-kit/remix/server'\nimport { db } from '~/db.server'\n\nexport const sessionStorage = createXidSessionStorage({\n  secret: process.env.SESSION_SECRET!, // required: cookie signing secret\n  strategy: {\n    async createData(data, expires) {\n      const id = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url')\n      await db.sessions.insert({ id, data, expires })\n      return id\n    },\n    async readData(id) {\n      const row = await db.sessions.findLive(id)\n      return row?.data ?? null\n    },\n    async updateData(id, data, expires) {\n      const updated = await db.sessions.updateLive(id, { data, expires })\n      if (!updated) throw new Error('session record not found')\n    },\n    async deleteData(id) {\n      await db.sessions.delete(id)\n    },\n  },\n  // cookieName: '__xid_session', maxAge: 2592000, secure: true\n})",
               "sourcePosition": "apps/server/src/routes/docs/sdk-docs/remix.tsx:21"
             }
           ]
@@ -11889,7 +11889,7 @@
             {
               "kind": "code",
               "language": "ts",
-              "value": "import { getAuth, requireAuth } from '@xid-kit/remix'\nimport { json, redirect } from '@remix-run/node'\nimport type { LoaderFunctionArgs } from '@remix-run/node'\nimport { sessionStorage } from '~/sessions.server'\n\nconst jwtKey = JSON.parse(process.env.XID_JWKS_PUBLIC_KEY!)\nconst authOptions = {\n  jwtKey,\n  sessionStorage,\n  sessionTokenExchange: { endpoint: '/v1/sessions/token' },\n}\n\n// Optional check\nexport async function loader({ request }: LoaderFunctionArgs) {\n  const auth = await getAuth(request, authOptions)\n  if (!auth.userId) return redirect('/login')\n  return json({ userId: auth.userId, orgId: auth.orgId })\n}\n\n// Guard: throws redirect automatically when unauthenticated\nexport async function protectedLoader({ request }: LoaderFunctionArgs) {\n  const auth = await requireAuth(request, authOptions, { redirectPath: '/login' })\n  return json({ userId: auth.userId })\n}",
+              "value": "import { getAuth, requireAuth } from '@xid-kit/remix/server'\nimport { json, redirect } from '@remix-run/node'\nimport type { LoaderFunctionArgs } from '@remix-run/node'\nimport { sessionStorage } from '~/sessions.server'\n\nconst jwtKey = JSON.parse(process.env.XID_JWKS_PUBLIC_KEY!)\nconst authOptions = {\n  jwtKey,\n  // Issuer whose /token endpoint handleCallback uses (default https://xid.dev/token).\n  issuer: 'https://xid.dev',\n  // handleCallback sends no resource, so the access token audience is the client ID.\n  audience: process.env.XID_CLIENT_ID!,\n  sessionStorage,\n}\n\n// Optional check\nexport async function loader({ request }: LoaderFunctionArgs) {\n  const auth = await getAuth(request, authOptions)\n  if (!auth.userId) return redirect('/login')\n  return json({ userId: auth.userId, orgId: auth.orgId })\n}\n\n// Guard: throws redirect automatically when unauthenticated\nexport async function protectedLoader({ request }: LoaderFunctionArgs) {\n  const auth = await requireAuth(request, authOptions, { redirectPath: '/login' })\n  return json({ userId: auth.userId })\n}",
               "sourcePosition": "apps/server/src/routes/docs/sdk-docs/remix.tsx:38"
             }
           ]
@@ -13636,11 +13636,14 @@
                   },
                   {
                     "kind": "message",
-                    "id": "iuaMfD",
-                    "message": "Construct the client. <0>Issuer</0> is required; other fields are optional.",
+                    "id": "gyHjXN",
+                    "message": "Construct the client. <0>Issuer</0> is required, and token verification also requires <1>Audience</1>; other fields are optional.",
                     "values": {},
                     "tags": {
                       "0": {
+                        "kind": "inlineCode"
+                      },
+                      "1": {
                         "kind": "inlineCode"
                       }
                     }
@@ -13795,16 +13798,13 @@
                     "value": "Audience"
                   },
                   {
-                    "kind": "message",
-                    "id": "InJnWY",
-                    "message": "empty (skip)",
-                    "values": {},
-                    "tags": {}
+                    "kind": "inlineCode",
+                    "value": "\"\""
                   },
                   {
                     "kind": "message",
-                    "id": "m-oBaQ",
-                    "message": "Expected JWT aud claim",
+                    "id": "CUFTEP",
+                    "message": "Expected aud claim; required for token verification",
                     "values": {},
                     "tags": {}
                   }
@@ -14138,8 +14138,8 @@
                   },
                   {
                     "kind": "message",
-                    "id": "ziDb9D",
-                    "message": "Set expected audience claim.",
+                    "id": "CUFTEP",
+                    "message": "Expected aud claim; required for token verification",
                     "values": {},
                     "tags": {}
                   }
@@ -14444,7 +14444,7 @@
             {
               "kind": "code",
               "language": "python",
-              "value": "from xid import XidClient\n\nclient = XidClient(\n    issuer=\"https://xid.dev\",\n    audience=\"https://api.yourapp.com\",  # optional\n)\n\n# Verify a token\nclaims = await client.verify_token(\"eyJ...\")\nprint(claims.sub, claims.email, claims.scope)\n\n# Authenticate a request (Bearer-only by default)\nstatus = await client.authenticate_request(headers=dict(request.headers))\nif not status.authenticated:\n    raise Unauthorized()\nuser_id = status.claims.sub\n\n# Explicit same-origin Core session -> JWT exchange\ntoken = await client.exchange_session_token(\n    incoming_request_url=\"https://app.example.com/account\",\n    cookie_header=request.headers[\"cookie\"],\n)",
+              "value": "from xid import XidClient\n\nclient = XidClient(\n    issuer=\"https://xid.dev\",\n    audience=\"https://api.yourapp.com\",  # Required for token verification.\n)\n\n# Verify a token\nclaims = await client.verify_token(\"eyJ...\")\nprint(claims.sub, claims.email, claims.scope)\n\n# Authenticate a request (Bearer-only by default)\nstatus = await client.authenticate_request(headers=dict(request.headers))\nif not status.authenticated:\n    raise Unauthorized()\nuser_id = status.claims.sub\n\n# Explicit same-origin Core session -> JWT exchange\ntoken = await client.exchange_session_token(\n    incoming_request_url=\"https://app.example.com/account\",\n    cookie_header=request.headers[\"cookie\"],\n)",
               "sourcePosition": "apps/server/src/routes/docs/sdk-docs/native-server-python.tsx:31"
             }
           ]
@@ -14478,7 +14478,7 @@
             {
               "kind": "code",
               "language": "python",
-              "value": "from fastapi import FastAPI, Depends, HTTPException, Request\nfrom xid import XidClient, TokenClaims\n\napp = FastAPI()\nxid = XidClient(issuer=\"https://xid.dev\")\n\n@app.on_event(\"shutdown\")\nasync def shutdown():\n    await xid.aclose()\n\nasync def require_auth(request: Request) -> TokenClaims:\n    status = await xid.authenticate_request(dict(request.headers))\n    if not status.authenticated:\n        raise HTTPException(status_code=401)\n    return status.claims\n\n@app.get(\"/me\")\nasync def me(claims: TokenClaims = Depends(require_auth)):\n    return {\"sub\": claims.sub, \"email\": claims.email}",
+              "value": "from fastapi import FastAPI, Depends, HTTPException, Request\nfrom xid import XidClient, TokenClaims\n\napp = FastAPI()\nxid = XidClient(issuer=\"https://xid.dev\", audience=\"https://api.yourapp.com\")\n\n@app.on_event(\"shutdown\")\nasync def shutdown():\n    await xid.aclose()\n\nasync def require_auth(request: Request) -> TokenClaims:\n    status = await xid.authenticate_request(dict(request.headers))\n    if not status.authenticated:\n        raise HTTPException(status_code=401)\n    return status.claims\n\n@app.get(\"/me\")\nasync def me(claims: TokenClaims = Depends(require_auth)):\n    return {\"sub\": claims.sub, \"email\": claims.email}",
               "sourcePosition": "apps/server/src/routes/docs/sdk-docs/native-server-python.tsx:68"
             }
           ]
@@ -14549,8 +14549,8 @@
                   },
                   {
                     "kind": "message",
-                    "id": "ICtN-5",
-                    "message": "Expected aud claim; None skips validation",
+                    "id": "CUFTEP",
+                    "message": "Expected aud claim; required for token verification",
                     "values": {},
                     "tags": {}
                   }
@@ -14986,8 +14986,8 @@
                   },
                   {
                     "kind": "message",
-                    "id": "vVjmTp",
-                    "message": "Expected aud claim; nil skips validation",
+                    "id": "CUFTEP",
+                    "message": "Expected aud claim; required for token verification",
                     "values": {},
                     "tags": {}
                   }
@@ -15360,8 +15360,8 @@
                   },
                   {
                     "kind": "message",
-                    "id": "wJcSQz",
-                    "message": "Expected audience; null skips validation",
+                    "id": "CUFTEP",
+                    "message": "Expected aud claim; required for token verification",
                     "values": {},
                     "tags": {}
                   }
@@ -15834,8 +15834,8 @@
                   },
                   {
                     "kind": "message",
-                    "id": "WReSX7",
-                    "message": "Expected aud; null skips validation",
+                    "id": "CUFTEP",
+                    "message": "Expected aud claim; required for token verification",
                     "values": {},
                     "tags": {}
                   }
@@ -16112,7 +16112,7 @@
             {
               "kind": "code",
               "language": "csharp",
-              "value": "// Program.cs\nusing Xid;\n\nbuilder.Services.AddXid(options =>\n{\n    options.Issuer   = \"https://xid.dev\";\n    options.Audience = \"your-client-id\"; // optional\n});",
+              "value": "// Program.cs\nusing Xid;\n\nbuilder.Services.AddXid(options =>\n{\n    options.Issuer   = \"https://xid.dev\";\n    options.Audience = \"your-client-id\"; // Required: requested resource, or the client ID\n});",
               "sourcePosition": "apps/server/src/routes/docs/sdk-docs/native-server-dotnet.tsx:26"
             }
           ]
@@ -16146,7 +16146,7 @@
             {
               "kind": "code",
               "language": "csharp",
-              "value": "using Xid;\n\nvar client = new XidClient(new XidOptions { Issuer = \"https://xid.dev\" });\n\ntry\n{\n    var claims = await client.VerifyTokenAsync(\"eyJ...\");\n    Console.WriteLine($\"sub={claims.Sub} email={claims.Email}\");\n}\ncatch (TokenVerificationException ex)\n{\n    Console.WriteLine($\"Invalid token: {ex.Message}\");\n}",
+              "value": "using Xid;\n\nvar client = new XidClient(new XidOptions { Issuer = \"https://xid.dev\", Audience = \"your-client-id\" });\n\ntry\n{\n    var claims = await client.VerifyTokenAsync(\"eyJ...\");\n    Console.WriteLine($\"sub={claims.Sub} email={claims.Email}\");\n}\ncatch (TokenVerificationException ex)\n{\n    Console.WriteLine($\"Invalid token: {ex.Message}\");\n}",
               "sourcePosition": "apps/server/src/routes/docs/sdk-docs/native-server-dotnet.tsx:56"
             }
           ]
@@ -16234,8 +16234,8 @@
                   },
                   {
                     "kind": "message",
-                    "id": "yJuhD4",
-                    "message": "Expected aud claim; null skips validation",
+                    "id": "CUFTEP",
+                    "message": "Expected aud claim; required for token verification",
                     "values": {},
                     "tags": {}
                   }
@@ -20564,10 +20564,6 @@
       "message": "JWT bearer and SAML bearer assertion grants are not enabled. Registration rejects assertion grant metadata until a trust root exists."
     },
     {
-      "id": "ICtN-5",
-      "message": "Expected aud claim; None skips validation"
-    },
-    {
       "id": "IDpnw7",
       "message": "SPA"
     },
@@ -20602,10 +20598,6 @@
     {
       "id": "IkN-fq",
       "message": "Context key used to store auth result ('xidAuth')"
-    },
-    {
-      "id": "InJnWY",
-      "message": "empty (skip)"
     },
     {
       "id": "Iqh0Uv",
@@ -21460,10 +21452,6 @@
       "message": "Google Workspace"
     },
     {
-      "id": "5zzEYF",
-      "message": "Options for xidMiddleware: jwtKey, issuer, sessionTokenExchange, protectedRoutes, publicRoutes"
-    },
-    {
       "id": "TxjA3g",
       "message": "SCIM 2.0 endpoint contract for provisioning users and groups into XID."
     },
@@ -21562,10 +21550,6 @@
     {
       "id": "WMSrMM",
       "message": "Step-up authentication hook"
-    },
-    {
-      "id": "WReSX7",
-      "message": "Expected aud; null skips validation"
     },
     {
       "id": "QY5ugb",
@@ -22480,10 +22464,6 @@
       "message": "Persist or remove the token set in the TokenCache adapter"
     },
     {
-      "id": "iuaMfD",
-      "message": "Construct the client. <0>Issuer</0> is required; other fields are optional."
-    },
-    {
       "id": "iugrYb",
       "message": "isLoaded, userMemberships for organization switcher UI"
     },
@@ -22662,10 +22642,6 @@
     {
       "id": "lzzgAP",
       "message": "Create and list directory users."
-    },
-    {
-      "id": "m-oBaQ",
-      "message": "Expected JWT aud claim"
     },
     {
       "id": "m3UlM8",
@@ -23324,10 +23300,6 @@
       "message": "No third-party dependencies — uses Apple system frameworks (AuthenticationServices, CryptoKit, Security)"
     },
     {
-      "id": "vVjmTp",
-      "message": "Expected aud claim; nil skips validation"
-    },
-    {
       "id": "vWbFpJ",
       "message": "BrowserInterface adapter backed by expo-web-browser"
     },
@@ -23406,10 +23378,6 @@
     {
       "id": "wEgjjT",
       "message": "Authorization endpoint with PKCE, state, nonce, PAR, and Hosted Auth handoff."
-    },
-    {
-      "id": "wJcSQz",
-      "message": "Expected audience; null skips validation"
     },
     {
       "id": "wLHtja",
@@ -23564,10 +23532,6 @@
       "message": "OIDC discovery for the current issuer."
     },
     {
-      "id": "yJuhD4",
-      "message": "Expected aud claim; null skips validation"
-    },
-    {
       "id": "yRqpqx",
       "message": "Authenticate a Rack/Rails request"
     },
@@ -23614,10 +23578,6 @@
     {
       "id": "zY6PMh",
       "message": "Python"
-    },
-    {
-      "id": "ziDb9D",
-      "message": "Set expected audience claim."
     },
     {
       "id": "zjST8O",
@@ -23970,6 +23930,18 @@
     {
       "id": "-B2MXj",
       "message": "Application-owned JWT cookie name for non-browser HTTP clients that set the Cookie header themselves; disabled unless explicitly configured"
+    },
+    {
+      "id": "GKoiV4",
+      "message": "Options for xidMiddleware: jwtKey, issuer, audience, sessionTokenExchange, protectedRoutes, publicRoutes"
+    },
+    {
+      "id": "gyHjXN",
+      "message": "Construct the client. <0>Issuer</0> is required, and token verification also requires <1>Audience</1>; other fields are optional."
+    },
+    {
+      "id": "CUFTEP",
+      "message": "Expected aud claim; required for token verification"
     }
   ],
   "stats": {
@@ -23981,12 +23953,12 @@
     "tableRows": 487,
     "codeBlocks": 125,
     "richTags": {
-      "inlineCode": 309,
+      "inlineCode": 310,
       "strong": 17,
       "link": 17
     },
     "staticValues": 3,
     "literalValues": 3,
-    "catalogMessages": 1174
+    "catalogMessages": 1167
   }
 }

@@ -128,7 +128,7 @@ func webhookHandler(w http.ResponseWriter, r *http.Request) {
 
 ### `NewClient(opts ClientOptions) (*Client, error)`
 
-构造 SDK 客户端。`Issuer` 必填,其余可选。
+构造 SDK 客户端。`Issuer` 必填。Token verification also requires `Audience`; other fields are optional.
 
 `ClientOptions` 字段:
 

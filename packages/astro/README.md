@@ -75,7 +75,9 @@ export default defineConfig({
       // This combined SSR setup requires Core routes on the application's exact origin.
       browser: { mode: 'same-origin' },
       jwtKey: JSON.parse(jwtKeyJson),
-      issuer: 'https://app.example.com',
+      issuer: 'https://xid.dev',
+      // /v1/sessions/token JWTs use the issuer as their audience.
+      audience: 'https://xid.dev',
       sessionTokenExchange: { endpoint: '/v1/sessions/token' },
       protectedRoutes: ['/dashboard', '/account'],
       signInUrl: '/sign-in',
@@ -123,6 +125,8 @@ export const onRequest = sequence(
   createXidMiddleware({
     jwtKey: JSON.parse(import.meta.env.XID_JWKS_PUBLIC_KEY),
     issuer: 'https://xid.dev',
+    // /v1/sessions/token JWTs use the issuer as their audience.
+    audience: 'https://xid.dev',
     sessionTokenExchange: { endpoint: '/v1/sessions/token' },
     protectedRoutes: ['/dashboard', '/account'],
     signInUrl: '/sign-in',
@@ -221,7 +225,8 @@ xidIntegration(options: XidIntegrationOptions): AstroIntegration
 | ---------------------- | ------------------------------ | ---- | ------------------------------------------------------------ |
 | `browser`              | `XidIntegrationBrowserOptions` | 否   | 可序列化的 OIDC 或 exact same-origin Core 配置               |
 | `jwtKey`               | `SerializableJwtKey`           | 否   | public JWK/JWKS；配置 server auth 时必填                     |
-| `issuer`               | `string`                       | 否   | 期望 issuer                                                  |
+| `issuer`               | `string`                       | 否   | 期望 issuer;配置 server auth 时必填                          |
+| `audience`             | `string`                       | 否   | Expected `aud`; required with server auth                    |
 | `authorizedParties`    | `string[]`                     | 否   | azp 白名单                                                   |
 | `jwtCookieName`        | `string`                       | 否   | Deprecated; non-browser only (signature exceeds 4,096 bytes) |
 | `sessionTokenExchange` | `{ endpoint?: string }`        | 否   | exact same-origin Core cookie-to-JWT exchange                |
@@ -238,7 +243,8 @@ createXidMiddleware(options: XidMiddlewareOptions): AstroMiddlewareHandler
 | 选项                   | 类型                          | 必填 | 说明                                                         |
 | ---------------------- | ----------------------------- | ---- | ------------------------------------------------------------ |
 | `jwtKey`               | `JwtKey`                      | 是   | JWKS 公钥                                                    |
-| `issuer`               | `string`                      | 否   | 期望 issuer                                                  |
+| `issuer`               | `string`                      | 是   | 期望 issuer                                                  |
+| `audience`             | `string`                      | 是   | Expected `aud`                                               |
 | `authorizedParties`    | `string[]`                    | 否   | azp 白名单                                                   |
 | `jwtCookieName`        | `string`                      | 否   | Deprecated; non-browser only (signature exceeds 4,096 bytes) |
 | `sessionTokenExchange` | `SessionTokenExchangeOptions` | 否   | exact same-origin Core cookie-to-JWT exchange                |

@@ -111,7 +111,9 @@ import { createXidServerMiddleware } from '@xid-kit/nuxt'
 export default createXidServerMiddleware({
   // jwtKey: PublicJwk | PublicJwk[] -- JWKS public key(s) for networkless verification
   jwtKey: JSON.parse(process.env.XID_JWKS_PUBLIC_KEY!),
-  issuer: 'https://acme.xid.dev',
+  issuer: 'https://xid.dev',
+  // /v1/sessions/token JWTs use the issuer as their audience.
+  audience: 'https://xid.dev',
   // Required for Core browser sessions when this path is routed to Core on the same origin.
   sessionTokenExchange: { endpoint: '/v1/sessions/token' },
   // Required on H3 v1 Node/Nitro when req.url is relative.
@@ -166,7 +168,8 @@ hooks such as `fetcher`, `tokenCache`, `now`, and `secretKey` are intentionally 
 | Field                   | Type                                         | Description                                                     |
 | ----------------------- | -------------------------------------------- | --------------------------------------------------------------- |
 | `jwtKey`                | `JwtKey`                                     | JWKS public key(s) for networkless JWT verification             |
-| `issuer?`               | `string`                                     | Expected issuer (multi-tenant)                                  |
+| `issuer`                | `string`                                     | Expected issuer (multi-tenant)                                  |
+| `audience`              | `string`                                     | Expected `aud`; one value per middleware                        |
 | `authorizedParties?`    | `readonly string[]`                          | azp whitelist                                                   |
 | `jwtCookieName?`        | `string`                                     | Deprecated, non-browser only (PQ JWT exceeds 4,096-byte cookie) |
 | `sessionTokenExchange?` | `SessionTokenExchangeOptions`                | Exact same-origin Core opaque-cookie to JWT exchange            |

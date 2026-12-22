@@ -56,6 +56,8 @@ import { xidMiddleware } from '@xid-kit/nextjs'
 export default xidMiddleware({
   jwtKey: JSON.parse(process.env.XID_JWKS_PUBLIC_KEY!),
   issuer: 'https://xid.dev',
+  // /v1/sessions/token JWTs use the issuer as their audience.
+  audience: 'https://xid.dev',
   // This exact-origin path must be routed to XID Core.
   sessionTokenExchange: { endpoint: '/v1/sessions/token' },
 })
@@ -110,7 +112,7 @@ export const getServerSideProps = async (ctx) => {
 | Export                 | Kind     | Description                                                                                                                                   |
 | ---------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | `xidMiddleware`        | function | Edge Runtime middleware: verifies session JWT networklessly, injects auth state into request headers for server components and route handlers |
-| `XidMiddlewareOptions` | type     | Options include jwtKey, issuer, route protection, same-origin sessionTokenExchange, and deprecated non-browser jwtCookieName                  |
+| `XidMiddlewareOptions` | type     | Options include jwtKey, issuer, audience, route protection, same-origin sessionTokenExchange, and deprecated non-browser jwtCookieName        |
 
 ### Server helpers
 

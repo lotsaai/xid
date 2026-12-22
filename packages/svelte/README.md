@@ -161,6 +161,8 @@ import { handleXid } from '@xid-kit/svelte/server'
 export const handle = handleXid({
   jwtKey: JSON.parse(process.env.XID_JWKS_PUBLIC_KEY!),
   issuer: 'https://xid.dev',
+  // /v1/sessions/token JWTs use the issuer as their audience.
+  audience: 'https://xid.dev',
   sessionTokenExchange: { endpoint: '/v1/sessions/token' },
   protectedRoutes: ['/dashboard', '/account'],
   signInUrl: '/sign-in',
@@ -174,7 +176,12 @@ Multiple handle hooks via SvelteKit `sequence`:
 import { sequence } from '@sveltejs/kit/hooks'
 import { handleXid } from '@xid-kit/svelte/server'
 
-const xid = handleXid({ jwtKey: JSON.parse(process.env.XID_JWKS_PUBLIC_KEY!) })
+const xid = handleXid({
+  jwtKey: JSON.parse(process.env.XID_JWKS_PUBLIC_KEY!),
+  issuer: 'https://xid.dev',
+  audience: 'https://xid.dev',
+  sessionTokenExchange: { endpoint: '/v1/sessions/token' },
+})
 export const handle = sequence(xid, myOtherHandle)
 ```
 

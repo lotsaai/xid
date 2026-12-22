@@ -5,7 +5,7 @@ XidClient -- 服务端 SDK 主入口。
 设计为长寿命对象:应用启动时构造一次,在整个进程生命周期复用。
 
 框架集成示例(FastAPI):
-    client = XidClient(issuer="https://xid.dev")
+    client = XidClient(issuer="https://xid.dev", audience="https://api.yourapp.com")
 
     @app.on_event("shutdown")
     async def shutdown():

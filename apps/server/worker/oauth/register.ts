@@ -78,7 +78,9 @@ type DcrErrorCode =
   | 'invalid_redirect_uri'
   | 'invalid_client_metadata'
   | 'invalid_software_statement'
-type DcrError = { code: DcrErrorCode; description: string }
+type DcrError =
+  | { code: DcrErrorCode; description: string }
+  | { code: DcrErrorCode; message: 'unsupportedAuthorizationSignedResponseAlg' }
 
 function metaErr(description: string): DcrError {
   return { code: 'invalid_client_metadata', description }
@@ -88,8 +90,19 @@ function redirectErr(description: string): DcrError {
   return { code: 'invalid_redirect_uri', description }
 }
 
-function dcrFail(c: Context<XidHonoEnv>, err: DcrError): Response {
-  return oauthError(c, { status: 400, error: err.code, description: err.description })
+function dcrFail(c: Context<XidHonoEnv>, err: DcrError): Response | Promise<Response> {
+  if ('description' in err) {
+    return oauthError(c, { status: 400, error: err.code, description: err.description })
+  }
+  const key = err.message
+  // Dynamic import: @xid-kit/i18n's Lingui macros evaluate only under the production Vite transform.
+  return import('@xid-kit/i18n').then(({ registrationMessages }) =>
+    oauthError(c, {
+      status: 400,
+      error: err.code,
+      description: c.get('i18n')._(registrationMessages[key]),
+    }),
+  )
 }
 
 function genSecret(): string {
@@ -238,9 +251,7 @@ function validateOidcMetadata(body: Partial<RegistrationRequest>): DcrError | nu
     body.authorization_signed_response_alg !== undefined &&
     body.authorization_signed_response_alg !== PQ_SIGNING_ALG
   ) {
-    return metaErr(
-      `unsupported authorization_signed_response_alg: ${body.authorization_signed_response_alg}`,
-    )
+    return { code: 'invalid_client_metadata', message: 'unsupportedAuthorizationSignedResponseAlg' }
   }
   if (body.subject_type !== undefined && body.subject_type !== 'public') {
     return metaErr(`unsupported subject_type: ${body.subject_type}`)

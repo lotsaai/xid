@@ -4234,8 +4234,8 @@ msgid "Construct one <0>XidClient</0> at startup and reuse it. The client caches
 msgstr "Erstellen Sie beim Start einen <0>XidClient</0> und verwenden Sie ihnwieder. Der Client speichert JWKS intern zwischen."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Construct the client. <0>Issuer</0> is required; other fields are optional."
-msgstr "Den Client erstellen. <0>Issuer</0> ist Pflicht; alle anderen Felder sindoptional."
+msgid "Construct the client. <0>Issuer</0> is required, and token verification also requires <1>Audience</1>; other fields are optional."
+msgstr "Den Client erstellen. <0>Issuer</0> ist Pflicht, und die Token-Verifizierung erfordert zusätzlich <1>Audience</1>; alle anderen Felder sind optional."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Constructor options for JwksCache: jwksUri, ttlSec, fetchFn"
@@ -5932,10 +5932,6 @@ msgstr "Eingebettetes Registrierungsfenster"
 msgid "empty"
 msgstr "leer"
 
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "empty (skip)"
-msgstr "leer (überspringen)"
-
 #: apps/console/src/routes/org/OrgWebhooks.tsx
 #: apps/console/src/routes/org/WebhookDetail.tsx
 msgid "Enable endpoint"
@@ -6498,32 +6494,12 @@ msgid "Expand diagram"
 msgstr "Diagramm vergrößern"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected aud claim; nil skips validation"
-msgstr "Erwarteter aud-Claim; nil überspringt die Validierung"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected aud claim; None skips validation"
-msgstr "Erwarteter aud-Claim; None überspringt die Validierung"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected aud claim; null skips validation"
-msgstr "Erwarteter aud-Claim; null überspringt die Validierung"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected aud; null skips validation"
-msgstr "Erwarteter aud; null überspringt die Validierung"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected audience; null skips validation"
-msgstr "Erwartetes audience; null überspringt die Validierung"
+msgid "Expected aud claim; required for token verification"
+msgstr "Erwarteter aud-Claim; für die Token-Verifizierung erforderlich"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Expected failures return Result types; unexpected errors throw AppError."
 msgstr "Erwartete Fehler geben Result-Typen zurück; unerwartete Fehler werfen AppError."
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected JWT aud claim"
-msgstr "Erwarteter JWT-aud-Claim"
 
 #: apps/console/src/routes/platform/AuditChainVerifyPanel.tsx
 msgid "Expected prev_hash"
@@ -10804,8 +10780,8 @@ msgid "Options for xidClient"
 msgstr "Optionen für xidClient"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Options for xidMiddleware: jwtKey, issuer, sessionTokenExchange, protectedRoutes, publicRoutes"
-msgstr "Optionen für xidMiddleware: jwtKey, issuer, sessionTokenExchange, protectedRoutes, publicRoutes"
+msgid "Options for xidMiddleware: jwtKey, issuer, audience, sessionTokenExchange, protectedRoutes, publicRoutes"
+msgstr "Optionen für xidMiddleware: jwtKey, issuer, audience, sessionTokenExchange, protectedRoutes, publicRoutes"
 
 #: apps/console/src/routes/org/BrandPreview.tsx
 #: apps/server/src/routes/sign-in/IdentifierStep.tsx
@@ -14283,10 +14259,6 @@ msgid "Set by your instance operator as {0}"
 msgstr "Von Ihrem Instanzbetreiber als {0} festgelegt"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Set expected audience claim."
-msgstr "Erwarteten Audience-Claim festlegen."
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Set issuer, clientId, redirectUri, and scopes. Call before all other methods."
 msgstr "issuer, clientId, redirectUri und scopes festlegen. Vor allen anderenMethoden aufrufen."
 
@@ -15941,6 +15913,10 @@ msgstr "Autorisierungs-Grant oder Refresh-Token ist ungültig oder abgelaufen."
 #: packages/i18n/src/messages.ts
 msgid "The authorization request is still pending."
 msgstr "Die Autorisierungsanfrage ist noch ausstehend."
+
+#: packages/i18n/src/messages.ts
+msgid "The authorization response signing algorithm is not supported. Use ML-DSA-65."
+msgstr "Der Signaturalgorithmus für die Autorisierungsantwort wird nicht unterstützt. Verwenden Sie ML-DSA-65."
 
 #: packages/i18n/src/messages.ts
 msgid "The authorization server does not support this grant type."

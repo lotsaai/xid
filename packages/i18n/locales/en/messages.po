@@ -4234,8 +4234,8 @@ msgid "Construct one <0>XidClient</0> at startup and reuse it. The client caches
 msgstr "Construct one <0>XidClient</0> at startup and reuse it. The client caches JWKS internally."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Construct the client. <0>Issuer</0> is required; other fields are optional."
-msgstr "Construct the client. <0>Issuer</0> is required; other fields are optional."
+msgid "Construct the client. <0>Issuer</0> is required, and token verification also requires <1>Audience</1>; other fields are optional."
+msgstr "Construct the client. <0>Issuer</0> is required, and token verification also requires <1>Audience</1>; other fields are optional."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Constructor options for JwksCache: jwksUri, ttlSec, fetchFn"
@@ -5932,10 +5932,6 @@ msgstr "Embedded sign-up panel"
 msgid "empty"
 msgstr "empty"
 
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "empty (skip)"
-msgstr "empty (skip)"
-
 #: apps/console/src/routes/org/OrgWebhooks.tsx
 #: apps/console/src/routes/org/WebhookDetail.tsx
 msgid "Enable endpoint"
@@ -6498,32 +6494,12 @@ msgid "Expand diagram"
 msgstr "Expand diagram"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected aud claim; nil skips validation"
-msgstr "Expected aud claim; nil skips validation"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected aud claim; None skips validation"
-msgstr "Expected aud claim; None skips validation"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected aud claim; null skips validation"
-msgstr "Expected aud claim; null skips validation"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected aud; null skips validation"
-msgstr "Expected aud; null skips validation"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected audience; null skips validation"
-msgstr "Expected audience; null skips validation"
+msgid "Expected aud claim; required for token verification"
+msgstr "Expected aud claim; required for token verification"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Expected failures return Result types; unexpected errors throw AppError."
 msgstr "Expected failures return Result types; unexpected errors throw AppError."
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected JWT aud claim"
-msgstr "Expected JWT aud claim"
 
 #: apps/console/src/routes/platform/AuditChainVerifyPanel.tsx
 msgid "Expected prev_hash"
@@ -10804,8 +10780,8 @@ msgid "Options for xidClient"
 msgstr "Options for xidClient"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Options for xidMiddleware: jwtKey, issuer, sessionTokenExchange, protectedRoutes, publicRoutes"
-msgstr "Options for xidMiddleware: jwtKey, issuer, sessionTokenExchange, protectedRoutes, publicRoutes"
+msgid "Options for xidMiddleware: jwtKey, issuer, audience, sessionTokenExchange, protectedRoutes, publicRoutes"
+msgstr "Options for xidMiddleware: jwtKey, issuer, audience, sessionTokenExchange, protectedRoutes, publicRoutes"
 
 #: apps/console/src/routes/org/BrandPreview.tsx
 #: apps/server/src/routes/sign-in/IdentifierStep.tsx
@@ -14283,10 +14259,6 @@ msgid "Set by your instance operator as {0}"
 msgstr "Set by your instance operator as {0}"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Set expected audience claim."
-msgstr "Set expected audience claim."
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Set issuer, clientId, redirectUri, and scopes. Call before all other methods."
 msgstr "Set issuer, clientId, redirectUri, and scopes. Call before all other methods."
 
@@ -15941,6 +15913,10 @@ msgstr "The authorization grant or refresh token is invalid or expired."
 #: packages/i18n/src/messages.ts
 msgid "The authorization request is still pending."
 msgstr "The authorization request is still pending."
+
+#: packages/i18n/src/messages.ts
+msgid "The authorization response signing algorithm is not supported. Use ML-DSA-65."
+msgstr "The authorization response signing algorithm is not supported. Use ML-DSA-65."
 
 #: packages/i18n/src/messages.ts
 msgid "The authorization server does not support this grant type."

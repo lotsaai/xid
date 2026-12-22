@@ -30,6 +30,8 @@ For same-origin Core routing:
 export default xidMiddleware({
   jwtKey: JSON.parse(process.env.XID_JWKS_PUBLIC_KEY!),
   issuer: 'https://xid.dev',
+  // /v1/sessions/token JWTs use the issuer as their audience.
+  audience: 'https://xid.dev',
   sessionTokenExchange: { endpoint: '/v1/sessions/token' },
 })
 ```

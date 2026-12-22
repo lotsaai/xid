@@ -4234,8 +4234,8 @@ msgid "Construct one <0>XidClient</0> at startup and reuse it. The client caches
 msgstr "시작 시 <0>XidClient</0>를 하나 생성하여 재사용하세요. 클라이언트는 JWKS를 내부적으로 캐시합니다."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Construct the client. <0>Issuer</0> is required; other fields are optional."
-msgstr "클라이언트를 생성합니다. <0>Issuer</0>는 필수이며 다른 필드는 선택 사항입니다."
+msgid "Construct the client. <0>Issuer</0> is required, and token verification also requires <1>Audience</1>; other fields are optional."
+msgstr "클라이언트를 생성합니다. <0>Issuer</0>는 필수이며, 토큰 검증에는 <1>Audience</1>도 필요합니다. 다른 필드는 선택 사항입니다."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Constructor options for JwksCache: jwksUri, ttlSec, fetchFn"
@@ -5932,10 +5932,6 @@ msgstr "임베디드 가입 패널"
 msgid "empty"
 msgstr "비어 있음"
 
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "empty (skip)"
-msgstr "비어 있음(건너뜀)"
-
 #: apps/console/src/routes/org/OrgWebhooks.tsx
 #: apps/console/src/routes/org/WebhookDetail.tsx
 msgid "Enable endpoint"
@@ -6498,32 +6494,12 @@ msgid "Expand diagram"
 msgstr "다이어그램 확대"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected aud claim; nil skips validation"
-msgstr "예상 aud 클레임; nil이면 검증을 건너뜁니다"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected aud claim; None skips validation"
-msgstr "예상 aud 클레임; None이면 검증을 건너뜁니다"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected aud claim; null skips validation"
-msgstr "예상 aud 클레임; null이면 검증을 건너뜁니다"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected aud; null skips validation"
-msgstr "예상 aud; null이면 검증을 건너뜁니다"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected audience; null skips validation"
-msgstr "예상 audience; null이면 검증을 건너뜁니다"
+msgid "Expected aud claim; required for token verification"
+msgstr "예상 aud 클레임; 토큰 검증에 필수입니다"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Expected failures return Result types; unexpected errors throw AppError."
 msgstr "예상된 실패는 Result 타입을 반환하고, 예상치 못한 오류는 AppError를 던집니다."
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected JWT aud claim"
-msgstr "예상 JWT aud 클레임"
 
 #: apps/console/src/routes/platform/AuditChainVerifyPanel.tsx
 msgid "Expected prev_hash"
@@ -10804,8 +10780,8 @@ msgid "Options for xidClient"
 msgstr "xidClient 옵션"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Options for xidMiddleware: jwtKey, issuer, sessionTokenExchange, protectedRoutes, publicRoutes"
-msgstr "xidMiddleware 옵션: jwtKey, issuer, sessionTokenExchange, protectedRoutes, publicRoutes"
+msgid "Options for xidMiddleware: jwtKey, issuer, audience, sessionTokenExchange, protectedRoutes, publicRoutes"
+msgstr "xidMiddleware 옵션: jwtKey, issuer, audience, sessionTokenExchange, protectedRoutes, publicRoutes"
 
 #: apps/console/src/routes/org/BrandPreview.tsx
 #: apps/server/src/routes/sign-in/IdentifierStep.tsx
@@ -14283,10 +14259,6 @@ msgid "Set by your instance operator as {0}"
 msgstr "인스턴스 운영자가 {0}(으)로 설정함"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Set expected audience claim."
-msgstr "예상 audience 클레임을 설정합니다."
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Set issuer, clientId, redirectUri, and scopes. Call before all other methods."
 msgstr "issuer, clientId, redirectUri, scopes를 설정합니다. 다른 모든 메서드보다 먼저 호출하세요."
 
@@ -15941,6 +15913,10 @@ msgstr "권한 부여 또는 갱신 토큰이 유효하지 않거나 만료되�
 #: packages/i18n/src/messages.ts
 msgid "The authorization request is still pending."
 msgstr "인가 요청이 아직 대기 중입니다."
+
+#: packages/i18n/src/messages.ts
+msgid "The authorization response signing algorithm is not supported. Use ML-DSA-65."
+msgstr "이 권한 부여 응답 서명 알고리즘은 지원되지 않습니다. ML-DSA-65를 사용하세요."
 
 #: packages/i18n/src/messages.ts
 msgid "The authorization server does not support this grant type."

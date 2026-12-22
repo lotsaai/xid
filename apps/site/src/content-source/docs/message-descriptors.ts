@@ -792,7 +792,6 @@ export const docsMessageDescriptors = [
     message:
       'JWT bearer and SAML bearer assertion grants are not enabled. Registration rejects assertion grant metadata until a trust root exists.',
   },
-  /*i18n*/ { id: 'ICtN-5', message: 'Expected aud claim; None skips validation' },
   /*i18n*/ { id: 'IDpnw7', message: 'SPA' },
   /*i18n*/ { id: 'IH1CwN', message: 'DPAPI token encryption at rest' },
   /*i18n*/ { id: 'IIl0CE', message: 'Support levels' },
@@ -805,7 +804,6 @@ export const docsMessageDescriptors = [
   },
   /*i18n*/ { id: 'IjCBkL', message: 'Build OIDC end_session URL for RP-initiated logout' },
   /*i18n*/ { id: 'IkN-fq', message: "Context key used to store auth result ('xidAuth')" },
-  /*i18n*/ { id: 'InJnWY', message: 'empty (skip)' },
   /*i18n*/ { id: 'Iqh0Uv', message: 'Planned' },
   /*i18n*/ { id: 'ItSSOM', message: 'Management API client' },
   /*i18n*/ { id: 'IyHZgm', message: 'Flutter' },
@@ -1347,11 +1345,6 @@ export const docsMessageDescriptors = [
   /*i18n*/ { id: 'Tqk4os', message: 'Hook return shapes: actions plus state' },
   /*i18n*/ { id: 'Tr0rWl', message: 'Google Workspace' },
   /*i18n*/ {
-    id: '5zzEYF',
-    message:
-      'Options for xidMiddleware: jwtKey, issuer, sessionTokenExchange, protectedRoutes, publicRoutes',
-  },
-  /*i18n*/ {
     id: 'TxjA3g',
     message: 'SCIM 2.0 endpoint contract for provisioning users and groups into XID.',
   },
@@ -1419,7 +1412,6 @@ export const docsMessageDescriptors = [
   },
   /*i18n*/ { id: 'WJV6IO', message: 'Build client with default reqwest HTTP client.' },
   /*i18n*/ { id: 'WMSrMM', message: 'Step-up authentication hook' },
-  /*i18n*/ { id: 'WReSX7', message: 'Expected aud; null skips validation' },
   /*i18n*/ { id: 'QY5ugb', message: 'Stored page background value for management clients.' },
   /*i18n*/ { id: 'WZ2C2M', message: 'Props type' },
   /*i18n*/ { id: 'W_uZPN', message: 'Astro.locals typing' },
@@ -2047,10 +2039,6 @@ export const docsMessageDescriptors = [
   },
   /*i18n*/ { id: 'itxaBS', message: 'Android' },
   /*i18n*/ { id: 'iuGVJd', message: 'Persist or remove the token set in the TokenCache adapter' },
-  /*i18n*/ {
-    id: 'iuaMfD',
-    message: 'Construct the client. <0>Issuer</0> is required; other fields are optional.',
-  },
   /*i18n*/ { id: 'iugrYb', message: 'isLoaded, userMemberships for organization switcher UI' },
   /*i18n*/ { id: 'jAIeMZ', message: 'Enterprise SSO' },
   /*i18n*/ {
@@ -2181,7 +2169,6 @@ export const docsMessageDescriptors = [
   },
   /*i18n*/ { id: 'lyjq5X', message: 'Slack' },
   /*i18n*/ { id: 'lzzgAP', message: 'Create and list directory users.' },
-  /*i18n*/ { id: 'm-oBaQ', message: 'Expected JWT aud claim' },
   /*i18n*/ { id: 'm3UlM8', message: 'class' },
   /*i18n*/ { id: 'm5zqXK', message: 'Angular signals bridge' },
   /*i18n*/ { id: 'mCQL2m', message: 'Cloudflare Workers (primary target)' },
@@ -2561,7 +2548,6 @@ export const docsMessageDescriptors = [
     message:
       'No third-party dependencies — uses Apple system frameworks (AuthenticationServices, CryptoKit, Security)',
   },
-  /*i18n*/ { id: 'vVjmTp', message: 'Expected aud claim; nil skips validation' },
   /*i18n*/ { id: 'vWbFpJ', message: 'BrowserInterface adapter backed by expo-web-browser' },
   /*i18n*/ { id: 'vWd3JA', message: 'Verify webhook' },
   /*i18n*/ { id: 'vYAZw4', message: 'iOS 16+ / macOS 13+' },
@@ -2596,7 +2582,6 @@ export const docsMessageDescriptors = [
     id: 'wEgjjT',
     message: 'Authorization endpoint with PKCE, state, nonce, PAR, and Hosted Auth handoff.',
   },
-  /*i18n*/ { id: 'wJcSQz', message: 'Expected audience; null skips validation' },
   /*i18n*/ { id: 'wLHtja', message: 'Embedded sign-in panel (Hosted Auth)' },
   /*i18n*/ { id: 'wMHvYH', message: 'Value' },
   /*i18n*/ {
@@ -2707,7 +2692,6 @@ export const docsMessageDescriptors = [
     message: 'Keychain behavior must be verified in an Xcode device or simulator test run.',
   },
   /*i18n*/ { id: 'yJ91_d', message: 'OIDC discovery for the current issuer.' },
-  /*i18n*/ { id: 'yJuhD4', message: 'Expected aud claim; null skips validation' },
   /*i18n*/ { id: 'yRqpqx', message: 'Authenticate a Rack/Rails request' },
   /*i18n*/ { id: 'yXaRUm', message: '<0>signOut()</0> revokes the browser session cookie.' },
   /*i18n*/ { id: 'ydgL4t', message: 'Low-level token helpers for custom session handling' },
@@ -2732,7 +2716,6 @@ export const docsMessageDescriptors = [
       'Each record is keyed by tenant and organization in KV. Reads return all seven fields with null values when no record exists; no runtime rendering or latency guarantee is implied.',
   },
   /*i18n*/ { id: 'zY6PMh', message: 'Python' },
-  /*i18n*/ { id: 'ziDb9D', message: 'Set expected audience claim.' },
   /*i18n*/ {
     id: 'zjST8O',
     message:
@@ -2986,4 +2969,15 @@ export const docsMessageDescriptors = [
     message:
       'Application-owned JWT cookie name for non-browser HTTP clients that set the Cookie header themselves; disabled unless explicitly configured',
   },
+  /*i18n*/ {
+    id: 'GKoiV4',
+    message:
+      'Options for xidMiddleware: jwtKey, issuer, audience, sessionTokenExchange, protectedRoutes, publicRoutes',
+  },
+  /*i18n*/ {
+    id: 'gyHjXN',
+    message:
+      'Construct the client. <0>Issuer</0> is required, and token verification also requires <1>Audience</1>; other fields are optional.',
+  },
+  /*i18n*/ { id: 'CUFTEP', message: 'Expected aud claim; required for token verification' },
 ] as const

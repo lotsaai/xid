@@ -47,7 +47,7 @@ using Xid;
 builder.Services.AddXid(options =>
 {
     options.Issuer = "https://xid.dev";       // 或自托管域名
-    options.Audience = "your-client-id";       // 可选
+    options.Audience = "your-client-id";       // Required: requested resource, or the client ID
 });
 ```
 

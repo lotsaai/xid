@@ -7,7 +7,7 @@ import java.util.Objects;
  * XidClient 构造选项。
  *
  * 使用 Builder 模式构建,所有字段均有合理默认值,
- * 只有 issuer 是必填项。
+ * Issuer is required; token verification also requires audience.
  *
  * <pre>{@code
  * XidClientOptions options = XidClientOptions.builder()

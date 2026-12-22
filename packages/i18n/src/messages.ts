@@ -118,6 +118,11 @@ export const protocolErrorPageMessages = {
   title: msg`Authorization error`,
 } as const
 
+// Dynamic client registration metadata errors rendered by the Worker.
+export const registrationMessages = {
+  unsupportedAuthorizationSignedResponseAlg: msg`The authorization response signing algorithm is not supported. Use ML-DSA-65.`,
+} as const
+
 // /end_session 确认页与登出结果页(Worker 直接渲染的 HTML)。
 export const logoutPageMessages = {
   signOut: msg`Sign out`,

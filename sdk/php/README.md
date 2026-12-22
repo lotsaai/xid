@@ -185,7 +185,7 @@ new XidClient(array $config)
 | 配置键         | 类型                 | 必填 | 默认            | 说明                        |
 | -------------- | -------------------- | ---- | --------------- | --------------------------- |
 | `issuer`       | string               | 是   | --              | XID issuer URI              |
-| `audience`     | string\|null         | 否   | null            | Required resource audience for token verification. |
+| `audience`     | string\|null         | Optional to construct; required to verify | null | Resource audience; required for token verification. |
 | `jwks_uri`     | string\|null         | 否   | `{issuer}/jwks` | 自定义 JWKS 端点            |
 | `cache`        | CacheInterface\|null | 否   | null            | PSR-16 缓存实现             |
 | `jwks_ttl`     | int                  | 否   | 3600            | JWKS 缓存 TTL(秒)           |

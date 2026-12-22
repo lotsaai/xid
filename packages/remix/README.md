@@ -68,7 +68,7 @@ ID. Before deploying, either replace `secret` with a new value (do not keep the 
 array) or set a new `cookieName`. Every existing cookie is then rejected and users sign in again.
 
 ```ts
-import { createXidSessionStorage } from '@xid-kit/remix'
+import { createXidSessionStorage } from '@xid-kit/remix/server'
 import { db } from '~/db.server' // the application's own server-side store
 
 export const sessionStorage = createXidSessionStorage({
@@ -111,7 +111,7 @@ export const sessionStorage = createXidSessionStorage({
 ### 2. getAuth - 读取认证态 (loader)
 
 ```ts
-import { getAuth } from '@xid-kit/remix'
+import { getAuth } from '@xid-kit/remix/server'
 import { redirect, json } from '@remix-run/node'
 import type { LoaderFunctionArgs } from '@remix-run/node'
 import { sessionStorage } from '~/sessions.server'
@@ -119,9 +119,11 @@ import { sessionStorage } from '~/sessions.server'
 export async function loader({ request }: LoaderFunctionArgs) {
   const auth = await getAuth(request, {
     jwtKey: JSON.parse(process.env.XID_JWKS_PUBLIC_KEY!), // public JWK 或 JWKS
+    // Issuer whose /token endpoint handleCallback uses (default https://xid.dev/token).
+    issuer: 'https://xid.dev',
+    // handleCallback sends no resource, so the access token audience is the client ID.
+    audience: process.env.XID_CLIENT_ID!,
     sessionStorage, // 可选:从 session cookie 读取 token
-    // 同源 Core browser session:
-    sessionTokenExchange: { endpoint: '/v1/sessions/token' },
   })
 
   if (!auth.userId) return redirect('/login')
@@ -129,10 +131,15 @@ export async function loader({ request }: LoaderFunctionArgs) {
 }
 ```
 
+These options verify the OIDC access token that `handleCallback` stores. A JWT from a same-origin
+Core `/v1/sessions/token` exchange has `aud` equal to the issuer, so configure
+`sessionTokenExchange` in a separate `getAuth` call with `audience: 'https://xid.dev'`. One call
+verifies one audience.
+
 ### 3. requireAuth - 未登录自动重定向 (loader)
 
 ```ts
-import { requireAuth } from '@xid-kit/remix'
+import { requireAuth } from '@xid-kit/remix/server'
 import { json } from '@remix-run/node'
 import type { LoaderFunctionArgs } from '@remix-run/node'
 import { sessionStorage } from '~/sessions.server'
@@ -143,8 +150,9 @@ export async function loader({ request }: LoaderFunctionArgs) {
     request,
     {
       jwtKey: JSON.parse(process.env.XID_JWKS_PUBLIC_KEY!),
+      issuer: 'https://xid.dev',
+      audience: process.env.XID_CLIENT_ID!,
       sessionStorage,
-      sessionTokenExchange: { endpoint: '/v1/sessions/token' },
     },
     { redirectPath: '/login' }, // 默认值
   )
@@ -156,7 +164,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
 ### 4. OAuth Callback Handler (routes/auth.callback.ts)
 
 ```ts
-import { handleCallback } from '@xid-kit/remix'
+import { handleCallback } from '@xid-kit/remix/server'
 import type { ActionFunctionArgs } from '@remix-run/node'
 import { sessionStorage } from '~/sessions.server'
 
@@ -250,6 +258,10 @@ const setCookie = await sessionStorage.destroySession(session)
      is written to Web Storage (`localStorage` or `sessionStorage`).
 3. 同源 Core exchange(仅当配置 `sessionTokenExchange`)
 4. `sessionStorage`(若传入)中的 `xid:access_token`
+
+Every source is verified against the same `issuer` and `audience`. Do not combine
+`sessionTokenExchange` (audience is the issuer) with `sessionStorage` tokens from `handleCallback`
+(audience is the client ID) in one call.
 
 ## PKCE & 安全
 

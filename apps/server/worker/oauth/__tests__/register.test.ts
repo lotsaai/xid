@@ -1,16 +1,29 @@
 // /register 单元测试:RFC7591/7592 动态注册 / 读 / 更新 / 删除 + RAT 认证。
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { Hono } from 'hono'
 import { sha256Hex } from '@xid-kit/crypto'
 import type { XidHonoEnv } from '../../lib/types'
+import { i18nMiddleware } from '../../middleware/i18n'
 import { registerDcr } from '../register'
 import { makeFakeD1, makeAppRow, makeTenant, makeEnv, type AppRow } from './mock-helpers'
 import { testErrorHandler } from './mock-helpers'
 import type { RateLimitNsOptions } from './mock-helpers'
 
+// Compiled catalog id of registrationMessages.unsupportedAuthorizationSignedResponseAlg; the node
+// pool has no macro transform, so the real per-request catalogs render it.
+vi.mock('@xid-kit/i18n', () => ({
+  registrationMessages: { unsupportedAuthorizationSignedResponseAlg: { id: 'c2Wqpc' } },
+}))
+
+const UNSUPPORTED_JARM_ALG_EN =
+  'The authorization response signing algorithm is not supported. Use ML-DSA-65.'
+const UNSUPPORTED_JARM_ALG_JA =
+  'この認可レスポンス署名アルゴリズムはサポートされていません。ML-DSA-65 を使用してください。'
+
 function makeApp(_env: Env): Hono<XidHonoEnv> {
   const app = new Hono<XidHonoEnv>()
   app.onError(testErrorHandler)
+  app.use('*', i18nMiddleware)
   app.use('*', async (c, next) => {
     c.set('tenant', makeTenant())
     await next()
@@ -237,8 +250,32 @@ describe('POST /register', () => {
         redirect_uris: ['https://example.com/cb'],
       })
       expect(res.status).toBe(400)
-      expect((await res.json<Record<string, unknown>>())['error']).toBe('invalid_client_metadata')
+      expect(await res.json<Record<string, unknown>>()).toEqual({
+        error: 'invalid_client_metadata',
+        error_description: UNSUPPORTED_JARM_ALG_EN,
+      })
     }
+  })
+
+  it('localizes the unsupported authorization_signed_response_alg error', async () => {
+    const { app, env } = makeEmptyApp()
+    const res = await app.request(
+      'http://test.xid.dev/register',
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'accept-language': 'ja' },
+        body: JSON.stringify({
+          authorization_signed_response_alg: 'RS256',
+          redirect_uris: ['https://example.com/cb'],
+        }),
+      },
+      env,
+    )
+    expect(res.status).toBe(400)
+    expect(await res.json<Record<string, unknown>>()).toEqual({
+      error: 'invalid_client_metadata',
+      error_description: UNSUPPORTED_JARM_ALG_JA,
+    })
   })
 
   it('mTLS token_endpoint_auth_method requires subject DN', async () => {
@@ -621,12 +658,16 @@ describe('PATCH /register/:clientId', () => {
     const rat = 'rat_patch_jarm'
     const row = makeAppRow({ registration_access_token_hash: await sha256Hex(rat) })
     const env = makeEnv(makeFakeD1({ apps: [row] }))
-    const patch = (body: unknown) =>
+    const patch = (body: unknown, locale = 'en') =>
       makeApp(env).request(
         'http://test.xid.dev/register/client_abc',
         {
           method: 'PATCH',
-          headers: { authorization: `Bearer ${rat}`, 'content-type': 'application/json' },
+          headers: {
+            authorization: `Bearer ${rat}`,
+            'content-type': 'application/json',
+            'accept-language': locale,
+          },
           body: JSON.stringify(body),
         },
         env,
@@ -645,8 +686,17 @@ describe('PATCH /register/:clientId', () => {
     for (const alg of ['RS256', 'ES256', 'none', '']) {
       const res = await patch({ authorization_signed_response_alg: alg })
       expect(res.status).toBe(400)
-      expect((await res.json<Record<string, unknown>>())['error']).toBe('invalid_client_metadata')
+      expect(await res.json<Record<string, unknown>>()).toEqual({
+        error: 'invalid_client_metadata',
+        error_description: UNSUPPORTED_JARM_ALG_EN,
+      })
     }
+    const localized = await patch({ authorization_signed_response_alg: 'RS256' }, 'ja')
+    expect(localized.status).toBe(400)
+    expect(await localized.json<Record<string, unknown>>()).toEqual({
+      error: 'invalid_client_metadata',
+      error_description: UNSUPPORTED_JARM_ALG_JA,
+    })
   })
 
   it('PATCH rejects hybrid response_type', async () => {

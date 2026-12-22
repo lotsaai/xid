@@ -69,7 +69,7 @@ type Client struct {
 }
 
 // NewClient constructs a Client with the given options.
-// Issuer is required; all other fields have sensible defaults.
+// Issuer is required; token verification also requires Audience. Other fields have defaults.
 func NewClient(opts ClientOptions) (*Client, error) {
 	if opts.Issuer == "" {
 		return nil, fmt.Errorf("xid: Issuer must not be empty")
