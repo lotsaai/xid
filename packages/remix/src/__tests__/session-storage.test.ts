@@ -317,6 +317,76 @@ describe('createXidSessionStorage with a server-side strategy', () => {
     expect(strategyA.records.size).toBe(0)
   })
 
+  it('updates the stored record when a fresh session object is committed again', async () => {
+    const strategy = makeTestStrategy()
+    const storage = createXidSessionStorage({ secret: SECRET, strategy })
+    const session = await storage.getSession(null)
+    session.set('app:theme', 'dark')
+    const first = cookieHeader(await storage.commitSession(session))
+
+    session.set('app:theme', 'light')
+    const second = cookieHeader(await storage.commitSession(session))
+
+    expect(second).toBe(first)
+    expect(strategy.records.size).toBe(1)
+    expect([...strategy.records.values()][0]?.data).toEqual({ 'app:theme': 'light' })
+  })
+
+  it('deletes the stored record when a freshly committed session object is destroyed', async () => {
+    const key = await makeMlDsaKey('kid_commit_destroy')
+    const token = await mintAccessToken(key)
+    const strategy = makeTestStrategy()
+    const storage = createXidSessionStorage({ secret: SECRET, strategy })
+    const session = await storage.getSession(null)
+    session.set(XID_SESSION_ACCESS_TOKEN_KEY, token)
+    const cookie = cookieHeader(await storage.commitSession(session))
+
+    await storage.destroySession(session)
+
+    expect(strategy.records.size).toBe(0)
+    const auth = await getAuth(
+      new Request('https://app.example.com/dashboard', { headers: { cookie } }),
+      {
+        issuer: 'https://test.xid.dev',
+        audience: 'client_test',
+        jwtKey: key.publicJwk,
+        sessionStorage: storage,
+      },
+    )
+    expect(auth.userId).toBeNull()
+  })
+
+  it('rejects an overlapping operation on the same session without orphaning a record', async () => {
+    const strategy = makeTestStrategy()
+    const storage = createXidSessionStorage({ secret: SECRET, strategy })
+    const session = await storage.getSession(null)
+    session.set('app:theme', 'dark')
+
+    const outcomes = await Promise.allSettled([
+      storage.commitSession(session),
+      storage.commitSession(session),
+      storage.destroySession(session),
+    ])
+
+    expect(outcomes.map((outcome) => outcome.status)).toEqual(['fulfilled', 'rejected', 'rejected'])
+    expect(strategy.records.size).toBe(1)
+    await storage.destroySession(session)
+    expect(strategy.records.size).toBe(0)
+  })
+
+  it('rejects reuse of a destroyed session object', async () => {
+    const strategy = makeTestStrategy()
+    const storage = createXidSessionStorage({ secret: SECRET, strategy })
+    const session = await storage.getSession(null)
+    session.set('app:theme', 'dark')
+    await storage.commitSession(session)
+    await storage.destroySession(session)
+
+    await expect(storage.commitSession(session)).rejects.toThrow(/destroyed/)
+    await expect(storage.destroySession(session)).rejects.toThrow(/destroyed/)
+    expect(strategy.records.size).toBe(0)
+  })
+
   it.each([
     ['an empty secret array', []],
     ['an empty secret', ''],

@@ -63,6 +63,10 @@ export function createXidSessionStorage(options: XidSessionStorageOptions): XidS
   }
   // Remix's isSession is structural; only sessions issued by this instance may be committed here.
   const issued = new WeakSet<object>()
+  // Remix never sets the ID on a fresh session object; remember the record its first commit created.
+  const persistedIds = new WeakMap<object, string>()
+  const busy = new WeakSet<object>()
+  const destroyed = new WeakSet<object>()
 
   let runtime: {
     remix: RemixNodeModule
@@ -96,12 +100,25 @@ export function createXidSessionStorage(options: XidSessionStorageOptions): XidS
     return runtime
   }
 
-  async function nativeSession(session: XidSession): Promise<RemixSession> {
-    const { remix } = await ensureRuntime()
-    if (!remix.isSession(session) || !issued.has(session)) {
+  // Runs one commit or destroy at a time per session object, against the record it currently owns.
+  async function withSession(
+    session: XidSession,
+    operation: (current: RemixSession, rt: NonNullable<typeof runtime>) => Promise<string>,
+  ): Promise<string> {
+    const rt = await ensureRuntime()
+    if (!rt.remix.isSession(session) || !issued.has(session)) {
       throw new TypeError('Session was not created by this session storage')
     }
-    return session
+    if (destroyed.has(session)) throw new Error('Session has been destroyed')
+    // Checked and claimed synchronously so overlapping calls cannot both create a record.
+    if (busy.has(session)) throw new Error('Session has another operation in progress')
+    busy.add(session)
+    try {
+      const id = persistedIds.get(session) ?? session.id
+      return await operation(rt.remix.createSession(session.data, id), rt)
+    } finally {
+      busy.delete(session)
+    }
   }
 
   return {
@@ -117,14 +134,24 @@ export function createXidSessionStorage(options: XidSessionStorageOptions): XidS
       return session
     },
 
-    async commitSession(session) {
-      const { storage } = await ensureRuntime()
-      return storage.commitSession(await nativeSession(session))
+    commitSession(session) {
+      return withSession(session, async (current, { cookie, storage }) => {
+        const setCookie = await storage.commitSession(current)
+        if (!current.id) {
+          const id = await cookie.parse(setCookie.split(';')[0] as string)
+          if (typeof id !== 'string' || !id) throw new Error('Committed session has no ID')
+          persistedIds.set(session, id)
+        }
+        return setCookie
+      })
     },
 
-    async destroySession(session) {
-      const { storage } = await ensureRuntime()
-      return storage.destroySession(await nativeSession(session))
+    destroySession(session) {
+      return withSession(session, async (current, { storage }) => {
+        const setCookie = await storage.destroySession(current)
+        destroyed.add(session)
+        return setCookie
+      })
     },
   }
 }
