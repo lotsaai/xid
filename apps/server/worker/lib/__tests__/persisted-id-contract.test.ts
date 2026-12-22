@@ -55,7 +55,7 @@ const ALLOWED_NON_ENTITY_UUIDS: Record<string, AllowedUuidUse> = {
   'oidc/authorize-respond.ts': { count: 1, reason: 'JARM jti' },
   'oidc/check-session.ts': { count: 1, reason: 'session-management salt' },
   'oidc/end-session.ts': { count: 1, reason: 'logout token jti' },
-  'platform/pq-signing-keys.ts': { count: 1, reason: 'ML-DSA-65 signing kid' },
+  'platform/signing-keys.ts': { count: 1, reason: 'ML-DSA-65 signing kid' },
   'oidc/token-issue.ts': {
     count: 2,
     reason: 'access-token issuance row id and refresh-family correlation id',
@@ -128,7 +128,7 @@ const REQUIRED_ENTITY_SOURCE_USAGE: Record<string, Record<string, number>> = {
   'platform/audit-outbox.ts': { platformAudit: 2 },
   'platform/compliance.ts': { complianceDocument: 1 },
   'platform/manager-assignments.ts': { managerAssignment: 1 },
-  'platform/pq-signing-keys.ts': { signingKey: 1 },
+  'platform/signing-keys.ts': { signingKey: 1 },
   'platform/status-incidents.ts': { statusIncident: 1, statusIncidentUpdate: 1 },
   'queues/dead-letter.ts': { queueDeadLetter: 1 },
   'scim/directory-admin.ts': { directory: 1 },

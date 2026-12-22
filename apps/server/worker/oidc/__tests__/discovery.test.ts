@@ -2,7 +2,7 @@
 // issuer 多租户隔离(端点 URL 全部基于 ctx.issuer);二次请求命中 KV。
 
 import { describe, it, expect } from 'vitest'
-import { registerDiscoveryRoutes } from '../discovery'
+import { discoveryCacheKey, registerDiscoveryRoutes } from '../discovery'
 import { registerJwksRoutes } from '../jwks'
 import { registerProtectedResourceRoutes } from '../protected-resource'
 import { buildTestTenant, makeApp, makeEnv, makeFakeKv } from './helpers'
@@ -23,14 +23,19 @@ describe('discovery endpoint', () => {
     expect(meta['token_endpoint']).toBe('https://acme.xid.dev/token')
     expect(meta['jwks_uri']).toBe('https://acme.xid.dev/jwks')
     expect(meta['code_challenge_methods_supported']).toEqual(['S256'])
-    expect(meta['response_types_supported']).toEqual(['code', 'code id_token'])
+    expect(meta['response_types_supported']).toEqual(['code'])
     expect(meta['response_modes_supported']).toEqual([
       'query',
       'fragment',
       'form_post',
       'query.jwt',
       'fragment.jwt',
+      'form_post.jwt',
+      'jwt',
     ])
+    expect(meta['authorization_signing_alg_values_supported']).toEqual(['ML-DSA-65'])
+    expect(meta['claims_supported']).not.toContain('at_hash')
+    expect(meta['claims_supported']).not.toContain('c_hash')
     expect(meta['request_parameter_supported']).toBe(true)
     expect(meta['request_uri_parameter_supported']).toBe(true)
     expect(meta['request_object_signing_alg_values_supported']).toContain('ES256')
@@ -95,6 +100,38 @@ describe('discovery endpoint', () => {
   })
 })
 
+describe('discovery cache follows the active ML-DSA-65 key', () => {
+  it('a newly active key is advertised at once, never hidden behind cached metadata', async () => {
+    const { ctx } = await buildTestTenant()
+    const env = makeEnv({ CACHE: makeFakeKv() })
+    const url = 'https://acme.xid.dev/.well-known/openid-configuration'
+    const algs = async (tenant: typeof ctx) => {
+      const meta = (await (
+        await makeApp(tenant, registerDiscoveryRoutes).request(url, {}, env)
+      ).json()) as Record<string, unknown>
+      return [
+        meta['id_token_signing_alg_values_supported'],
+        meta['authorization_signing_alg_values_supported'],
+      ]
+    }
+    const pending = {
+      ...ctx,
+      pqSigningKeys: ctx.pqSigningKeys?.map((k) => ({ ...k, status: 'next' as const })),
+    }
+
+    expect(await algs(pending)).toEqual([[], []])
+    expect(await algs(ctx)).toEqual([['ML-DSA-65'], ['ML-DSA-65']])
+    const rotated = {
+      ...ctx,
+      pqSigningKeys: ctx.pqSigningKeys?.map((k) => ({ ...k, kid: 'pq_rotated' })),
+    }
+    expect(await algs(rotated)).toEqual([['ML-DSA-65'], ['ML-DSA-65']])
+    expect(await discoveryCacheKey(ctx.tenantId, ctx.issuer, 'pq_test')).not.toBe(
+      await discoveryCacheKey(ctx.tenantId, ctx.issuer, null),
+    )
+  })
+})
+
 describe('protected resource metadata endpoint', () => {
   it('oauth-protected-resource 全字段基于 ctx.issuer', async () => {
     const { ctx } = await buildTestTenant()
@@ -132,19 +169,16 @@ describe('protected resource metadata endpoint', () => {
 })
 
 describe('jwks endpoint', () => {
-  it('输出 active kid 公钥(use=sig, alg=ES256, 不含私钥参数)', async () => {
+  it('publishes only ML-DSA-65 keys', async () => {
     const { ctx } = await buildTestTenant()
     const env = makeEnv({ CACHE: makeFakeKv() })
     const app = makeApp(ctx, registerJwksRoutes)
     const res = await app.request('https://acme.xid.dev/jwks', {}, env)
     expect(res.status).toBe(200)
     expect(res.headers.get('access-control-allow-origin')).toBe('*')
-    const body = (await res.json()) as { keys: Record<string, unknown>[] }
-    expect(body.keys).toHaveLength(1)
-    const key = body.keys[0] as Record<string, unknown>
-    expect(key['kid']).toBe('kid-test')
-    expect(key['use']).toBe('sig')
-    expect(key['alg']).toBe('ES256')
-    expect(key['d']).toBeUndefined()
+    const { keys } = (await res.json()) as { keys: Record<string, unknown>[] }
+    expect(keys.map((k) => [k['kid'], k['kty'], k['alg']])).toEqual([
+      ['pq_test', 'AKP', 'ML-DSA-65'],
+    ])
   })
 })

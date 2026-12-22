@@ -44,7 +44,7 @@ Durable Object가 직렬화하며, JWKS는 KV에 캐시되어 Relying Party가 �
 
 - OIDC 및 OAuth 2.x authorization server는 discovery, JWKS, protected-resource metadata,
   `/authorize`, `/token`, `/userinfo`, `/introspect`, `/revoke`, `/end_session`, PAR, Device Flow,
-  Dynamic Client Registration, CIBA, hybrid response와 front-channel, back-channel,
+  Dynamic Client Registration, CIBA와 front-channel, back-channel,
   session-management logout 경로를 제공합니다.
 - PKCE S256을 강제하는 authorization code, client credentials, family replay 시 폐기되는 refresh token
   rotation, RFC 8693 token exchange를 구현합니다. Resource Indicators, DPoP, mTLS, JAR, JARM, RAR와
@@ -142,7 +142,8 @@ import { verifyToken } from '@xid-kit/backend'
 const result = await verifyToken(accessToken, {
   jwtKey: jwks, // a JWK, a JWKS, or an imported CryptoKey
   issuer: 'https://auth.example.com',
-  authorizedParties: ['app_123'],
+  audience: 'client_abc123', // the requested resource, or the client ID when none was requested
+  authorizedParties: ['client_abc123'],
 })
 
 if (!result.ok) {
@@ -215,7 +216,7 @@ curl -X POST https://<your-domain>/admin/bootstrap \
   --data '{"primaryDomain":"<your-domain>","mode":"multi_tenant","adminEmail":"<you@example.com>"}'
 ```
 
-bootstrap은 인스턴스, 기본 조직, 인스턴스 ES256 서명 키, 그리고 최초 `instance_manager` 사용자를
+bootstrap은 인스턴스, 기본 조직, 인스턴스 ML-DSA-65 서명 키, 그리고 최초 `instance_manager` 사용자를
 생성하며 두 번 실행되지 않습니다. 로컬 D1 마이그레이션, 시딩, 3 Worker 릴리스 순서와 롤백을 포함한
 전체 절차는 [`docs/deployment.md`](docs/deployment.md)에 있습니다. 셀프 호스팅 릴리스에는 Core,
 Console, Site를 모두 배포해야 합니다. Site는 apex, 8 locale 문서, SEO, Pagefind, agent surfaces,
@@ -275,7 +276,7 @@ XML-DSig는 `xmldsigjs`에 위임하며, 그 사이의 프로토콜과 비즈니
 | 영역                                                                   | 지원   | 최고 근거 등급                | 비고                                                                 |
 | ---------------------------------------------------------------------- | ------ | ----------------------------- | -------------------------------------------------------------------- |
 | OAuth 2.x 코어 (code, PKCE S256, client credentials, refresh rotation) | 구현됨 | 로컬 프로토콜 클라이언트      | implicit 및 password grant는 거부되며 negative 테스트로 검증         |
-| OIDC 코어 (ID token, userinfo, logout, session management, hybrid)     | 구현됨 | 로컬 프로토콜 클라이언트      | front-channel 및 back-channel logout profile 포함                    |
+| OIDC 코어 (ID token, userinfo, logout, session management)             | 구현됨 | 로컬 프로토콜 클라이언트      | front-channel 및 back-channel logout profile 포함                    |
 | PAR, DPoP, Device Flow                                                 | 구현됨 | 로컬 프로토콜 클라이언트      | DPoP nonce challenge는 미구현                                        |
 | Browser-Based Apps 및 FAPI 2.0 enforcement profile                     | 구현됨 | Workers 런타임 통합 테스트    | 로컬 policy 근거만 존재하며 프로덕션 conformance는 주장하지 않음     |
 | JAR, JARM, RAR, mTLS, token exchange, DCR, CIBA                        | 구현됨 | Workers 런타임 통합 테스트    | JWE, 원격 request-object fetch, `form_post.jwt`는 지원하지 않음      |

@@ -173,7 +173,6 @@ function makeApp(current?: SessionData) {
       tenantId: 'tenant_1',
       issuer: 'https://acme.xid.dev',
       rpId: 'acme.xid.dev',
-      signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
       policy: {},
     } as never)
     if (current) c.set('session', current)

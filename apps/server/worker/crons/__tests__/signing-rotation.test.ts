@@ -1,151 +1,14 @@
 import { describe, it, expect } from 'vitest'
 
+import { SIGNING_KEY_OVERLAP_MS } from '../../lib/ttl'
+import { SqliteD1 } from '../../me/__tests__/sqlite-d1'
 import {
   backfillRetiringKeyRetireAfter,
   getPrevYearMonth,
   rotateSigningKeysCheck,
   shouldArchivePrevMonth,
 } from '../daily'
-
-type KeyRow = {
-  id: string
-  instance_id: string
-  kid: string
-  alg: string
-  status: string
-  activated_at: number | null
-  retire_after: number | null
-  public_key_jwk: string
-  private_key_iv: string
-  private_key_ciphertext: string
-  private_key_tag: string
-  kek_version: number
-  created_at: number
-  updated_at: number
-}
-
-function makeKekB64(): string {
-  const raw = crypto.getRandomValues(new Uint8Array(32))
-  let s = ''
-  for (const b of raw) s += String.fromCharCode(b)
-  return btoa(s)
-}
-
-class SigningKeysD1 {
-  keys: KeyRow[] = []
-  readonly runs: Array<{ sql: string; args: unknown[] }> = []
-
-  prepare = (sql: string) => {
-    const stmt = {
-      bind: (...args: unknown[]) => ({
-        run: async () => {
-          this.runs.push({ sql, args })
-          const normalized = sql.toLowerCase()
-          if (
-            normalized.includes("set status = 'retired'") &&
-            normalized.includes("status = 'retiring'")
-          ) {
-            const now = Number(args[1])
-            for (const row of this.keys) {
-              if (
-                row.status === 'retiring' &&
-                row.retire_after !== null &&
-                row.retire_after < now
-              ) {
-                row.status = 'retired'
-                row.updated_at = Number(args[0])
-              }
-            }
-          }
-          if (
-            normalized.includes('set retire_after = ?') &&
-            normalized.includes('retire_after is null')
-          ) {
-            const fallback = Number(args[0])
-            const now = Number(args[1])
-            for (const row of this.keys) {
-              if (row.status === 'retiring' && row.retire_after === null) {
-                row.retire_after = fallback
-                row.updated_at = now
-              }
-            }
-          }
-          if (normalized.includes('insert into instance_signing_keys')) {
-            const [
-              id,
-              instanceId,
-              kid,
-              alg,
-              publicKeyJwk,
-              iv,
-              ciphertext,
-              tag,
-              kekVersion,
-              createdAt,
-              updatedAt,
-            ] = args as [
-              string,
-              string,
-              string,
-              string,
-              string,
-              unknown,
-              unknown,
-              unknown,
-              number,
-              number,
-              number,
-            ]
-            this.keys.push({
-              id,
-              instance_id: instanceId,
-              kid,
-              alg,
-              status: 'next',
-              activated_at: null,
-              retire_after: null,
-              public_key_jwk: publicKeyJwk,
-              private_key_iv: String(iv),
-              private_key_ciphertext: String(ciphertext),
-              private_key_tag: String(tag),
-              kek_version: kekVersion,
-              created_at: createdAt,
-              updated_at: updatedAt,
-            })
-          }
-          return { success: true }
-        },
-        all: async <T>() => {
-          this.runs.push({ sql, args })
-          const normalized = sql.toLowerCase()
-          if (
-            normalized.includes("status = 'active'") &&
-            normalized.includes('not exists') &&
-            normalized.includes("status = 'next'")
-          ) {
-            const cutoff = Number(args[0])
-            const results = this.keys
-              .filter(
-                (row) =>
-                  row.status === 'active' &&
-                  row.activated_at !== null &&
-                  row.activated_at < cutoff &&
-                  !this.keys.some(
-                    (next) => next.instance_id === row.instance_id && next.status === 'next',
-                  ),
-              )
-              .map((row) => ({ instance_id: row.instance_id, alg: row.alg }))
-            return { results: results as T[] }
-          }
-          return { results: [] as T[] }
-        },
-      }),
-      run: async () => stmt.bind().run(),
-      all: async <T>() => stmt.bind().all<T>(),
-    }
-    return stmt
-  }
-}
+import { DAY_MS, NOW, env, rows, seedKey } from './signing-key-fixture'
 
 describe('getPrevYearMonth', () => {
   it('returns previous month in UTC', () => {
@@ -161,153 +24,47 @@ describe('shouldArchivePrevMonth', () => {
   })
 })
 
-describe('backfillRetiringKeyRetireAfter', () => {
-  it('sets retire_after on retiring keys missing the field', async () => {
-    const db = new SigningKeysD1()
-    db.keys.push({
-      id: 'sk_1',
-      instance_id: 'inst_1',
-      kid: 'old',
-      alg: 'ES256',
-      status: 'retiring',
-      activated_at: 1,
-      retire_after: null,
-      public_key_jwk: '{}',
-      private_key_iv: '',
-      private_key_ciphertext: '',
-      private_key_tag: '',
-      kek_version: 1,
-      created_at: 1,
-      updated_at: 1,
-    })
-    const env = { DB: db, KEK: makeKekB64() } as unknown as Env
-    await backfillRetiringKeyRetireAfter(env)
-    expect(db.keys[0]?.retire_after).not.toBeNull()
+describe('rotateSigningKeysCheck retirement and window', () => {
+  it('retires only retiring keys past retire_after and never promotes', async () => {
+    const db = new SqliteD1()
+    seedKey(db, { kid: 'pq_past', status: 'retiring', retireAfter: NOW - 1 })
+    seedKey(db, { kid: 'pq_future', status: 'retiring', retireAfter: NOW + 60_000 })
+    seedKey(db, { kid: 'pq_next', status: 'next' })
+    seedKey(db, { kid: 'pq_active', status: 'active', activatedAt: NOW - 91 * DAY_MS })
+
+    await rotateSigningKeysCheck(env(db))
+
+    expect(rows(db)).toEqual([
+      { kid: 'pq_active', alg: 'ML-DSA-65', status: 'active' },
+      { kid: 'pq_future', alg: 'ML-DSA-65', status: 'retiring' },
+      { kid: 'pq_next', alg: 'ML-DSA-65', status: 'next' },
+      { kid: 'pq_past', alg: 'ML-DSA-65', status: 'retired' },
+    ])
+  })
+
+  it('publishes nothing within the 90-day window', async () => {
+    const db = new SqliteD1()
+    seedKey(db, { kid: 'pq_active', status: 'active', activatedAt: NOW - 30 * DAY_MS })
+
+    await rotateSigningKeysCheck(env(db))
+
+    expect(rows(db)).toEqual([{ kid: 'pq_active', alg: 'ML-DSA-65', status: 'active' }])
   })
 })
 
-describe('rotateSigningKeysCheck', () => {
-  it('retires keys past retire_after and publishes next key for stale active', async () => {
-    const now = Date.now()
-    const db = new SigningKeysD1()
-    db.keys.push(
-      {
-        id: 'sk_retiring',
-        instance_id: 'inst_1',
-        kid: 'retiring-kid',
-        alg: 'ES256',
-        status: 'retiring',
-        activated_at: now - 200_000,
-        retire_after: now - 1_000,
-        public_key_jwk: '{}',
-        private_key_iv: '',
-        private_key_ciphertext: '',
-        private_key_tag: '',
-        kek_version: 1,
-        created_at: now,
-        updated_at: now,
-      },
-      {
-        id: 'sk_active',
-        instance_id: 'inst_1',
-        kid: 'active-kid',
-        alg: 'ES256',
-        status: 'active',
-        activated_at: now - 91 * 24 * 60 * 60 * 1000,
-        retire_after: null,
-        public_key_jwk: '{}',
-        private_key_iv: '',
-        private_key_ciphertext: '',
-        private_key_tag: '',
-        kek_version: 1,
-        created_at: now,
-        updated_at: now,
-      },
+describe('backfillRetiringKeyRetireAfter', () => {
+  it('gives a retiring key without retire_after the full signing key overlap', async () => {
+    const db = new SqliteD1()
+    seedKey(db, { kid: 'pq_retiring', status: 'retiring' })
+    const before = Date.now()
+
+    await backfillRetiringKeyRetireAfter(env(db))
+
+    const [row] = db.rows(
+      "SELECT retire_after FROM instance_signing_keys WHERE kid = 'pq_retiring'",
     )
-
-    const env = { DB: db, KEK: makeKekB64() } as unknown as Env
-    await rotateSigningKeysCheck(env)
-
-    expect(db.keys.find((k) => k.kid === 'retiring-kid')?.status).toBe('retired')
-    const next = db.keys.find((k) => k.status === 'next' && k.instance_id === 'inst_1')
-    expect(next).toBeDefined()
-    expect(next?.public_key_jwk).toContain('crv')
-  })
-
-  it('does not publish next key when active key is still within the age window', async () => {
-    const now = Date.now()
-    const db = new SigningKeysD1()
-    db.keys.push({
-      id: 'sk_active',
-      instance_id: 'inst_1',
-      kid: 'active-kid',
-      alg: 'ES256',
-      status: 'active',
-      activated_at: now - 30 * 24 * 60 * 60 * 1000,
-      retire_after: null,
-      public_key_jwk: '{}',
-      private_key_iv: '',
-      private_key_ciphertext: '',
-      private_key_tag: '',
-      kek_version: 1,
-      created_at: now,
-      updated_at: now,
-    })
-
-    const env = { DB: db, KEK: makeKekB64() } as unknown as Env
-    await rotateSigningKeysCheck(env)
-
-    expect(db.keys.some((k) => k.status === 'next')).toBe(false)
-    expect(
-      db.runs.some((run) => run.sql.toLowerCase().includes('insert into instance_signing_keys')),
-    ).toBe(false)
-  })
-
-  it('does not publish next key when instance already has a next key queued', async () => {
-    const now = Date.now()
-    const db = new SigningKeysD1()
-    db.keys.push(
-      {
-        id: 'sk_active',
-        instance_id: 'inst_1',
-        kid: 'active-kid',
-        alg: 'ES256',
-        status: 'active',
-        activated_at: now - 91 * 24 * 60 * 60 * 1000,
-        retire_after: null,
-        public_key_jwk: '{}',
-        private_key_iv: '',
-        private_key_ciphertext: '',
-        private_key_tag: '',
-        kek_version: 1,
-        created_at: now,
-        updated_at: now,
-      },
-      {
-        id: 'sk_next',
-        instance_id: 'inst_1',
-        kid: 'next-kid',
-        alg: 'ES256',
-        status: 'next',
-        activated_at: null,
-        retire_after: null,
-        public_key_jwk: '{}',
-        private_key_iv: '',
-        private_key_ciphertext: '',
-        private_key_tag: '',
-        kek_version: 1,
-        created_at: now,
-        updated_at: now,
-      },
-    )
-
-    const env = { DB: db, KEK: makeKekB64() } as unknown as Env
-    await rotateSigningKeysCheck(env)
-
-    expect(db.keys.filter((k) => k.status === 'next')).toHaveLength(1)
-    expect(db.keys.find((k) => k.kid === 'next-kid')?.status).toBe('next')
-    expect(
-      db.runs.some((run) => run.sql.toLowerCase().includes('insert into instance_signing_keys')),
-    ).toBe(false)
+    const retireAfter = Number(row?.['retire_after'])
+    expect(retireAfter).toBeGreaterThanOrEqual(before + SIGNING_KEY_OVERLAP_MS)
+    expect(retireAfter).toBeLessThanOrEqual(Date.now() + SIGNING_KEY_OVERLAP_MS)
   })
 })

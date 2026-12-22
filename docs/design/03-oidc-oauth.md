@@ -68,10 +68,10 @@ Microsoft custom enterprise app, Atlassian, Salesforce, or Zoom being production
   is excluded: the user model holds no address data, so advertising it would mean advertising claims
   we cannot issue.
 - `claims_supported` =
-  `sub / iss / aud / exp / iat / auth_time / nonce / acr / amr / sid / azp / at_hash / c_hash / email / email_verified / name / given_name / family_name / preferred_username / picture / locale / zoneinfo / phone_number / phone_number_verified`
+  `sub / iss / aud / exp / iat / auth_time / nonce / acr / amr / sid / azp / email / email_verified / name / given_name / family_name / preferred_username / picture / locale / zoneinfo / phone_number / phone_number_verified`
   (the set actually emitted by userinfo and the ID token). `sid` is written along the authorization
   chain: authorization_codes and refresh_tokens record the hosted session id, and the ID token carries
-  it during code exchange, refresh rotation, and direct hybrid signing. Grants with no session
+  it during code exchange and refresh rotation. Grants with no session
   (client_credentials, token exchange, device) do not carry it.
 - `dpop_signing_alg_values_supported` = the actual allowlist `ES256 / RS256 / PS256`
   (`ALLOWED_DPOP_ALGS`), matching the validation set in 9.8.
@@ -91,7 +91,7 @@ Microsoft custom enterprise app, Atlassian, Salesforce, or Zoom being production
 | device_code               | RFC 8628            | YES                 | IoT/CLI; device_code and user_code are stored separately                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | token exchange            | RFC 8693            | YES                 | Impersonation plus delegation; subject_token_type is limited to access and id tokens                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | CIBA                      | OIDC CIBA           | YES (poll mode)     | each auth_req_id uses one `CibaStore` Durable Object; pending poll throttling is atomic, while approved redemption uses a fenced `issuing` lease and finalizes only after token signing and optional refresh persistence succeed; failures abort for retry, active leases return authorization_pending, and finalize is fencing-token-idempotent; successful /backchannel_authentication responses also carry `Pragma: no-cache`; only the user matching login_hint can view, approve or deny a request, and any other caller gets the same invalid_request as a missing request; no end-user notification is sent, so the RP must hand the `/ciba-activation?auth_req_id=` link to the user; ping and push modes are not implemented |
-| implicit / hybrid         | OIDC Core           | Conditional         | Retained for Hybrid OP certification, marked deprecated, and not recommended for new applications                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| implicit / hybrid         | OIDC Core           | Not supported       | OIDC Core requires `c_hash`/`at_hash` from the ID token `alg` hash; none is defined for ML-DSA-65 (chapter 10)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | resource owner password   | RFC 6749            | Not implemented     | Removed by OAuth 2.1                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 
 PKCE downgrade defense: once a client has registered a code_challenge, every subsequent
@@ -103,9 +103,10 @@ is missing.
 ### ID token
 
 MUST contain iss, sub, aud, exp, and iat; conditionally contains auth_time (triggered by max_age),
-nonce, acr, amr, at_hash, and c_hash. `amr` is `phr` for passkey sign-in and `otp` for OTP. Signing
-defaults to ES256 (RS256 and PS256 are also supported for compatibility). JWE encryption is an
-advanced option (RSA-OAEP + A256GCM).
+nonce, acr, and amr. `amr` is `phr` for passkey sign-in and `otp` for OTP. Every XID ID token is
+signed with the active ML-DSA-65 key; there is no classical algorithm. `at_hash` and `c_hash` are
+never issued because no hash is defined for ML-DSA-65 (chapter 10). JWE encryption is an advanced
+option (RSA-OAEP + A256GCM).
 
 XID currently maps authentication only to the private `urn:xid:aal1` and `urn:xid:aal2` ACR values.
 It does not issue or advertise `urn:xid:aal3`: the available WebAuthn signals do not prove the
@@ -234,7 +235,9 @@ authorization code for it. Expired authorization codes are deleted by the hourly
 that never obtained a refresh token is notified only while its code is retained. Without an
 id_token_hint, sid and sub come from the signed-out session.
 
-The logout_token always contains sid (and also sub) and is signed with the same key as the ID token.
+The logout_token always contains sid (and also sub) and is signed with the same active ML-DSA-65
+key as the ID token. An id_token_hint counts only when it is an ML-DSA-65 ID token of this Tenant;
+an expired hint is allowed (chapter 10, "One-time links and logout").
 The ID token also carries sid: authorization code and refresh records are linked to the hosted session
 through the `session_id` column (chapter 08 sections 15.1 and 15.4), and sid is written during code
 exchange and refresh rotation. `check_session` uses a separate session_state mechanism (see 1.2).
@@ -254,7 +257,7 @@ The sections below take the architectural decisions from sections 1-8 down to st
 fields, error codes, state machines, and byte-level specifications, so an engineer can write
 production-ready, compliant code without needing to ask follow-up questions. Every flow assumes the
 middleware has already produced a TenantContext (see the tenant-context rule). The `ctx` referenced
-below is that TenantContext, which holds `tenantId / issuer / signingKeys / rpId / policy`.
+below is that TenantContext, which holds `tenantId / issuer / pqSigningKeys / rpId / policy`.
 
 ## 9. /token endpoint implementation spec
 
@@ -328,7 +331,7 @@ byte-identical if it was sent to `/authorize`), `code_verifier` (required for pu
 9. **Issuance**:
    - The access token (fields in 9.4); if DPoP is present, write `cnf.jkt`.
    - The id_token (when the scope includes `openid`): contains `iss/sub/aud=client_id/exp/iat`, and
-     conditionally `auth_time/nonce/acr/amr/at_hash/c_hash` (c_hash only for hybrid). `nonce` is
+     conditionally `auth_time/nonce/acr/amr`. `nonce` is
      passed through from the code record.
    - The refresh token (when the scope includes `offline_access` and the client allows it): create a
      new family (see section 11) and store the `auth_time/acr/amr` of this full authentication so
@@ -424,10 +427,12 @@ Flow:
    section 2); anything else returns `400 invalid_request`. When `actor_token` is present,
    `actor_token_type` is required; conversely `actor_token_type` MUST NOT appear on its own, which
    otherwise returns `400 invalid_request`.
-3. **Validate the subject_token**: it MUST have been issued by this issuer, be unexpired, have a valid
-   signature, and have JWT claims matching the declared `subject_token_type`. Failure returns
-   `400 invalid_grant` (RFC 8693 2.2.2 mandates `invalid_grant` for token validation failures).
-   Extract `sub` and the original scope.
+3. **Validate the subject_token and actor_token**: each MUST be an ML-DSA-65 JWT this issuer signed
+   for this Tenant, verified as chapter 10 "Token exchange verification" defines: exact header and
+   key, issuer, `tenant_id`, token type, claims, sender binding and revocation. A classical JWT is
+   never accepted. Failure returns `400 invalid_grant` (RFC 8693 2.2.2 mandates `invalid_grant` for
+   token validation failures); a verifier or denylist outage returns `server_error`. Extract `sub`
+   and the original scope from the subject token and `sub` from the actor token.
 4. **Policy authorization**: check whether `authenticatedClientId` is allowed to impersonate or
    delegate for that subject. If not, return `400 invalid_target` (when the resource or audience is
    unsupported) or `403` (when policy forbids it; this implementation uses `invalid_grant` uniformly
@@ -542,8 +547,8 @@ failure returns `400 invalid_dpop_proof`):
 
 ### 10.1 Entry parameters (RFC 6749 4.1.1 + OIDC Core 3.1.2.1)
 
-`response_type` (required; this implementation uses `code`, and the hybrid `code id_token` is marked
-deprecated), `client_id` (required), `redirect_uri` (required), `scope` (MUST include `openid` for
+`response_type` (required; only `code` is supported, and any value containing `id_token` or `token`
+returns `unsupported_response_type`, see chapter 10), `client_id` (required), `redirect_uri` (required), `scope` (MUST include `openid` for
 OIDC), `state` (strongly recommended), `nonce` (required for OIDC implicit flows), `code_challenge`
 plus `code_challenge_method=S256` (required for public clients), `prompt`, `max_age`, `login_hint`,
 `response_mode`, `request_uri` (PAR), `request` (JAR), and `resource` (RFC 8707).
@@ -556,6 +561,7 @@ plus `code_challenge_method=S256` (required for public clients), `prompt`, `max_
   -> Validate redirect_uri against the registered list, exactly   Failure: render the error page directly (an untrusted redirect_uri cannot be used)
   -> [PAR substitution] if request_uri is present: see 10.3
   -> [JAR] if request (a JWT) is present: verify the signature and let the JWT parameters override the query parameters
+  -> Reject response_type containing id_token or token     Failure: redirect error=unsupported_response_type (before any staging or code)
   -> Validate response_type against the client allowlist   Failure: redirect error=unsupported_response_type
   -> Validate scope (including unregistered scopes)        Failure: redirect error=invalid_scope
   -> Validate PKCE (public clients MUST send S256)         Failure: redirect error=invalid_request
@@ -594,7 +600,7 @@ than re-parsing the query string.
   the deciding user and session id, and returns `/authorize?authz_request_id=<AID>`. On approval the
   consent is persisted first. `/authorize` then re-runs organization selection, RBAC and acr checks
   and issues the code through the single code issuance path, so organization and ProjectGrant
-  context, step-up acr, `auth_time`, hybrid `id_token`, `form_post`, JARM and the code lifetime are
+  context, step-up acr, `auth_time`, `form_post`, JARM and the code lifetime are
   identical with and without consent. A denial returns `error=access_denied` through the same
   response_mode handling. A decision recorded by another session is ignored.
 
@@ -654,8 +660,14 @@ than re-parsing the query string.
 | response_mode                 | Return path                                                                                         |
 | ----------------------------- | --------------------------------------------------------------------------------------------------- |
 | query (the default code flow) | `302 Location: {redirect_uri}?code=...&state=...`                                                   |
-| fragment (implicit/hybrid)    | `302 Location: {redirect_uri}#code=...&id_token=...&state=...`                                      |
+| fragment                      | `302 Location: {redirect_uri}#code=...&state=...`                                                   |
 | form_post                     | `200` returning a self-submitting HTML form that POSTs to `redirect_uri` with code and state fields |
+| query.jwt / jwt               | `302 Location: {redirect_uri}?response=<ML-DSA-65 JWT>` (`jwt` defaults to `query.jwt` for `code`)  |
+| fragment.jwt                  | `302 Location: {redirect_uri}#response=<ML-DSA-65 JWT>`                                             |
+| form_post.jwt                 | `200` self-submitting HTML form that POSTs `response=<ML-DSA-65 JWT>` to `redirect_uri`             |
+
+JARM responses, success and error alike, are signed only with the active ML-DSA-65 key; without it
+`/authorize` writes no code and renders the local `temporarily_unavailable` page (chapter 10).
 
 `state` is echoed back verbatim. Every success and error response carries `state` back when the
 request supplied one.
@@ -674,7 +686,7 @@ metadata, and login remain JSON.
 | invalid_request                        | Missing required parameter, duplicate parameter, PKCE missing or not S256, or PAR is mandatory but request_uri is missing |
 | unauthorized_client                    | The client is not allowed to use that response_type                                                                       |
 | access_denied                          | The user declined on the consent page, or the resource owner declined                                                     |
-| unsupported_response_type              | response_type is not in the client allowlist                                                                              |
+| unsupported_response_type              | response_type is not in the client allowlist, or contains `id_token` or `token`                                           |
 | invalid_scope                          | The scope contains something unregistered or refused                                                                      |
 | server_error / temporarily_unavailable | Internal server error                                                                                                     |
 | login_required                         | `prompt=none` but there is no valid session (or max_age triggered re-authentication)                                      |
@@ -808,33 +820,31 @@ conditional UPDATE is a natural CAS):
   copies them into the denylist. Concurrent `/revoke` calls for the same token by its owner write
   with `ON CONFLICT (tenant_id, jti) DO NOTHING`: one row is stored and every caller gets the same
   `200`; any other storage failure is still `server_error`.
-- **ML-DSA-65 access tokens online**: `/introspect` and `/revoke` also accept the optional ML-DSA-65
-  `client_credentials` access token (chapter 00 section 7.1). The protected header only selects a
-  lane: `alg = 'ML-DSA-65'` selects the PQ lane, and its header may carry only `alg`, `kid` and an
-  access-token `typ` (`at+jwt` or `application/at+jwt`). The `kid` must name a TenantContext PQ key
-  that is exactly `active` or `retiring`; a `next` key, a retired key, or a classical kid is not
-  accepted, and a classical header never reaches PQ keys. Verification imports only the public AKP
-  key into native Web Crypto ML-DSA-65; it fetches no key over the network and loads no private
-  key. After the signature verifies, the PQ lane requires the signed `iss` to equal the Tenant
-  issuer, `tenant_id` to equal the Tenant (no legacy exemption), finite numeric `exp`, `iat` and
-  `nbf` within the 60-second tolerance, a string `client_id` equal to `sub` (a machine token), and a
-  string `jti`. Any failure is the same `active: false` (introspection) or empty `200`
-  (revocation) as an unknown token, with no fallback to the other lane. Verification does not
-  consult the issuance opt-ins, so pausing issuance (tenant, client or resource server) does not
-  stop introspection or revocation of tokens already issued. The classical lane is unchanged:
-  `/introspect` still accepts a classical token without `tenant_id` and rejects an explicit
-  foreign `tenant_id`; `/revoke` now also ignores an explicit foreign `tenant_id`. Introspection
-  stays limited to trusted first-party clients and revocation to the client named by the token's
-  `client_id`. When the PQ verifier or the denylist store is unavailable, `/revoke` fails with
-  `server_error` instead of reporting a revocation that did not happen.
+- **ML-DSA-65 access tokens online**: `/introspect` and `/revoke` accept only the ML-DSA-65 access
+  tokens `/token` and `POST /v1/sessions/token` issue, for users and machines alike (chapter 10).
+  The protected header may carry only `alg = 'ML-DSA-65'`, `kid` and an access-token `typ`
+  (`at+jwt` or `application/at+jwt`). The `kid` must name a TenantContext PQ key that is exactly
+  `active` or `retiring`; a `next` key, a retired key, or a classical kid is not accepted.
+  Verification imports only the public AKP key into native Web Crypto ML-DSA-65; it fetches no key
+  over the network and loads no private key. After the signature verifies, the signed `iss` must
+  equal the Tenant issuer, `tenant_id` must equal the Tenant (no legacy exemption), `exp`, `iat`
+  and `nbf` must be finite numbers within the 60-second tolerance, `client_id` and `sub` must be
+  non-empty strings, and `jti` must be a string. There is no classical lane. A classical JWT is an
+  unknown token even when a classical key that signed it is still stored in
+  `instance_signing_keys` or present in a cached TenantContext, and even when its header names a
+  PQ `kid`. Any failure is the same `active: false` (introspection) or empty `200` (revocation) as
+  an unknown token. Verification does not consult signing settings. Introspection stays limited to
+  trusted first-party clients and revocation to the client named by the token's `client_id`. When
+  the PQ verifier or the denylist store is unavailable, `/revoke` fails with `server_error` instead
+  of reporting a revocation that did not happen.
 - **Introspection outages are not inactive**: `/introspect` authenticates the caller first. After
-  that, when either lane's verification key or native verifier fails, or the denylist read fails, it
+  that, when the ML-DSA-65 verification key or native verifier fails, or the denylist read fails, it
   answers the generic `server_error` and does not try the token as a refresh token. Only a token
   that is malformed, fails its signature or claims, is expired, is revoked, or carries an
   unrecognized `cnf` is `active: false`, and only those continue to the refresh-token lookup under
   the default hint order. The refresh-token lane, its hint order and its own failure handling are
   unchanged.
-- **Introspection echoes the verified binding**: for an active access token on either lane,
+- **Introspection echoes the verified binding**: for an active access token,
   `/introspect` returns the signed `cnf` exactly as verified. `cnf.jkt` (DPoP, RFC 9449) reports
   `token_type: DPoP`; `cnf["x5t#S256"]` (mTLS certificate binding, RFC 8705) reports
   `token_type: Bearer` with that `cnf`. A token without `cnf` is unbound `Bearer`. A token whose
@@ -843,7 +853,7 @@ conditional UPDATE is a natural CAS):
 - **mTLS confirmation encoding**: Cloudflare reports the verified client certificate as
   `certFingerprintSHA256`, the SHA-256 digest in hex. Client authentication and the
   `tls_client_auth_cert_thumbprints` allowlist keep comparing that lowercase hex form. Only the
-  signed access token's `cnf["x5t#S256"]`, on both the ES256 and ML-DSA-65 lanes, carries the RFC 8705
+  signed access token's `cnf["x5t#S256"]` carries the RFC 8705
   3.1 value: base64url without padding of the 32 digest bytes, decoded from the hex and never hashed
   again. A fingerprint that is not exactly 32 bytes of hex (colons allowed) fails `/token` with
   `server_error` and no token, never an unbound token. `/introspect` echoes that signed value

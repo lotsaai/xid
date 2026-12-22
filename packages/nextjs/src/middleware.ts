@@ -64,7 +64,8 @@ function detectLocale(
 export type XidMiddlewareOptions = {
   // networkless 验签公钥（必填）。
   jwtKey: JwtKey
-  issuer?: string
+  issuer: string
+  audience: string
   authorizedParties?: readonly string[]
   // pathname 前缀；匹配且未登录则 302 到 signInUrl。
   protectedRoutes?: readonly string[]
@@ -72,7 +73,11 @@ export type XidMiddlewareOptions = {
   publicRoutes?: readonly string[]
   supportedLocales?: readonly string[]
   defaultLocale?: string
-  // 应用 short-lived JWT cookie；Core 的 opaque refresh cookie 不得填这里。
+  /**
+   * @deprecated Non-browser callers that set `Cookie` themselves. No default; never a Core
+   * `__Host-xid.rt.*` name. An ML-DSA-65 signature alone exceeds 4,096 bytes, so browsers use
+   * Bearer, same-origin `sessionTokenExchange`, or a server-side session.
+   */
   jwtCookieName?: string
   // 同源 Core cookie -> JWT exchange；endpoint 须与当前请求 exact same-origin。
   sessionTokenExchange?: SessionTokenExchangeOptions
@@ -89,6 +94,7 @@ export function xidMiddleware(options: XidMiddlewareOptions) {
   const {
     jwtKey,
     issuer,
+    audience,
     authorizedParties,
     protectedRoutes = [],
     signInUrl = '/sign-in',
@@ -107,7 +113,8 @@ export function xidMiddleware(options: XidMiddlewareOptions) {
     const webReq = toWebRequest(request)
     const requestState = await authenticateRequest(webReq, {
       jwtKey,
-      ...(issuer ? { issuer } : {}),
+      issuer,
+      audience,
       ...(authorizedParties ? { authorizedParties } : {}),
       ...(jwtCookieName ? { jwtCookieName } : {}),
       ...(sessionTokenExchange ? { sessionTokenExchange } : {}),

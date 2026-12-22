@@ -22,7 +22,6 @@ function unresolvedTenant(): TenantVar {
     tenantId: 'instance',
     issuer: 'https://xid.dev',
     rpId: 'xid.dev',
-    signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
     policy: {},
     resolution: { unresolvedRoot: true },
   } as TenantVar
@@ -33,7 +32,6 @@ function resolvedTenant(tenantId: string): TenantVar {
     tenantId,
     issuer: `https://${tenantId}.xid.dev`,
     rpId: `${tenantId}.xid.dev`,
-    signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
     policy: {},
   } as TenantVar
 }

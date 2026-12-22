@@ -1,110 +1,37 @@
-// networkless 默认传 jwtKey 本地验签;仅显式构造 JwksCache 才回源。
-
-import type { Jwks, PublicJwk, VerifyKeySet } from '@xid-kit/crypto'
-import { importJwkForVerify } from '@xid-kit/crypto'
-import { SIGNING_ALGS, type SigningAlg } from '@xid-kit/types'
-
+import {
+  readXidJwks,
+  XidJwksCache,
+  type XidJwksOptions,
+  type XidKeySet,
+  type XidPublicJwk,
+  type XidVerifyKey,
+} from '@xid-kit/core'
 import { AppError } from './errors'
 
-export type JwtKey =
-  | PublicJwk
-  | Jwks
-  | { readonly alg: PublicJwk['alg']; readonly publicKey: CryptoKey }
+export type JwtKey = XidPublicJwk | XidKeySet | XidVerifyKey | JwksCache
+export type JwksCacheOptions = XidJwksOptions
 
-function isJwks(key: JwtKey): key is Jwks {
-  return 'keys' in key && Array.isArray((key as Jwks).keys)
+export async function toVerifyKeySet(key: JwtKey, kid?: string): Promise<XidKeySet> {
+  if (key instanceof JwksCache) return key.getKeys(undefined, kid)
+  if ('keys' in key) return { keys: key.keys }
+  return { keys: [key] }
 }
 
-function isImportedKey(key: JwtKey): key is { alg: PublicJwk['alg']; publicKey: CryptoKey } {
-  return 'publicKey' in key
-}
-
-const CLASSICAL_KTY: Readonly<Record<SigningAlg, string>> = {
-  ES256: 'EC',
-  RS256: 'RSA',
-  PS256: 'RSA',
-}
-
-// A JWKS may also publish keys this SDK does not support (e.g. ML-DSA-65 AKP): ignore them per
-// RFC 7517 section 5 and import only classical keys whose alg/kty match; a token pointing at an
-// ignored kid still fails verification. A single explicitly passed JWK is not filtered and is
-// imported and validated as is.
-function isClassicalJwk(jwk: { alg?: unknown; kty?: unknown }): jwk is PublicJwk {
-  return (
-    (SIGNING_ALGS as readonly unknown[]).includes(jwk.alg) &&
-    CLASSICAL_KTY[jwk.alg as SigningAlg] === jwk.kty
-  )
-}
-
-// 单 CryptoKey 无 kid 时用占位空 kid,verifyJwt 对单钥集忽略 kid;多 kid 轮换须传 JWKS。
-export async function toVerifyKeySet(key: JwtKey): Promise<VerifyKeySet> {
-  if (isImportedKey(key)) {
-    return { keys: [{ kid: '', alg: key.alg, publicKey: key.publicKey }] }
-  }
-  const jwks: readonly PublicJwk[] = isJwks(key)
-    ? key.keys.filter(isClassicalJwk)
-    : [key as PublicJwk]
-  const keys = await Promise.all(
-    jwks.map(async (jwk) => ({
-      kid: jwk.kid,
-      alg: jwk.alg,
-      publicKey: await importJwkForVerify(jwk),
-    })),
-  )
-  return { keys }
-}
-
-const DEFAULT_JWKS_TTL_SEC = 3600
-
-export type JwksCacheOptions = {
-  jwksUri: string
-  ttlSec?: number
-  fetchFn?: typeof fetch
-}
-
-type CacheEntry = {
-  set: VerifyKeySet
-  expiresAt: number
-}
-
-// 显式 opt-in 回源缓存;构造即接受网络,networkless 路径勿用。
 export class JwksCache {
-  private readonly jwksUri: string
-  private readonly ttlSec: number
-  private readonly fetchFn: typeof fetch
-  private entry: CacheEntry | undefined
+  readonly #cache: XidJwksCache
 
   constructor(options: JwksCacheOptions) {
-    this.jwksUri = options.jwksUri
-    this.ttlSec = options.ttlSec ?? DEFAULT_JWKS_TTL_SEC
-    this.fetchFn = options.fetchFn ?? fetch
+    this.#cache = new XidJwksCache(options)
   }
 
-  async getKeys(now: number = Math.floor(Date.now() / 1000)): Promise<VerifyKeySet> {
-    if (this.entry && now < this.entry.expiresAt) {
-      return this.entry.set
-    }
-    const set = await this.fetchKeys()
-    this.entry = { set, expiresAt: now + this.ttlSec }
-    return set
-  }
-
-  private async fetchKeys(): Promise<VerifyKeySet> {
-    let response: Response
+  async getKeys(now?: number, kid?: string): Promise<XidKeySet> {
     try {
-      response = await this.fetchFn(this.jwksUri, { headers: { accept: 'application/json' } })
+      return await this.#cache.getKeys(now, kid)
     } catch (cause) {
-      throw new AppError('jwks_fetch_failed', `failed to fetch JWKS from ${this.jwksUri}`, {
-        cause,
-      })
+      throw new AppError('jwks_fetch_failed', 'XID signing keys unavailable', { cause })
     }
-    if (!response.ok) {
-      throw new AppError(
-        'jwks_fetch_failed',
-        `JWKS endpoint ${this.jwksUri} returned ${response.status}`,
-      )
-    }
-    const body = (await response.json()) as Jwks
-    return toVerifyKeySet(body)
   }
 }
+
+/** Validate and select public ML-DSA-65 keys from a trusted JWKS document. */
+export const parseJwks = readXidJwks

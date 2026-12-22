@@ -1,15 +1,6 @@
 {
   "version": 1,
-  "locales": [
-    "en",
-    "zh-Hans",
-    "ja",
-    "ko",
-    "fr",
-    "de",
-    "es",
-    "pt-BR"
-  ],
+  "locales": ["en", "zh-Hans", "ja", "ko", "fr", "de", "es", "pt-BR"],
   "hub": {
     "title": {
       "kind": "message",
@@ -293,7 +284,7 @@
             {
               "kind": "code",
               "language": "ts",
-              "value": "import { authenticateRequest } from '@xid-kit/backend'\n\nconst state = await authenticateRequest(request, {\n  jwtKey: env.XID_JWKS_PUBLIC_KEY,\n  issuer: 'https://xid.dev',\n})\nif (!state.isSignedIn) return new Response('Unauthorized', { status: 401 })",
+              "value": "import { authenticateRequest } from '@xid-kit/backend'\n\nconst state = await authenticateRequest(request, {\n  jwtKey: env.XID_JWKS_PUBLIC_KEY,\n  issuer: 'https://xid.dev',\n  audience: 'client_abc123', // the requested resource, or the client ID when none was requested\n})\nif (!state.isSignedIn) return new Response('Unauthorized', { status: 401 })",
               "sourcePosition": "apps/site/src/content-source/docs/documents.json:getting-started/start-on-xid-cloud/backend"
             },
             {
@@ -1415,8 +1406,8 @@
                   },
                   {
                     "kind": "message",
-                    "id": "CV8_ph",
-                    "message": "Instance public signing keys with active and rotating kids.",
+                    "id": "_VTCXF",
+                    "message": "Public keys for the instance's next, active, and retiring ML-DSA-65 signing keys, published as AKP JWKs with their key IDs.",
                     "values": {},
                     "tags": {}
                   }
@@ -1583,8 +1574,8 @@
                   },
                   {
                     "kind": "message",
-                    "id": "b--gro",
-                    "message": "Authorization code, PKCE S256, refresh rotation, PAR, DPoP proof and <0>dpop_jkt</0> binding, dynamic client registration, ID tokens, userinfo, hybrid response types, signed JAR request objects, signed JARM responses, RAR <1>resource_access</1> authorization details, token exchange, mTLS client authentication, front-channel and back-channel logout, Device Flow, Session Management, CIBA, Browser-Based Apps profile gates, and FAPI 2.0 profile gates.",
+                    "id": "y08ErM",
+                    "message": "Authorization code (the only supported response type), PKCE S256, refresh rotation, PAR, DPoP proof and <0>dpop_jkt</0> binding, dynamic client registration, ID tokens, userinfo, signed JAR request objects, signed JARM responses, RAR <1>resource_access</1> authorization details, token exchange, mTLS client authentication, front-channel and back-channel logout, Device Flow, Session Management, CIBA, Browser-Based Apps profile gates, and FAPI 2.0 profile gates.",
                     "values": {},
                     "tags": {
                       "0": {
@@ -7197,8 +7188,8 @@
               "kind": "paragraph",
               "content": {
                 "kind": "message",
-                "id": "tZbRiP",
-                "message": "Verify a Bearer or explicit application JWT from an incoming <0>Request</0>. A same-origin Core browser session is first exchanged through <1>/v1/sessions/token</1>; its opaque refresh cookie is never verified locally.",
+                "id": "ugVcpA",
+                "message": "Verify a Bearer JWT from an incoming <0>Request</0>. A same-origin Core browser session is first exchanged through <1>/v1/sessions/token</1>; its opaque refresh cookie is never verified locally.",
                 "values": {},
                 "tags": {
                   "0": {
@@ -7213,7 +7204,7 @@
             {
               "kind": "code",
               "language": "ts",
-              "value": "import { authenticateRequest } from '@xid-kit/backend'\n\nconst state = await authenticateRequest(request, {\n  jwtKey: env.XID_JWKS_PUBLIC_KEY,\n  issuer: 'https://xid.dev',\n  sessionTokenExchange: { endpoint: '/v1/sessions/token' },\n})\nif (state.isSignedIn) {\n  console.log(state.userId)\n}",
+              "value": "import { authenticateRequest } from '@xid-kit/backend'\n\nconst state = await authenticateRequest(request, {\n  jwtKey: env.XID_JWKS_PUBLIC_KEY,\n  issuer: 'https://xid.dev',\n  // /v1/sessions/token JWTs use the issuer as their audience.\n  audience: 'https://xid.dev',\n  sessionTokenExchange: { endpoint: '/v1/sessions/token' },\n})\nif (state.isSignedIn) {\n  console.log(state.userId)\n}",
               "sourcePosition": "apps/server/src/routes/docs/sdk-docs/backend.tsx:27"
             }
           ]
@@ -7335,8 +7326,8 @@
                   },
                   {
                     "kind": "message",
-                    "id": "wQ1zE0",
-                    "message": "Verify Bearer or explicit app JWT credentials, with optional same-origin Core session exchange",
+                    "id": "hObtmr",
+                    "message": "Verify Bearer JWT credentials, with optional same-origin Core session exchange",
                     "values": {},
                     "tags": {}
                   }
@@ -7597,8 +7588,8 @@
                   },
                   {
                     "kind": "message",
-                    "id": "0YGZDs",
-                    "message": "Options for authenticateRequest: jwtKey, issuer, audience, authorizedParties, clockToleranceSec, now, jwtCookieName, sessionTokenExchange",
+                    "id": "x1i2Oh",
+                    "message": "Options for authenticateRequest: jwtKey, issuer, audience, authorizedParties, clockToleranceSec, now, sessionTokenExchange",
                     "values": {},
                     "tags": {}
                   }
@@ -8544,8 +8535,8 @@
               "kind": "paragraph",
               "content": {
                 "kind": "message",
-                "id": "si4Spc",
-                "message": "<0>xidMiddleware()</0> verifies a Bearer or explicit application JWT on the Edge Runtime. For a same-origin Core session, it exchanges the opaque cookie through <1>/v1/sessions/token</1>, verifies the returned JWT, and injects auth state into downstream server request headers.",
+                "id": "_nFBW3",
+                "message": "<0>xidMiddleware()</0> verifies a Bearer JWT on the Edge Runtime. For a same-origin Core session, it exchanges the opaque cookie through <1>/v1/sessions/token</1>, verifies the returned JWT, and injects auth state into downstream server request headers.",
                 "values": {},
                 "tags": {
                   "0": {
@@ -8560,7 +8551,7 @@
             {
               "kind": "code",
               "language": "ts",
-              "value": "import { xidMiddleware } from '@xid-kit/nextjs'\n\nexport default xidMiddleware({\n  jwtKey: JSON.parse(process.env.XID_JWKS_PUBLIC_KEY!),\n  issuer: 'https://xid.dev',\n  // This same-origin path must be routed to XID Core.\n  sessionTokenExchange: { endpoint: '/v1/sessions/token' },\n})\n\nexport const config = {\n  matcher: ['/dashboard(.*)', '/api/protected(.*)'],\n}",
+              "value": "import { xidMiddleware } from '@xid-kit/nextjs'\n\nexport default xidMiddleware({\n  jwtKey: JSON.parse(process.env.XID_JWKS_PUBLIC_KEY!),\n  issuer: 'https://xid.dev',\n  // /v1/sessions/token JWTs use the issuer as their audience.\n  audience: 'https://xid.dev',\n  // This same-origin path must be routed to XID Core.\n  sessionTokenExchange: { endpoint: '/v1/sessions/token' },\n})\n\nexport const config = {\n  matcher: ['/dashboard(.*)', '/api/protected(.*)'],\n}",
               "sourcePosition": "apps/server/src/routes/docs/sdk-docs/nextjs.tsx:18"
             }
           ]
@@ -8768,8 +8759,8 @@
                   },
                   {
                     "kind": "message",
-                    "id": "umk-kK",
-                    "message": "Options for xidMiddleware: jwtKey, issuer, jwtCookieName, sessionTokenExchange, protectedRoutes, publicRoutes",
+                    "id": "GKoiV4",
+                    "message": "Options for xidMiddleware: jwtKey, issuer, audience, sessionTokenExchange, protectedRoutes, publicRoutes",
                     "values": {},
                     "tags": {}
                   }
@@ -10182,8 +10173,8 @@
               "kind": "paragraph",
               "content": {
                 "kind": "message",
-                "id": "tTmedD",
-                "message": "<0>createXidServerMiddleware</0> returns an H3 handler that verifies a Bearer or explicit application JWT and writes <1>event.context.xidAuth</1>. Configure same-origin Core sessions through <2>sessionTokenExchange</2>; H3 v1 relative URLs also require a trusted <3>requestOrigin</3>. Place the file in <4>server/middleware/</4> for global Nitro registration.",
+                "id": "jFkpWP",
+                "message": "<0>createXidServerMiddleware</0> returns an H3 handler that verifies a Bearer JWT and writes <1>event.context.xidAuth</1>. Configure same-origin Core sessions through <2>sessionTokenExchange</2>; H3 v1 relative URLs also require a trusted <3>requestOrigin</3>. Place the file in <4>server/middleware/</4> for global Nitro registration.",
                 "values": {},
                 "tags": {
                   "0": {
@@ -10207,7 +10198,7 @@
             {
               "kind": "code",
               "language": "ts",
-              "value": "// server/middleware/xid.ts\nimport { createXidServerMiddleware } from '@xid-kit/nuxt'\n\nexport default createXidServerMiddleware({\n  jwtKey: JSON.parse(process.env.XID_JWKS_PUBLIC_KEY!),\n  issuer: 'https://acme.xid.dev',\n  sessionTokenExchange: { endpoint: '/v1/sessions/token' },\n  requestOrigin: process.env.XID_APP_ORIGIN!,\n  protectedRoutes: ['/api/admin'],\n})",
+              "value": "// server/middleware/xid.ts\nimport { createXidServerMiddleware } from '@xid-kit/nuxt'\n\nexport default createXidServerMiddleware({\n  jwtKey: JSON.parse(process.env.XID_JWKS_PUBLIC_KEY!),\n  issuer: 'https://xid.dev',\n  // /v1/sessions/token JWTs use the issuer as their audience.\n  audience: 'https://xid.dev',\n  sessionTokenExchange: { endpoint: '/v1/sessions/token' },\n  requestOrigin: process.env.XID_APP_ORIGIN!,\n  protectedRoutes: ['/api/admin'],\n})",
               "sourcePosition": "apps/server/src/routes/docs/sdk-docs/nuxt.tsx:65"
             }
           ]
@@ -10338,7 +10329,7 @@
                   },
                   {
                     "kind": "literal",
-                    "value": "jwtKey, issuer, authorizedParties, jwtCookieName, sessionTokenExchange, requestOrigin, protectedRoutes, onUnauthenticated"
+                    "value": "jwtKey, issuer, audience, authorizedParties, sessionTokenExchange, requestOrigin, protectedRoutes, onUnauthenticated"
                   }
                 ]
               ]
@@ -10541,7 +10532,7 @@
             {
               "kind": "code",
               "language": "ts",
-              "value": "// src/hooks.server.ts\nimport { handleXid } from '@xid-kit/svelte/server'\n\nexport const handle = handleXid({\n  jwtKey: JSON.parse(process.env.XID_JWKS_PUBLIC_KEY!),\n  issuer: 'https://xid.dev',\n  sessionTokenExchange: { endpoint: '/v1/sessions/token' },\n  protectedRoutes: ['/dashboard', '/account'],\n  signInUrl: '/sign-in',\n})",
+              "value": "// src/hooks.server.ts\nimport { handleXid } from '@xid-kit/svelte/server'\n\nexport const handle = handleXid({\n  jwtKey: JSON.parse(process.env.XID_JWKS_PUBLIC_KEY!),\n  issuer: 'https://xid.dev',\n  // /v1/sessions/token JWTs use the issuer as their audience.\n  audience: 'https://xid.dev',\n  sessionTokenExchange: { endpoint: '/v1/sessions/token' },\n  protectedRoutes: ['/dashboard', '/account'],\n  signInUrl: '/sign-in',\n})",
               "sourcePosition": "apps/server/src/routes/docs/sdk-docs/svelte.tsx:100"
             }
           ]
@@ -11539,7 +11530,7 @@
             {
               "kind": "code",
               "language": "js",
-              "value": "// astro.config.mjs\nimport { defineConfig } from 'astro/config'\nimport { xidIntegration } from '@xid-kit/astro'\nimport node from '@astrojs/node'\n\nconst jwtKeyJson = process.env.XID_JWKS_PUBLIC_KEY\nif (!jwtKeyJson) throw new Error('Missing XID_JWKS_PUBLIC_KEY')\n\nexport default defineConfig({\n  output: 'server',\n  adapter: node({ mode: 'standalone' }),\n  integrations: [\n    xidIntegration({\n      // This combined SSR setup requires Core routes on the application's exact origin.\n      browser: { mode: 'same-origin' },\n      jwtKey: JSON.parse(jwtKeyJson),\n      issuer: 'https://app.example.com',\n      sessionTokenExchange: { endpoint: '/v1/sessions/token' },\n      protectedRoutes: ['/dashboard', '/account'],\n      signInUrl: '/sign-in',\n    }),\n  ],\n})",
+              "value": "// astro.config.mjs\nimport { defineConfig } from 'astro/config'\nimport { xidIntegration } from '@xid-kit/astro'\nimport node from '@astrojs/node'\n\nconst jwtKeyJson = process.env.XID_JWKS_PUBLIC_KEY\nif (!jwtKeyJson) throw new Error('Missing XID_JWKS_PUBLIC_KEY')\n\nexport default defineConfig({\n  output: 'server',\n  adapter: node({ mode: 'standalone' }),\n  integrations: [\n    xidIntegration({\n      // This combined SSR setup requires Core routes on the application's exact origin.\n      browser: { mode: 'same-origin' },\n      jwtKey: JSON.parse(jwtKeyJson),\n      issuer: 'https://xid.dev',\n      // /v1/sessions/token JWTs use the issuer as their audience.\n      audience: 'https://xid.dev',\n      sessionTokenExchange: { endpoint: '/v1/sessions/token' },\n      protectedRoutes: ['/dashboard', '/account'],\n      signInUrl: '/sign-in',\n    }),\n  ],\n})",
               "sourcePosition": "apps/server/src/routes/docs/sdk-docs/astro.tsx:28"
             }
           ]
@@ -11556,7 +11547,7 @@
             {
               "kind": "code",
               "language": "ts",
-              "value": "// src/middleware.ts\nimport { sequence } from 'astro:middleware'\nimport { createXidMiddleware } from '@xid-kit/astro'\n\nexport const onRequest = sequence(\n  createXidMiddleware({\n    jwtKey: JSON.parse(import.meta.env.XID_JWKS_PUBLIC_KEY),\n    issuer: 'https://xid.dev',\n    sessionTokenExchange: { endpoint: '/v1/sessions/token' },\n    protectedRoutes: ['/dashboard', '/account'],\n    signInUrl: '/sign-in',\n  }),\n)",
+              "value": "// src/middleware.ts\nimport { sequence } from 'astro:middleware'\nimport { createXidMiddleware } from '@xid-kit/astro'\n\nexport const onRequest = sequence(\n  createXidMiddleware({\n    jwtKey: JSON.parse(import.meta.env.XID_JWKS_PUBLIC_KEY),\n    issuer: 'https://xid.dev',\n    // /v1/sessions/token JWTs use the issuer as their audience.\n    audience: 'https://xid.dev',\n    sessionTokenExchange: { endpoint: '/v1/sessions/token' },\n    protectedRoutes: ['/dashboard', '/account'],\n    signInUrl: '/sign-in',\n  }),\n)",
               "sourcePosition": "apps/server/src/routes/docs/sdk-docs/astro.tsx:48"
             }
           ]
@@ -11805,8 +11796,8 @@
       },
       "summary": {
         "kind": "message",
-        "id": "z4Fyi2",
-        "message": "Remix loader and action server helpers, cookie session storage, and OAuth callback handler with React SDK re-exports.",
+        "id": "nxd75m",
+        "message": "Remix loader and action server helpers, server-side session storage, and OAuth callback handler with React SDK re-exports.",
         "values": {},
         "tags": {}
       },
@@ -11834,8 +11825,8 @@
               "kind": "paragraph",
               "content": {
                 "kind": "message",
-                "id": "Y9rFZj",
-                "message": "Package status is <0>Current package</0>. Remix loader/action auth helpers, cookie session integration, and OAuth callback handler are implemented. A real IdP round-trip on production infrastructure is still pending manual verification.",
+                "id": "B_hlq3",
+                "message": "Package status is <0>Current package</0>. Remix loader/action auth helpers, server-side session integration, and OAuth callback handler are implemented. A real IdP round-trip on production infrastructure is still pending manual verification.",
                 "values": {},
                 "tags": {
                   "0": {
@@ -11858,7 +11849,7 @@
             {
               "kind": "code",
               "language": "ts",
-              "value": "// app/sessions.server.ts\nimport { createXidSessionStorage } from '@xid-kit/remix'\n\nexport const sessionStorage = createXidSessionStorage({\n  secret: process.env.SESSION_SECRET!, // required: cookie signing secret\n  // cookieName: '__xid_session', maxAge: 2592000, secure: true\n})",
+              "value": "// app/sessions.server.ts\nimport { createXidSessionStorage } from '@xid-kit/remix/server'\nimport { db } from '~/db.server'\n\nexport const sessionStorage = createXidSessionStorage({\n  secret: process.env.SESSION_SECRET!, // required: cookie signing secret\n  strategy: {\n    async createData(data, expires) {\n      const id = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url')\n      await db.sessions.insert({ id, data, expires })\n      return id\n    },\n    async readData(id) {\n      const row = await db.sessions.findLive(id)\n      return row?.data ?? null\n    },\n    async updateData(id, data, expires) {\n      const updated = await db.sessions.updateLive(id, { data, expires })\n      if (!updated) throw new Error('session record not found')\n    },\n    async deleteData(id) {\n      await db.sessions.delete(id)\n    },\n  },\n  // cookieName: '__xid_session', maxAge: 2592000, secure: true\n})",
               "sourcePosition": "apps/server/src/routes/docs/sdk-docs/remix.tsx:21"
             }
           ]
@@ -11876,8 +11867,8 @@
               "kind": "paragraph",
               "content": {
                 "kind": "message",
-                "id": "HNMeAY",
-                "message": "<0>getAuth</0> verifies a Bearer token, explicit application JWT cookie, optional same-origin Core exchange, or the configured Remix session JWT, then returns an <1>AuthResult</1>. <2>requireAuth</2> throws a 302 redirect to <3>redirectPath</3> when unauthenticated.",
+                "id": "mJN7bt",
+                "message": "<0>getAuth</0> verifies a Bearer token, optional same-origin Core exchange, or the JWT held in the configured Remix server-side session, then returns an <1>AuthResult</1>. <2>requireAuth</2> throws a 302 redirect to <3>redirectPath</3> when unauthenticated.",
                 "values": {},
                 "tags": {
                   "0": {
@@ -11898,7 +11889,7 @@
             {
               "kind": "code",
               "language": "ts",
-              "value": "import { getAuth, requireAuth } from '@xid-kit/remix'\nimport { json, redirect } from '@remix-run/node'\nimport type { LoaderFunctionArgs } from '@remix-run/node'\nimport { sessionStorage } from '~/sessions.server'\n\nconst jwtKey = JSON.parse(process.env.XID_JWKS_PUBLIC_KEY!)\nconst authOptions = {\n  jwtKey,\n  sessionStorage,\n  sessionTokenExchange: { endpoint: '/v1/sessions/token' },\n}\n\n// Optional check\nexport async function loader({ request }: LoaderFunctionArgs) {\n  const auth = await getAuth(request, authOptions)\n  if (!auth.userId) return redirect('/login')\n  return json({ userId: auth.userId, orgId: auth.orgId })\n}\n\n// Guard: throws redirect automatically when unauthenticated\nexport async function protectedLoader({ request }: LoaderFunctionArgs) {\n  const auth = await requireAuth(request, authOptions, { redirectPath: '/login' })\n  return json({ userId: auth.userId })\n}",
+              "value": "import { getAuth, requireAuth } from '@xid-kit/remix/server'\nimport { json, redirect } from '@remix-run/node'\nimport type { LoaderFunctionArgs } from '@remix-run/node'\nimport { sessionStorage } from '~/sessions.server'\n\nconst jwtKey = JSON.parse(process.env.XID_JWKS_PUBLIC_KEY!)\nconst authOptions = {\n  jwtKey,\n  // Issuer whose /token endpoint handleCallback uses (default https://xid.dev/token).\n  issuer: 'https://xid.dev',\n  // handleCallback sends no resource, so the access token audience is the client ID.\n  audience: process.env.XID_CLIENT_ID!,\n  sessionStorage,\n}\n\n// Optional check\nexport async function loader({ request }: LoaderFunctionArgs) {\n  const auth = await getAuth(request, authOptions)\n  if (!auth.userId) return redirect('/login')\n  return json({ userId: auth.userId, orgId: auth.orgId })\n}\n\n// Guard: throws redirect automatically when unauthenticated\nexport async function protectedLoader({ request }: LoaderFunctionArgs) {\n  const auth = await requireAuth(request, authOptions, { redirectPath: '/login' })\n  return json({ userId: auth.userId })\n}",
               "sourcePosition": "apps/server/src/routes/docs/sdk-docs/remix.tsx:38"
             }
           ]
@@ -12026,8 +12017,8 @@
                   },
                   {
                     "kind": "message",
-                    "id": "lbaZ06",
-                    "message": "Remix cookie session storage for XID tokens",
+                    "id": "CON0R0",
+                    "message": "Remix server-side session storage for XID tokens",
                     "values": {},
                     "tags": {}
                   }
@@ -12200,14 +12191,17 @@
                 },
                 {
                   "kind": "message",
-                  "id": "AjUoaN",
-                  "message": "Access tokens are stored in <0>HttpOnly</0> session cookies; they are never written to <1>localStorage</1>.",
+                  "id": "qTsrqN",
+                  "message": "Access tokens are stored in the application's server-side session strategy; the browser holds only a signed <0>HttpOnly</0> session-ID cookie, and tokens are never written to <1>localStorage</1> or <2>sessionStorage</2>.",
                   "values": {},
                   "tags": {
                     "0": {
                       "kind": "inlineCode"
                     },
                     "1": {
+                      "kind": "inlineCode"
+                    },
+                    "2": {
                       "kind": "inlineCode"
                     }
                   }
@@ -13512,6 +13506,16 @@
                 "values": {},
                 "tags": {}
               }
+            },
+            {
+              "kind": "paragraph",
+              "content": {
+                "kind": "message",
+                "id": "1oxOyi",
+                "message": "The configured JWT cookie is a compatibility reader only for non-browser HTTP clients that set the Cookie header themselves. An ML-DSA-65 signature alone exceeds the 4,096-byte browser cookie limit, so a browser cannot store this JWT in a cookie; browser sessions use the opaque Core cookie exchange above.",
+                "values": {},
+                "tags": {}
+              }
             }
           ]
         },
@@ -13632,11 +13636,14 @@
                   },
                   {
                     "kind": "message",
-                    "id": "iuaMfD",
-                    "message": "Construct the client. <0>Issuer</0> is required; other fields are optional.",
+                    "id": "gyHjXN",
+                    "message": "Construct the client. <0>Issuer</0> is required, and token verification also requires <1>Audience</1>; other fields are optional.",
                     "values": {},
                     "tags": {
                       "0": {
+                        "kind": "inlineCode"
+                      },
+                      "1": {
                         "kind": "inlineCode"
                       }
                     }
@@ -13791,16 +13798,13 @@
                     "value": "Audience"
                   },
                   {
-                    "kind": "message",
-                    "id": "InJnWY",
-                    "message": "empty (skip)",
-                    "values": {},
-                    "tags": {}
+                    "kind": "inlineCode",
+                    "value": "\"\""
                   },
                   {
                     "kind": "message",
-                    "id": "m-oBaQ",
-                    "message": "Expected JWT aud claim",
+                    "id": "CUFTEP",
+                    "message": "Expected aud claim; required for token verification",
                     "values": {},
                     "tags": {}
                   }
@@ -13880,10 +13884,14 @@
               "items": [
                 {
                   "kind": "message",
-                  "id": "rlFkZ7",
-                  "message": "ES256 is the primary algorithm; RS256 is supported for compatibility. ES384 and ES512 are not yet implemented.",
+                  "id": "on1now",
+                  "message": "Verifies only ML-DSA-65 access tokens, using public AKP keys and <0>cloudflare/circl</0>. ES256, RS256, and every other classical algorithm are rejected.",
                   "values": {},
-                  "tags": {}
+                  "tags": {
+                    "0": {
+                      "kind": "inlineCode"
+                    }
+                  }
                 },
                 {
                   "kind": "message",
@@ -13988,6 +13996,16 @@
                 "kind": "message",
                 "id": "AJ2GJl",
                 "message": "Request authentication is Bearer-only by default. An application-owned JWT cookie is read only when its exact name is configured. The opaque __Host-xid.rt.* Core cookie is never scanned or verified locally; exchange it by forwarding the complete Cookie header to exact same-origin POST /v1/sessions/token with redirects disabled, and accept only a response containing the token field.",
+                "values": {},
+                "tags": {}
+              }
+            },
+            {
+              "kind": "paragraph",
+              "content": {
+                "kind": "message",
+                "id": "1oxOyi",
+                "message": "The configured JWT cookie is a compatibility reader only for non-browser HTTP clients that set the Cookie header themselves. An ML-DSA-65 signature alone exceeds the 4,096-byte browser cookie limit, so a browser cannot store this JWT in a cookie; browser sessions use the opaque Core cookie exchange above.",
                 "values": {},
                 "tags": {}
               }
@@ -14124,8 +14142,8 @@
                   },
                   {
                     "kind": "message",
-                    "id": "ziDb9D",
-                    "message": "Set expected audience claim.",
+                    "id": "CUFTEP",
+                    "message": "Expected aud claim; required for token verification",
                     "values": {},
                     "tags": {}
                   }
@@ -14137,8 +14155,8 @@
                   },
                   {
                     "kind": "message",
-                    "id": "wi5Bor",
-                    "message": "Configure an application-owned JWT cookie name; disabled by default.",
+                    "id": "nxra5k",
+                    "message": "Configure an application-owned JWT cookie name for non-browser HTTP clients that set the Cookie header themselves; disabled by default.",
                     "values": {},
                     "tags": {}
                   }
@@ -14271,10 +14289,14 @@
                 },
                 {
                   "kind": "message",
-                  "id": "xDUyY6",
-                  "message": "ES256 is the primary algorithm; RS256 is supported. PS256 support is planned. ES384/ES512 are not yet implemented.",
+                  "id": "NcDF4B",
+                  "message": "Verifies only ML-DSA-65 access tokens, using public AKP keys and the RustCrypto <0>ml-dsa</0> crate. ES256, RS256, PS256, and every other classical algorithm are rejected.",
                   "values": {},
-                  "tags": {}
+                  "tags": {
+                    "0": {
+                      "kind": "inlineCode"
+                    }
+                  }
                 },
                 {
                   "kind": "message",
@@ -14374,6 +14396,16 @@
                 "values": {},
                 "tags": {}
               }
+            },
+            {
+              "kind": "paragraph",
+              "content": {
+                "kind": "message",
+                "id": "1oxOyi",
+                "message": "The configured JWT cookie is a compatibility reader only for non-browser HTTP clients that set the Cookie header themselves. An ML-DSA-65 signature alone exceeds the 4,096-byte browser cookie limit, so a browser cannot store this JWT in a cookie; browser sessions use the opaque Core cookie exchange above.",
+                "values": {},
+                "tags": {}
+              }
             }
           ]
         },
@@ -14420,7 +14452,7 @@
             {
               "kind": "code",
               "language": "python",
-              "value": "from xid import XidClient\n\nclient = XidClient(\n    issuer=\"https://xid.dev\",\n    audience=\"https://api.yourapp.com\",  # optional\n)\n\n# Verify a token\nclaims = await client.verify_token(\"eyJ...\")\nprint(claims.sub, claims.email, claims.scope)\n\n# Authenticate a request (Bearer-only by default)\nstatus = await client.authenticate_request(headers=dict(request.headers))\nif not status.authenticated:\n    raise Unauthorized()\nuser_id = status.claims.sub\n\n# Explicit same-origin Core session -> JWT exchange\ntoken = await client.exchange_session_token(\n    incoming_request_url=\"https://app.example.com/account\",\n    cookie_header=request.headers[\"cookie\"],\n)",
+              "value": "from xid import XidClient\n\nclient = XidClient(\n    issuer=\"https://xid.dev\",\n    audience=\"https://api.yourapp.com\",  # Required for token verification.\n)\n\n# Verify a token\nclaims = await client.verify_token(\"eyJ...\")\nprint(claims.sub, claims.email, claims.scope)\n\n# Authenticate a request (Bearer-only by default)\nstatus = await client.authenticate_request(headers=dict(request.headers))\nif not status.authenticated:\n    raise Unauthorized()\nuser_id = status.claims.sub\n\n# Explicit same-origin Core session -> JWT exchange\ntoken = await client.exchange_session_token(\n    incoming_request_url=\"https://app.example.com/account\",\n    cookie_header=request.headers[\"cookie\"],\n)",
               "sourcePosition": "apps/server/src/routes/docs/sdk-docs/native-server-python.tsx:31"
             }
           ]
@@ -14454,7 +14486,7 @@
             {
               "kind": "code",
               "language": "python",
-              "value": "from fastapi import FastAPI, Depends, HTTPException, Request\nfrom xid import XidClient, TokenClaims\n\napp = FastAPI()\nxid = XidClient(issuer=\"https://xid.dev\")\n\n@app.on_event(\"shutdown\")\nasync def shutdown():\n    await xid.aclose()\n\nasync def require_auth(request: Request) -> TokenClaims:\n    status = await xid.authenticate_request(dict(request.headers))\n    if not status.authenticated:\n        raise HTTPException(status_code=401)\n    return status.claims\n\n@app.get(\"/me\")\nasync def me(claims: TokenClaims = Depends(require_auth)):\n    return {\"sub\": claims.sub, \"email\": claims.email}",
+              "value": "from fastapi import FastAPI, Depends, HTTPException, Request\nfrom xid import XidClient, TokenClaims\n\napp = FastAPI()\nxid = XidClient(issuer=\"https://xid.dev\", audience=\"https://api.yourapp.com\")\n\n@app.on_event(\"shutdown\")\nasync def shutdown():\n    await xid.aclose()\n\nasync def require_auth(request: Request) -> TokenClaims:\n    status = await xid.authenticate_request(dict(request.headers))\n    if not status.authenticated:\n        raise HTTPException(status_code=401)\n    return status.claims\n\n@app.get(\"/me\")\nasync def me(claims: TokenClaims = Depends(require_auth)):\n    return {\"sub\": claims.sub, \"email\": claims.email}",
               "sourcePosition": "apps/server/src/routes/docs/sdk-docs/native-server-python.tsx:68"
             }
           ]
@@ -14525,8 +14557,8 @@
                   },
                   {
                     "kind": "message",
-                    "id": "ICtN-5",
-                    "message": "Expected aud claim; None skips validation",
+                    "id": "CUFTEP",
+                    "message": "Expected aud claim; required for token verification",
                     "values": {},
                     "tags": {}
                   }
@@ -14576,8 +14608,8 @@
                   },
                   {
                     "kind": "message",
-                    "id": "8R4NBY",
-                    "message": "Application-owned JWT cookie name; disabled unless explicitly configured",
+                    "id": "-B2MXj",
+                    "message": "Application-owned JWT cookie name for non-browser HTTP clients that set the Cookie header themselves; disabled unless explicitly configured",
                     "values": {},
                     "tags": {}
                   }
@@ -14801,6 +14833,16 @@
                 "values": {},
                 "tags": {}
               }
+            },
+            {
+              "kind": "paragraph",
+              "content": {
+                "kind": "message",
+                "id": "1oxOyi",
+                "message": "The configured JWT cookie is a compatibility reader only for non-browser HTTP clients that set the Cookie header themselves. An ML-DSA-65 signature alone exceeds the 4,096-byte browser cookie limit, so a browser cannot store this JWT in a cookie; browser sessions use the opaque Core cookie exchange above.",
+                "values": {},
+                "tags": {}
+              }
             }
           ]
         },
@@ -14952,8 +14994,8 @@
                   },
                   {
                     "kind": "message",
-                    "id": "vVjmTp",
-                    "message": "Expected aud claim; nil skips validation",
+                    "id": "CUFTEP",
+                    "message": "Expected aud claim; required for token verification",
                     "values": {},
                     "tags": {}
                   }
@@ -15041,8 +15083,8 @@
                   },
                   {
                     "kind": "message",
-                    "id": "8R4NBY",
-                    "message": "Application-owned JWT cookie name; disabled unless explicitly configured",
+                    "id": "-B2MXj",
+                    "message": "Application-owned JWT cookie name for non-browser HTTP clients that set the Cookie header themselves; disabled unless explicitly configured",
                     "values": {},
                     "tags": {}
                   }
@@ -15065,14 +15107,10 @@
               "items": [
                 {
                   "kind": "message",
-                  "id": "PekfR3",
-                  "message": "Depends on the <0>jwt</0> gem (ES256/RS256 support). Ruby 3.1+ required.",
+                  "id": "PC-ug8",
+                  "message": "Verifies only ML-DSA-65 access tokens, using public AKP keys. Verification requires Ruby OpenSSL linked to OpenSSL 3.5 or later with one-shot ML-DSA-65 support. Classical algorithms are rejected.",
                   "values": {},
-                  "tags": {
-                    "0": {
-                      "kind": "inlineCode"
-                    }
-                  }
+                  "tags": {}
                 },
                 {
                   "kind": "message",
@@ -15166,6 +15204,16 @@
                 "kind": "message",
                 "id": "AJ2GJl",
                 "message": "Request authentication is Bearer-only by default. An application-owned JWT cookie is read only when its exact name is configured. The opaque __Host-xid.rt.* Core cookie is never scanned or verified locally; exchange it by forwarding the complete Cookie header to exact same-origin POST /v1/sessions/token with redirects disabled, and accept only a response containing the token field.",
+                "values": {},
+                "tags": {}
+              }
+            },
+            {
+              "kind": "paragraph",
+              "content": {
+                "kind": "message",
+                "id": "1oxOyi",
+                "message": "The configured JWT cookie is a compatibility reader only for non-browser HTTP clients that set the Cookie header themselves. An ML-DSA-65 signature alone exceeds the 4,096-byte browser cookie limit, so a browser cannot store this JWT in a cookie; browser sessions use the opaque Core cookie exchange above.",
                 "values": {},
                 "tags": {}
               }
@@ -15316,8 +15364,8 @@
                   },
                   {
                     "kind": "message",
-                    "id": "wJcSQz",
-                    "message": "Expected audience; null skips validation",
+                    "id": "CUFTEP",
+                    "message": "Expected aud claim; required for token verification",
                     "values": {},
                     "tags": {}
                   }
@@ -15384,8 +15432,8 @@
                   },
                   {
                     "kind": "message",
-                    "id": "8R4NBY",
-                    "message": "Application-owned JWT cookie name; disabled unless explicitly configured",
+                    "id": "-B2MXj",
+                    "message": "Application-owned JWT cookie name for non-browser HTTP clients that set the Cookie header themselves; disabled unless explicitly configured",
                     "values": {},
                     "tags": {}
                   }
@@ -15515,8 +15563,8 @@
               "items": [
                 {
                   "kind": "message",
-                  "id": "2a1mgh",
-                  "message": "Uses <0>firebase/php-jwt</0> for ES256/RS256 verification. HS256 and <1>none</1> alg are rejected.",
+                  "id": "TO5r1w",
+                  "message": "Verifies only ML-DSA-65 access tokens, using public AKP keys. Verification requires <0>ext-openssl</0> linked to OpenSSL 3.5 or later with no-digest ML-DSA-65 support. Classical algorithms, HS256, and <1>none</1> are rejected.",
                   "values": {},
                   "tags": {
                     "0": {
@@ -15616,6 +15664,16 @@
                 "kind": "message",
                 "id": "AJ2GJl",
                 "message": "Request authentication is Bearer-only by default. An application-owned JWT cookie is read only when its exact name is configured. The opaque __Host-xid.rt.* Core cookie is never scanned or verified locally; exchange it by forwarding the complete Cookie header to exact same-origin POST /v1/sessions/token with redirects disabled, and accept only a response containing the token field.",
+                "values": {},
+                "tags": {}
+              }
+            },
+            {
+              "kind": "paragraph",
+              "content": {
+                "kind": "message",
+                "id": "1oxOyi",
+                "message": "The configured JWT cookie is a compatibility reader only for non-browser HTTP clients that set the Cookie header themselves. An ML-DSA-65 signature alone exceeds the 4,096-byte browser cookie limit, so a browser cannot store this JWT in a cookie; browser sessions use the opaque Core cookie exchange above.",
                 "values": {},
                 "tags": {}
               }
@@ -15780,8 +15838,8 @@
                   },
                   {
                     "kind": "message",
-                    "id": "WReSX7",
-                    "message": "Expected aud; null skips validation",
+                    "id": "CUFTEP",
+                    "message": "Expected aud claim; required for token verification",
                     "values": {},
                     "tags": {}
                   }
@@ -15905,11 +15963,17 @@
               "items": [
                 {
                   "kind": "message",
-                  "id": "y5gu2s",
-                  "message": "Uses <0>nimbus-jose-jwt</0> for JWT/JWKS parsing. ES256 is primary; RS256 and PS256 are supported.",
+                  "id": "-EtT12",
+                  "message": "Verifies only ML-DSA-65 access tokens, using public AKP keys. Verification requires an installed JCA provider with <0>ML-DSA-65</0> <1>KeyFactory</1> and <2>Signature</2> support. If no installed provider supports ML-DSA-65, verification fails. Classical algorithms are rejected.",
                   "values": {},
                   "tags": {
                     "0": {
+                      "kind": "inlineCode"
+                    },
+                    "1": {
+                      "kind": "inlineCode"
+                    },
+                    "2": {
                       "kind": "inlineCode"
                     }
                   }
@@ -16006,6 +16070,16 @@
                 "values": {},
                 "tags": {}
               }
+            },
+            {
+              "kind": "paragraph",
+              "content": {
+                "kind": "message",
+                "id": "1oxOyi",
+                "message": "The configured JWT cookie is a compatibility reader only for non-browser HTTP clients that set the Cookie header themselves. An ML-DSA-65 signature alone exceeds the 4,096-byte browser cookie limit, so a browser cannot store this JWT in a cookie; browser sessions use the opaque Core cookie exchange above.",
+                "values": {},
+                "tags": {}
+              }
             }
           ]
         },
@@ -16048,7 +16122,7 @@
             {
               "kind": "code",
               "language": "csharp",
-              "value": "// Program.cs\nusing Xid;\n\nbuilder.Services.AddXid(options =>\n{\n    options.Issuer   = \"https://xid.dev\";\n    options.Audience = \"your-client-id\"; // optional\n});",
+              "value": "// Program.cs\nusing Xid;\n\nbuilder.Services.AddXid(options =>\n{\n    options.Issuer   = \"https://xid.dev\";\n    options.Audience = \"your-client-id\"; // Required: requested resource, or the client ID\n});",
               "sourcePosition": "apps/server/src/routes/docs/sdk-docs/native-server-dotnet.tsx:26"
             }
           ]
@@ -16082,7 +16156,7 @@
             {
               "kind": "code",
               "language": "csharp",
-              "value": "using Xid;\n\nvar client = new XidClient(new XidOptions { Issuer = \"https://xid.dev\" });\n\ntry\n{\n    var claims = await client.VerifyTokenAsync(\"eyJ...\");\n    Console.WriteLine($\"sub={claims.Sub} email={claims.Email}\");\n}\ncatch (TokenVerificationException ex)\n{\n    Console.WriteLine($\"Invalid token: {ex.Message}\");\n}",
+              "value": "using Xid;\n\nvar client = new XidClient(new XidOptions { Issuer = \"https://xid.dev\", Audience = \"your-client-id\" });\n\ntry\n{\n    var claims = await client.VerifyTokenAsync(\"eyJ...\");\n    Console.WriteLine($\"sub={claims.Sub} email={claims.Email}\");\n}\ncatch (TokenVerificationException ex)\n{\n    Console.WriteLine($\"Invalid token: {ex.Message}\");\n}",
               "sourcePosition": "apps/server/src/routes/docs/sdk-docs/native-server-dotnet.tsx:56"
             }
           ]
@@ -16170,8 +16244,8 @@
                   },
                   {
                     "kind": "message",
-                    "id": "yJuhD4",
-                    "message": "Expected aud claim; null skips validation",
+                    "id": "CUFTEP",
+                    "message": "Expected aud claim; required for token verification",
                     "values": {},
                     "tags": {}
                   }
@@ -16207,8 +16281,8 @@
                   },
                   {
                     "kind": "message",
-                    "id": "8R4NBY",
-                    "message": "Application-owned JWT cookie name; disabled unless explicitly configured",
+                    "id": "-B2MXj",
+                    "message": "Application-owned JWT cookie name for non-browser HTTP clients that set the Cookie header themselves; disabled unless explicitly configured",
                     "values": {},
                     "tags": {}
                   }
@@ -16354,14 +16428,11 @@
               "items": [
                 {
                   "kind": "message",
-                  "id": "sao-6r",
-                  "message": "Uses <0>Microsoft.IdentityModel.Tokens</0> and <1>System.IdentityModel.Tokens.Jwt</1> 8.x. ES256 is primary; RS256 and PS256 are supported.",
+                  "id": "_ZtsqS",
+                  "message": "Verifies only ML-DSA-65 access tokens, using public AKP keys and <0>BouncyCastle.Cryptography</0> 2.7.0. Classical algorithms are rejected.",
                   "values": {},
                   "tags": {
                     "0": {
-                      "kind": "inlineCode"
-                    },
-                    "1": {
                       "kind": "inlineCode"
                     }
                   }
@@ -16765,8 +16836,8 @@
               "items": [
                 {
                   "kind": "message",
-                  "id": "0tbuvl",
-                  "message": "JWKS-backed ES256/RS256 ID token verification, nonce validation, and end_session logout are implemented and locally tested. A real IdP round-trip on an iOS device or simulator is still required before L4 support.",
+                  "id": "jt_VSa",
+                  "message": "Incompatible with XID-issued ID tokens today. ID token verification accepts only ES256, RS256, and PS256, but XID signs every ID token with ML-DSA-65 only. ML-DSA-65 verification is deferred. Nonce validation is implemented and locally tested. End_session logout is implemented but not locally tested.",
                   "values": {},
                   "tags": {}
                 },
@@ -17213,8 +17284,8 @@
               "items": [
                 {
                   "kind": "message",
-                  "id": "WHST4Q",
-                  "message": "JWKS-backed ID token verification is implemented and locally unit-tested. Android device or emulator and real IdP validation are still required before L4 support.",
+                  "id": "Pllro4",
+                  "message": "JWKS-backed ID token verification accepts only ML-DSA-65, verifies signatures with public AKP keys through the Bouncy Castle lightweight API, and validates the nonce. It is locally unit-tested. Android device or emulator and real IdP validation are still required before L4 support.",
                   "values": {},
                   "tags": {}
                 },
@@ -17658,8 +17729,8 @@
               "items": [
                 {
                   "kind": "message",
-                  "id": "lYqMwy",
-                  "message": "JWKS-backed ES256 ID token verification, nonce validation, and persisted state-keyed PKCE are implemented and locally tested. Real device and IdP validation are still required before L4 support.",
+                  "id": "VKhLuT",
+                  "message": "Incompatible with XID-issued ID tokens today. ID token verification accepts only ES256, but XID signs every ID token with ML-DSA-65 only. ML-DSA-65 verification is deferred. Nonce validation and persisted state-keyed PKCE are implemented and locally tested.",
                   "values": {},
                   "tags": {}
                 },
@@ -17995,8 +18066,8 @@
               "items": [
                 {
                   "kind": "message",
-                  "id": "jXX-hA",
-                  "message": "JWKS-backed ES256/RS256 ID token verification and end_session logout are implemented and locally tested. Real macOS Keychain and IdP round-trip validation is still required before L4 support.",
+                  "id": "6st9D9",
+                  "message": "Incompatible with XID-issued ID tokens today. ID token verification accepts only ES256, RS256, and PS256, but XID signs every ID token with ML-DSA-65 only. ML-DSA-65 verification is deferred. End_session logout is implemented but not locally tested.",
                   "values": {},
                   "tags": {}
                 },
@@ -18492,8 +18563,8 @@
                 },
                 {
                   "kind": "message",
-                  "id": "_HleLY",
-                  "message": "JWKS-backed ID token verification and end_session sign-out are implemented and locally tested. Real Windows WebView2, DPAPI, and IdP round-trip validation is still required before L4 support.",
+                  "id": "PNwkhY",
+                  "message": "JWKS-backed ID token verification accepts only ML-DSA-65 and binds the authorization nonce on login and restore. End_session sign-out is implemented. Real Windows WebView2, DPAPI, and IdP round-trip validation is still required before L4 support.",
                   "values": {},
                   "tags": {}
                 },
@@ -18933,8 +19004,8 @@
               "items": [
                 {
                   "kind": "message",
-                  "id": "M9ixKA",
-                  "message": "JWKS-backed ID token verification, nonce validation, and JWKS cache renewal are implemented and locally tested. A desktop Secret Service and real IdP round-trip are still required before L4 support.",
+                  "id": "yodm80",
+                  "message": "JWKS-backed ML-DSA-65 ID token verification, nonce validation, and JWKS cache renewal are implemented and locally tested. A desktop Secret Service and real IdP round-trip are still required before L4 support.",
                   "values": {},
                   "tags": {}
                 },
@@ -19304,8 +19375,8 @@
       "message": "configure() was not called"
     },
     {
-      "id": "HNMeAY",
-      "message": "<0>getAuth</0> verifies a Bearer token, explicit application JWT cookie, optional same-origin Core exchange, or the configured Remix session JWT, then returns an <1>AuthResult</1>. <2>requireAuth</2> throws a 302 redirect to <3>redirectPath</3> when unauthenticated."
+      "id": "mJN7bt",
+      "message": "<0>getAuth</0> verifies a Bearer token, optional same-origin Core exchange, or the JWT held in the configured Remix server-side session, then returns an <1>AuthResult</1>. <2>requireAuth</2> throws a 302 redirect to <3>redirectPath</3> when unauthenticated."
     },
     {
       "id": "09QTmO",
@@ -19474,10 +19545,6 @@
     {
       "id": "2XN6Kf",
       "message": "Platform setup"
-    },
-    {
-      "id": "2a1mgh",
-      "message": "Uses <0>firebase/php-jwt</0> for ES256/RS256 verification. HS256 and <1>none</1> alg are rejected."
     },
     {
       "id": "2aWz3i",
@@ -19744,8 +19811,8 @@
       "message": "Stored primary color value for management clients."
     },
     {
-      "id": "wQ1zE0",
-      "message": "Verify Bearer or explicit app JWT credentials, with optional same-origin Core session exchange"
+      "id": "hObtmr",
+      "message": "Verify Bearer JWT credentials, with optional same-origin Core session exchange"
     },
     {
       "id": "cmLRjC",
@@ -19964,10 +20031,6 @@
       "message": "Zoom"
     },
     {
-      "id": "M9ixKA",
-      "message": "JWKS-backed ID token verification, nonce validation, and JWKS cache renewal are implemented and locally tested. A desktop Secret Service and real IdP round-trip are still required before L4 support."
-    },
-    {
       "id": "AHusDa",
       "message": "Low-level access token verification: signature, exp, nbf, iss, aud, azp"
     },
@@ -19996,8 +20059,8 @@
       "message": "Provider, hooks or composables, and prebuilt user and organization components."
     },
     {
-      "id": "AjUoaN",
-      "message": "Access tokens are stored in <0>HttpOnly</0> session cookies; they are never written to <1>localStorage</1>."
+      "id": "qTsrqN",
+      "message": "Access tokens are stored in the application's server-side session strategy; the browser holds only a signed <0>HttpOnly</0> session-ID cookie, and tokens are never written to <1>localStorage</1> or <2>sessionStorage</2>."
     },
     {
       "id": "dBt6I6",
@@ -20130,10 +20193,6 @@
     {
       "id": "IIpZUS",
       "message": "Stored accent color value for management clients."
-    },
-    {
-      "id": "CV8_ph",
-      "message": "Instance public signing keys with active and rotating kids."
     },
     {
       "id": "CXB65V",
@@ -20324,10 +20383,6 @@
       "message": "Stored light-theme logo URL. Uploading an organization logo is a separate R2-backed endpoint."
     },
     {
-      "id": "0tbuvl",
-      "message": "JWKS-backed ES256/RS256 ID token verification, nonce validation, and end_session logout are implemented and locally tested. A real IdP round-trip on an iOS device or simulator is still required before L4 support."
-    },
-    {
       "id": "FkYqNZ",
       "message": "Default. Stores tokens in the freedesktop.org Secret Service (gnome-keyring or kwallet) via D-Bus. Requires a running desktop session."
     },
@@ -20500,10 +20555,6 @@
       "message": "JWT bearer and SAML bearer assertion grants are not enabled. Registration rejects assertion grant metadata until a trust root exists."
     },
     {
-      "id": "ICtN-5",
-      "message": "Expected aud claim; None skips validation"
-    },
-    {
       "id": "IDpnw7",
       "message": "SPA"
     },
@@ -20540,10 +20591,6 @@
       "message": "Context key used to store auth result ('xidAuth')"
     },
     {
-      "id": "InJnWY",
-      "message": "empty (skip)"
-    },
-    {
       "id": "Iqh0Uv",
       "message": "Planned"
     },
@@ -20564,8 +20611,8 @@
       "message": "If using a custom URI scheme redirect rather than the WebView2 embedded window, forward the protocol activation URI to <0>HandleRedirectAsync</0>:"
     },
     {
-      "id": "tTmedD",
-      "message": "<0>createXidServerMiddleware</0> returns an H3 handler that verifies a Bearer or explicit application JWT and writes <1>event.context.xidAuth</1>. Configure same-origin Core sessions through <2>sessionTokenExchange</2>; H3 v1 relative URLs also require a trusted <3>requestOrigin</3>. Place the file in <4>server/middleware/</4> for global Nitro registration."
+      "id": "jFkpWP",
+      "message": "<0>createXidServerMiddleware</0> returns an H3 handler that verifies a Bearer JWT and writes <1>event.context.xidAuth</1>. Configure same-origin Core sessions through <2>sessionTokenExchange</2>; H3 v1 relative URLs also require a trusted <3>requestOrigin</3>. Place the file in <4>server/middleware/</4> for global Nitro registration."
     },
     {
       "id": "J5PWBe",
@@ -20592,8 +20639,8 @@
       "message": "Storage adapter contract: getToken, saveToken, deleteToken (all async)"
     },
     {
-      "id": "si4Spc",
-      "message": "<0>xidMiddleware()</0> verifies a Bearer or explicit application JWT on the Edge Runtime. For a same-origin Core session, it exchanges the opaque cookie through <1>/v1/sessions/token</1>, verifies the returned JWT, and injects auth state into downstream server request headers."
+      "id": "_nFBW3",
+      "message": "<0>xidMiddleware()</0> verifies a Bearer JWT on the Edge Runtime. For a same-origin Core session, it exchanges the opaque cookie through <1>/v1/sessions/token</1>, verifies the returned JWT, and injects auth state into downstream server request headers."
     },
     {
       "id": "Jbsogt",
@@ -21036,10 +21083,6 @@
       "message": "Call <0>useProtectedRoute</0> in a layout component. It reads <1>isLoaded</1>/<2>isSignedIn</2> from <3>useAuth</3> and calls <4>replace</4> from Expo Router inside a <5>useEffect</5>."
     },
     {
-      "id": "PekfR3",
-      "message": "Depends on the <0>jwt</0> gem (ES256/RS256 support). Ruby 3.1+ required."
-    },
-    {
       "id": "PlloH2",
       "message": "Authenticate a PSR-7 request"
     },
@@ -21272,10 +21315,6 @@
       "message": "Social OAuth"
     },
     {
-      "id": "8R4NBY",
-      "message": "Application-owned JWT cookie name; disabled unless explicitly configured"
-    },
-    {
       "id": "SXuy95",
       "message": "Renderer process"
     },
@@ -21400,10 +21439,6 @@
       "message": "Google Workspace"
     },
     {
-      "id": "umk-kK",
-      "message": "Options for xidMiddleware: jwtKey, issuer, jwtCookieName, sessionTokenExchange, protectedRoutes, publicRoutes"
-    },
-    {
       "id": "TxjA3g",
       "message": "SCIM 2.0 endpoint contract for provisioning users and groups into XID."
     },
@@ -21492,20 +21527,12 @@
       "message": "User avatar image with fallback initials"
     },
     {
-      "id": "WHST4Q",
-      "message": "JWKS-backed ID token verification is implemented and locally unit-tested. Android device or emulator and real IdP validation are still required before L4 support."
-    },
-    {
       "id": "WJV6IO",
       "message": "Build client with default reqwest HTTP client."
     },
     {
       "id": "WMSrMM",
       "message": "Step-up authentication hook"
-    },
-    {
-      "id": "WReSX7",
-      "message": "Expected aud; null skips validation"
     },
     {
       "id": "QY5ugb",
@@ -21644,8 +21671,8 @@
       "message": "SAML, OIDC, WS-Fed legacy baseline"
     },
     {
-      "id": "Y9rFZj",
-      "message": "Package status is <0>Current package</0>. Remix loader/action auth helpers, cookie session integration, and OAuth callback handler are implemented. A real IdP round-trip on production infrastructure is still pending manual verification."
+      "id": "B_hlq3",
+      "message": "Package status is <0>Current package</0>. Remix loader/action auth helpers, server-side session integration, and OAuth callback handler are implemented. A real IdP round-trip on production infrastructure is still pending manual verification."
     },
     {
       "id": "YF3TCE",
@@ -21728,8 +21755,8 @@
       "message": "Open an embedded WebView2 authorization window with PKCE S256. Returns XidSession on completion."
     },
     {
-      "id": "0YGZDs",
-      "message": "Options for authenticateRequest: jwtKey, issuer, audience, authorizedParties, clockToleranceSec, now, jwtCookieName, sessionTokenExchange"
+      "id": "x1i2Oh",
+      "message": "Options for authenticateRequest: jwtKey, issuer, audience, authorizedParties, clockToleranceSec, now, sessionTokenExchange"
     },
     {
       "id": "Zhjcrf",
@@ -21778,10 +21805,6 @@
     {
       "id": "_F5OIB",
       "message": "Logging via SLF4J facade; bring your own implementation (Logback, Log4j2)."
-    },
-    {
-      "id": "_HleLY",
-      "message": "JWKS-backed ID token verification and end_session sign-out are implemented and locally tested. Real Windows WebView2, DPAPI, and IdP round-trip validation is still required before L4 support."
     },
     {
       "id": "_MDqwR",
@@ -22108,8 +22131,8 @@
       "message": "App Router: returns AuthObject with userId, orgId, orgRole"
     },
     {
-      "id": "tZbRiP",
-      "message": "Verify a Bearer or explicit application JWT from an incoming <0>Request</0>. A same-origin Core browser session is first exchanged through <1>/v1/sessions/token</1>; its opaque refresh cookie is never verified locally."
+      "id": "ugVcpA",
+      "message": "Verify a Bearer JWT from an incoming <0>Request</0>. A same-origin Core browser session is first exchanged through <1>/v1/sessions/token</1>; its opaque refresh cookie is never verified locally."
     },
     {
       "id": "eBkimW",
@@ -22126,10 +22149,6 @@
     {
       "id": "mTAOR_",
       "message": "XML security prechecks, a recursive structural schema allowlist, and the signature/reference structure allowlist are implemented and verified locally. The structural allowlist validates the SAML Response before signature verification and each decrypted Assertion again; it is a closed grammar for the consumed SAML profile, not a general XSD engine. Inbound and outbound SAML Single Logout is covered locally at L1/L2. The Slack profile is excluded because Slack does not support SLO, and real provider L4 evidence remains UNKNOWN."
-    },
-    {
-      "id": "lYqMwy",
-      "message": "JWKS-backed ES256 ID token verification, nonce validation, and persisted state-keyed PKCE are implemented and locally tested. Real device and IdP validation are still required before L4 support."
     },
     {
       "id": "eNUpzQ",
@@ -22420,10 +22439,6 @@
       "message": "Persist or remove the token set in the TokenCache adapter"
     },
     {
-      "id": "iuaMfD",
-      "message": "Construct the client. <0>Issuer</0> is required; other fields are optional."
-    },
-    {
       "id": "iugrYb",
       "message": "isLoaded, userMemberships for organization switcher UI"
     },
@@ -22440,10 +22455,6 @@
       "message": "Hooks"
     },
     {
-      "id": "wi5Bor",
-      "message": "Configure an application-owned JWT cookie name; disabled by default."
-    },
-    {
       "id": "jOI3_U",
       "message": "JWKS in-memory cache TTL in seconds"
     },
@@ -22454,10 +22465,6 @@
     {
       "id": "jVITbw",
       "message": "Known limitations"
-    },
-    {
-      "id": "jXX-hA",
-      "message": "JWKS-backed ES256/RS256 ID token verification and end_session logout are implemented and locally tested. Real macOS Keychain and IdP round-trip validation is still required before L4 support."
     },
     {
       "id": "jbRBAL",
@@ -22572,8 +22579,8 @@
       "message": "Union of AuthObject and UnauthenticatedAuthObject"
     },
     {
-      "id": "lbaZ06",
-      "message": "Remix cookie session storage for XID tokens"
+      "id": "CON0R0",
+      "message": "Remix server-side session storage for XID tokens"
     },
     {
       "id": "GrqHZn",
@@ -22606,10 +22613,6 @@
     {
       "id": "lzzgAP",
       "message": "Create and list directory users."
-    },
-    {
-      "id": "m-oBaQ",
-      "message": "Expected JWT aud claim"
     },
     {
       "id": "m3UlM8",
@@ -23016,10 +23019,6 @@
       "message": "OAuth redirect callback handler: reloads session state and redirects to afterSignInUrl or calls onSuccess"
     },
     {
-      "id": "rlFkZ7",
-      "message": "ES256 is the primary algorithm; RS256 is supported for compatibility. ES384 and ES512 are not yet implemented."
-    },
-    {
       "id": "ru17dk",
       "message": "component"
     },
@@ -23094,10 +23093,6 @@
     {
       "id": "s_PhLS",
       "message": "Native public clients use authorization code with PKCE S256. Implicit flow and password grant are not supported."
-    },
-    {
-      "id": "sao-6r",
-      "message": "Uses <0>Microsoft.IdentityModel.Tokens</0> and <1>System.IdentityModel.Tokens.Jwt</1> 8.x. ES256 is primary; RS256 and PS256 are supported."
     },
     {
       "id": "x_1PFZ",
@@ -23268,10 +23263,6 @@
       "message": "No third-party dependencies — uses Apple system frameworks (AuthenticationServices, CryptoKit, Security)"
     },
     {
-      "id": "vVjmTp",
-      "message": "Expected aud claim; nil skips validation"
-    },
-    {
       "id": "vWbFpJ",
       "message": "BrowserInterface adapter backed by expo-web-browser"
     },
@@ -23352,10 +23343,6 @@
       "message": "Authorization endpoint with PKCE, state, nonce, PAR, and Hosted Auth handoff."
     },
     {
-      "id": "wJcSQz",
-      "message": "Expected audience; null skips validation"
-    },
-    {
       "id": "wLHtja",
       "message": "Embedded sign-in panel (Hosted Auth)"
     },
@@ -23420,10 +23407,6 @@
       "message": "Provider-ready with local outbound SAML baseline; real Atlassian admin L4 missing."
     },
     {
-      "id": "xDUyY6",
-      "message": "ES256 is the primary algorithm; RS256 is supported. PS256 support is planned. ES384/ES512 are not yet implemented."
-    },
-    {
       "id": "xF4FDb",
       "message": "Redirects to /sign-in when user is not signed in"
     },
@@ -23480,10 +23463,6 @@
       "message": "Networkless JWT verification, request authentication, and webhook verification."
     },
     {
-      "id": "y5gu2s",
-      "message": "Uses <0>nimbus-jose-jwt</0> for JWT/JWKS parsing. ES256 is primary; RS256 and PS256 are supported."
-    },
-    {
       "id": "y6Y4hA",
       "message": "Renders children when SDK load fails with an unrecoverable error (status error)"
     },
@@ -23506,10 +23485,6 @@
     {
       "id": "yJ91_d",
       "message": "OIDC discovery for the current issuer."
-    },
-    {
-      "id": "yJuhD4",
-      "message": "Expected aud claim; null skips validation"
     },
     {
       "id": "yRqpqx",
@@ -23536,8 +23511,8 @@
       "message": "string constant"
     },
     {
-      "id": "z4Fyi2",
-      "message": "Remix loader and action server helpers, cookie session storage, and OAuth callback handler with React SDK re-exports."
+      "id": "nxd75m",
+      "message": "Remix loader and action server helpers, server-side session storage, and OAuth callback handler with React SDK re-exports."
     },
     {
       "id": "zG_WNz",
@@ -23558,10 +23533,6 @@
     {
       "id": "zY6PMh",
       "message": "Python"
-    },
-    {
-      "id": "ziDb9D",
-      "message": "Set expected audience claim."
     },
     {
       "id": "zjST8O",
@@ -23752,10 +23723,6 @@
       "message": "The Management API uses cursor pagination and shared API-key or organization-manager guards. It does not reuse end-user business routes."
     },
     {
-      "id": "b--gro",
-      "message": "Authorization code, PKCE S256, refresh rotation, PAR, DPoP proof and <0>dpop_jkt</0> binding, dynamic client registration, ID tokens, userinfo, hybrid response types, signed JAR request objects, signed JARM responses, RAR <1>resource_access</1> authorization details, token exchange, mTLS client authentication, front-channel and back-channel logout, Device Flow, Session Management, CIBA, Browser-Based Apps profile gates, and FAPI 2.0 profile gates."
-    },
-    {
       "id": "iO__yq",
       "message": "Minimal implementation"
     },
@@ -23902,23 +23869,103 @@
     {
       "id": "HpIfEn",
       "message": "Self-hosted XID has the same features as XID Cloud. Billing is off by default and turns on only when <0>STRIPE_SECRET_KEY</0>, <1>STRIPE_WEBHOOK_SECRET</1> and <2>STRIPE_METER_EVENT_NAME</2> are all set. <3>Pricing</3> explains how usage is counted."
+    },
+    {
+      "id": "1oxOyi",
+      "message": "The configured JWT cookie is a compatibility reader only for non-browser HTTP clients that set the Cookie header themselves. An ML-DSA-65 signature alone exceeds the 4,096-byte browser cookie limit, so a browser cannot store this JWT in a cookie; browser sessions use the opaque Core cookie exchange above."
+    },
+    {
+      "id": "nxra5k",
+      "message": "Configure an application-owned JWT cookie name for non-browser HTTP clients that set the Cookie header themselves; disabled by default."
+    },
+    {
+      "id": "-B2MXj",
+      "message": "Application-owned JWT cookie name for non-browser HTTP clients that set the Cookie header themselves; disabled unless explicitly configured"
+    },
+    {
+      "id": "GKoiV4",
+      "message": "Options for xidMiddleware: jwtKey, issuer, audience, sessionTokenExchange, protectedRoutes, publicRoutes"
+    },
+    {
+      "id": "gyHjXN",
+      "message": "Construct the client. <0>Issuer</0> is required, and token verification also requires <1>Audience</1>; other fields are optional."
+    },
+    {
+      "id": "CUFTEP",
+      "message": "Expected aud claim; required for token verification"
+    },
+    {
+      "id": "_VTCXF",
+      "message": "Public keys for the instance's next, active, and retiring ML-DSA-65 signing keys, published as AKP JWKs with their key IDs."
+    },
+    {
+      "id": "on1now",
+      "message": "Verifies only ML-DSA-65 access tokens, using public AKP keys and <0>cloudflare/circl</0>. ES256, RS256, and every other classical algorithm are rejected."
+    },
+    {
+      "id": "NcDF4B",
+      "message": "Verifies only ML-DSA-65 access tokens, using public AKP keys and the RustCrypto <0>ml-dsa</0> crate. ES256, RS256, PS256, and every other classical algorithm are rejected."
+    },
+    {
+      "id": "PC-ug8",
+      "message": "Verifies only ML-DSA-65 access tokens, using public AKP keys. Verification requires Ruby OpenSSL linked to OpenSSL 3.5 or later with one-shot ML-DSA-65 support. Classical algorithms are rejected."
+    },
+    {
+      "id": "TO5r1w",
+      "message": "Verifies only ML-DSA-65 access tokens, using public AKP keys. Verification requires <0>ext-openssl</0> linked to OpenSSL 3.5 or later with no-digest ML-DSA-65 support. Classical algorithms, HS256, and <1>none</1> are rejected."
+    },
+    {
+      "id": "-EtT12",
+      "message": "Verifies only ML-DSA-65 access tokens, using public AKP keys. Verification requires an installed JCA provider with <0>ML-DSA-65</0> <1>KeyFactory</1> and <2>Signature</2> support. If no installed provider supports ML-DSA-65, verification fails. Classical algorithms are rejected."
+    },
+    {
+      "id": "_ZtsqS",
+      "message": "Verifies only ML-DSA-65 access tokens, using public AKP keys and <0>BouncyCastle.Cryptography</0> 2.7.0. Classical algorithms are rejected."
+    },
+    {
+      "id": "jt_VSa",
+      "message": "Incompatible with XID-issued ID tokens today. ID token verification accepts only ES256, RS256, and PS256, but XID signs every ID token with ML-DSA-65 only. ML-DSA-65 verification is deferred. Nonce validation is implemented and locally tested. End_session logout is implemented but not locally tested."
+    },
+    {
+      "id": "Pllro4",
+      "message": "JWKS-backed ID token verification accepts only ML-DSA-65, verifies signatures with public AKP keys through the Bouncy Castle lightweight API, and validates the nonce. It is locally unit-tested. Android device or emulator and real IdP validation are still required before L4 support."
+    },
+    {
+      "id": "VKhLuT",
+      "message": "Incompatible with XID-issued ID tokens today. ID token verification accepts only ES256, but XID signs every ID token with ML-DSA-65 only. ML-DSA-65 verification is deferred. Nonce validation and persisted state-keyed PKCE are implemented and locally tested."
+    },
+    {
+      "id": "6st9D9",
+      "message": "Incompatible with XID-issued ID tokens today. ID token verification accepts only ES256, RS256, and PS256, but XID signs every ID token with ML-DSA-65 only. ML-DSA-65 verification is deferred. End_session logout is implemented but not locally tested."
+    },
+    {
+      "id": "yodm80",
+      "message": "JWKS-backed ML-DSA-65 ID token verification, nonce validation, and JWKS cache renewal are implemented and locally tested. A desktop Secret Service and real IdP round-trip are still required before L4 support."
+    },
+    {
+      "id": "y08ErM",
+      "message": "Authorization code (the only supported response type), PKCE S256, refresh rotation, PAR, DPoP proof and <0>dpop_jkt</0> binding, dynamic client registration, ID tokens, userinfo, signed JAR request objects, signed JARM responses, RAR <1>resource_access</1> authorization details, token exchange, mTLS client authentication, front-channel and back-channel logout, Device Flow, Session Management, CIBA, Browser-Based Apps profile gates, and FAPI 2.0 profile gates."
+    },
+    {
+      "id": "PNwkhY",
+      "message": "JWKS-backed ID token verification accepts only ML-DSA-65 and binds the authorization nonce on login and restore. End_session sign-out is implemented. Real Windows WebView2, DPAPI, and IdP round-trip validation is still required before L4 support."
     }
   ],
   "stats": {
     "documents": 41,
     "sections": 278,
-    "paragraphs": 156,
+    "paragraphs": 163,
     "listItems": 184,
     "tables": 72,
     "tableRows": 487,
     "codeBlocks": 125,
     "richTags": {
-      "inlineCode": 308,
+      "inlineCode": 312,
       "strong": 17,
       "link": 17
     },
     "staticValues": 3,
     "literalValues": 3,
-    "catalogMessages": 1173
+    "catalogMessages": 1167
   }
 }

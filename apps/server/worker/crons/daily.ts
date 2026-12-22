@@ -1,8 +1,7 @@
 // 每天 02:00 UTC Cron(0 2 * * *):JWKS 密钥轮换检查 + SAML 签名证书维护 + 域名验证轮询 + MAU 归档。
 // 见 docs/design/07-platform-operations.md 7.1.4、signing-keys rule(四步轮换)。
 
-import { generateTenantSigningKey } from '@xid-kit/crypto'
-import type { SigningAlg } from '@xid-kit/types'
+import { generateMlDsaSigningKey } from '@xid-kit/crypto'
 import { decodeKek } from '../oidc/shared'
 import { createPersistedId } from '../lib/persisted-id'
 import { domainVerificationRecord } from '../lib/domain-verification'
@@ -11,6 +10,7 @@ import {
   type CloudflareForSaasEnv,
 } from '../lib/cloudflare-custom-hostnames'
 import { logWorkerError } from '../lib/safe-log'
+import { SIGNING_KEY_OVERLAP_MS } from '../lib/ttl'
 import { maintainCustomHostnames } from './custom-hostnames'
 import { gcInactiveGuests } from './guest-gc'
 import { runMonthlyUsageMaintenance } from './monthly-usage'
@@ -42,19 +42,13 @@ type DomainRow = {
 
 type InstanceSigningKeyRow = {
   instance_id: string
-  alg: SigningAlg | string
 }
 
-const RETIRING_KEY_GRACE_MS = 60 * 60 * 1000
 const ACTIVE_KEY_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000
 const SIGNING_KEY_PAGE_SIZE = 50
 const DOMAIN_PAGE_SIZE = 50
 const DNS_TXT_FETCH_TIMEOUT_MS = 5_000
 const KEK_VERSION = 1
-
-function toBuffer(bytes: Uint8Array): Buffer {
-  return Buffer.from(bytes)
-}
 
 function normalizeDnsTxt(value: string): string {
   return value.replace(/^"|"$/g, '').replace(/\\"/g, '"').trim()
@@ -77,32 +71,32 @@ export async function verifyDomainDnsTxt(domain: string, token: string): Promise
   return records.some((value) => value === record.value)
 }
 
-// JWKS 密钥轮换检查:到达 retire_after 的旧公钥下线;active 密钥临近过期则发布 next key。
-// 四步轮换(signing-keys rule):此 Cron 负责第 1 步(发布 next)和第 4 步(下线 retiring)。
-// Step 4 treats the classical and ML-DSA-65 lanes alike; step 1 publishes only a classical next
-// key. PQ keys are published only by an admin.
-// 第 3 步切 active 仍必须由显式管理流程触发,避免后台在 RP 缓存窗口外擅自切签名 kid。
+// JWKS 密钥轮换检查(signing-keys rule 四步轮换,ML-DSA-65 only):此 Cron 负责第 1 步(发布 next)和
+// 第 4 步(下线 retiring)。第 3 步切 active 仍必须由显式管理流程触发,避免后台在 RP 缓存窗口外擅自切签名
+// kid。It never creates a classical key; classical rows left from before are retired, since no
+// TenantContext, JWKS or verifier reads them.
 export async function rotateSigningKeysCheck(env: Env): Promise<void> {
   const now = Date.now()
   await env.DB.prepare(
     `UPDATE instance_signing_keys SET status = 'retired', updated_at = ?
-       WHERE status = 'retiring' AND retire_after IS NOT NULL AND retire_after < ?`,
+       WHERE (status = 'retiring' AND retire_after IS NOT NULL AND retire_after < ?)
+          OR (alg <> 'ML-DSA-65' AND status IN ('next', 'active', 'retiring'))`,
   )
     .bind(now, now)
     .run()
 
   const cutoff = now - ACTIVE_KEY_MAX_AGE_MS
   const staleActive = await env.DB.prepare(
-    `SELECT active.instance_id AS instance_id, active.alg AS alg
+    `SELECT active.instance_id AS instance_id
        FROM instance_signing_keys active
        WHERE active.status = 'active'
-         AND active.alg <> 'ML-DSA-65'
+         AND active.alg = 'ML-DSA-65'
          AND active.activated_at IS NOT NULL
          AND active.activated_at < ?
          AND NOT EXISTS (
            SELECT 1 FROM instance_signing_keys next_key
            WHERE next_key.instance_id = active.instance_id AND next_key.status = 'next'
-             AND next_key.alg <> 'ML-DSA-65'
+             AND next_key.alg = 'ML-DSA-65'
          )
        ORDER BY active.activated_at ASC, active.instance_id ASC
        LIMIT ?`,
@@ -115,32 +109,34 @@ export async function rotateSigningKeysCheck(env: Env): Promise<void> {
   const kekRaw = decodeKek(env.KEK)
   try {
     for (const row of staleActive.results) {
-      const kid = `key_${crypto.randomUUID()}`
-      const alg: SigningAlg = row.alg === 'RS256' || row.alg === 'PS256' ? row.alg : 'ES256'
-      const { material } = await generateTenantSigningKey({
-        kid,
-        kekRaw,
-        kekVersion: KEK_VERSION,
-        alg,
-        status: 'next',
-      })
+      const kid = `pq_${crypto.randomUUID()}`
+      const generated = await generateMlDsaSigningKey({ kid, kekRaw, kekVersion: KEK_VERSION })
+      if (!generated.ok) {
+        // Fail closed: without native ML-DSA-65 no next key is published, never a classical one.
+        logWorkerError('cron.daily.signing_key_unsupported', undefined, {
+          component: 'daily-cron',
+          operation: 'signing_key_publish',
+          outcome: 'skipped',
+        })
+        return
+      }
+      const material = generated.value
       const enc = material.encryptedPrivateKey
       await env.DB.prepare(
         `INSERT INTO instance_signing_keys (
            id, instance_id, kid, alg, public_key_jwk, private_key_iv, private_key_ciphertext,
            private_key_tag, kek_version, status, activated_at, retire_after, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'next', NULL, NULL, ?, ?)
+         ) VALUES (?, ?, ?, 'ML-DSA-65', ?, ?, ?, ?, ?, 'next', NULL, NULL, ?, ?)
          ON CONFLICT DO NOTHING`,
       )
         .bind(
           createPersistedId('signingKey'),
           row.instance_id,
-          material.kid,
-          material.alg,
+          kid,
           JSON.stringify(material.publicKeyJwk),
-          toBuffer(enc.iv),
-          toBuffer(enc.ciphertext),
-          toBuffer(enc.tag),
+          enc.iv,
+          enc.ciphertext,
+          enc.tag,
           enc.kekVersion,
           now,
           now,
@@ -152,10 +148,10 @@ export async function rotateSigningKeysCheck(env: Env): Promise<void> {
   }
 }
 
-// 旧 retiring key 没有 retire_after 的历史行,按 1h JWKS TTL 兜底下线。
+// retiring key 没有 retire_after 的历史行,按完整 overlap(最长签名 token 寿命 + 时钟容差 + JWKS TTL)下线。
 export async function backfillRetiringKeyRetireAfter(env: Env): Promise<void> {
   const now = Date.now()
-  const fallback = now + RETIRING_KEY_GRACE_MS
+  const fallback = now + SIGNING_KEY_OVERLAP_MS
   await env.DB.prepare(
     `UPDATE instance_signing_keys
        SET retire_after = ?, updated_at = ?

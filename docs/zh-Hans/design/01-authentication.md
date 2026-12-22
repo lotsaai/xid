@@ -1,4 +1,4 @@
-<!-- xid-translation source=docs/design/01-authentication.md source-commit=ced1475 source-blob=c1fe22c25471d4eac92a7015dba3f5fbc58c7c22 -->
+<!-- xid-translation source=docs/design/01-authentication.md source-commit=934d4a0 source-blob=5124d401455f818b390dc723cc9dc3c9bc409ab1 -->
 
 > Translation of `docs/design/01-authentication.md` at commit `5d55b0c`. The English version is authoritative.
 > 本文是 [`docs/design/01-authentication.md`](../../design/01-authentication.md) 的中文翻译,英文版为准。两版不一致时以英文版为准。
@@ -168,7 +168,7 @@ UTF-8 解码后 `JSON.parse`,按以下顺序校验,任一失败即拒绝并返�
 - 强度实时校验(zxcvbn)
 - Breach detection:HIBP k-anonymity API(发 SHA-1 前 5 位)
 - 哈希:Argon2id(主),bcrypt cost=12(迁移兼容)
-- 密码重置:HMAC 签名一次性 token,15min 有效
+- 密码重置:由 instance active ML-DSA-65 密钥签名的一次性 JWT,15min 有效(10 章 "One-time links and logout")
 - 密码历史:最近 N 个哈希(默认 5),拒绝重用
 - Pepper 机制(服务端 secret,与 salt 分开)
 - 暴力破解锁定(账户级 + IP 级)
@@ -201,7 +201,11 @@ UTF-8 解码后 `JSON.parse`,按以下顺序校验,任一失败即拒绝并返�
   已置位且 `verification_status = 'verified'`)。仅关联在用户上不够:未验证的非主邮箱(例如从未
   验证就被降级的原主邮箱)按不存在的行处理。在 `POST /auth/forgot-password` 中,在地址查找与签发
   之间消失或转移到其他用户的行按未知 Email 处理:该 Tenant 不发送,其余匹配的 Organization 照常
-  处理,响应仍是同一个 `200`;其他失败照常抛出。管理员和自助发送方对缺失的收件人仍以
+  处理,响应仍是同一个 `200`;其他失败照常抛出。在 `POST /auth/forgot-password` 中,Tenant 的
+  active ML-DSA-65 signer 缺失、无法导入或签名失败时同样处理,匹配与未知 Email 一致:该 Tenant
+  不签名、不持久化、不审计、不入队,其余匹配的 Organization 照常处理,响应仍是同一个 `200`。该
+  失败以 `password_reset.signer_unavailable` 记录,只含原因和错误类型,绝不含 Email、用户 id 或
+  token。只覆盖加载 signer 和签名;数据库、队列或审计失败照常抛出。管理员和自助发送方对缺失的收件人仍以
   `invalid_request` 拒绝。已认证的自助发送方 `POST /v1/me/password/setup-link` 比该规则更窄:它
   要求权威主邮箱指针(`users.primary_email_id` 已设置,且指向同一 Tenant 内同一用户的行),且该行
   两个字段都已验证(`verified` 已置位且 `verification_status = 'verified'`)。它绝不回退到标记为
@@ -399,8 +403,8 @@ turnstileToken }`,形状与 forgot-password 相同:格式错误、未知邮箱�
 
 ### 设计决策
 
-- magic link 是 instance key 签名 JWT(`sub`/`exp`/`jti`),服务端只存 `SHA-256(jti)`,可作废
-  token 且不持久化明文 JWT
+- magic link 是由 instance active ML-DSA-65 密钥签名的 JWT(`sub`/`exp`/`jti`,见 10 章
+  "One-time links and logout"),服务端只存 `SHA-256(jti)`,可作废 token 且不持久化明文 JWT
 - 事务邮件把 magic-link token 放在 Hosted UI URL fragment 中。浏览器在渲染前清除 fragment,
   用户点击显式确认按钮后才提交 token。Email scanner、prefetch 和普通 `GET` 均不得消费凭据
   或建立 session。
@@ -449,7 +453,7 @@ turnstileToken }`,形状与 forgot-password 相同:格式错误、未知邮箱�
   其保持 active。当前 Hosted Auth policy 是唯一准则:发送前检查 Email allow/deny 与 Magic Link
   availability,proof 创建或复用 identity 前再次检查 method 与 `forceSso` policy。签发 session
   status 时使用 target Organization 的 MFA policy,不得回退到 Instance-root policy。
-- 邮件携带 instance key 签名 JWT,包含 `purpose = invitation_email_claim`、`tenant_id`、
+- 邮件携带由 instance active ML-DSA-65 密钥签名的 JWT(10 章),包含 `purpose = invitation_email_claim`、`tenant_id`、
   `sub = invitationId`、`jti` 和 `email_hash`,有效期 15 分钟且只能使用一次。D1 只保存消费该
   `jti` 所需的 claim 记录,不得持久化明文 invitation token 或其可恢复副本。
 - `POST /auth/invitation/claim/verify` 证明该精确目标前,XID 不得创建或选择 User,不得写入
@@ -662,8 +666,8 @@ Firebase 式匿名登录:首次访问者在选择任何凭证之前就能获得�
   `email_verification_required`。Tenant 创建、active Organization 切换、登出、Email 验证与
   重发、账号安全操作不受此门禁影响。Console 收到该错误后打开验证面板,且不自动重放被拒绝的
   mutation。
-- Email verification token 通过签名 `email_hash` claim 绑定签发时的精确 normalized pending 或
-  current primary Email。核销时对比当前值,只能更新匹配目标。验证 `pending_email` 后,在新 Tenant
+- Email verification token 是由 instance active ML-DSA-65 密钥签名的 JWT(10 章),通过签名
+  `email_hash` claim 绑定签发时的精确 normalized pending 或 current primary Email。核销时对比当前值,只能更新匹配目标。验证 `pending_email` 后,在新 Tenant
   内创建 verified primary Email,清空 pending 值,guest 原地转正,吊销全部 guest session,并要求
   重新登录。下一张 token 的 `sub` 不变。
 - Email 唯一性以 Tenant 为边界。同一 Email 可以属于其他 Tenant 的独立用户,实例根域 resolver 在

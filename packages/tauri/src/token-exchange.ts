@@ -43,6 +43,7 @@ export async function exchangeCodeForTokens(input: {
   const tokenEndpoint = buildTokenEndpoint(input.issuer)
   const response = await fetcher(tokenEndpoint, {
     method: 'POST',
+    redirect: 'error',
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded',
       Accept: 'application/json',
@@ -50,6 +51,9 @@ export async function exchangeCodeForTokens(input: {
     body: body.toString(),
   })
 
+  if (response.redirected || (response.url && response.url !== tokenEndpoint)) {
+    throw new TauriTokenError('Untrusted XID token endpoint response', 'invalid_response')
+  }
   return parseTokenResponse(response, now)
 }
 

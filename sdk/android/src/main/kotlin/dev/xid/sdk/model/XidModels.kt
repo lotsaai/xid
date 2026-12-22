@@ -24,6 +24,7 @@ data class XidConfig(
     val postLogoutRedirectUri: String? = null,
     val additionalParameters: Map<String, String> = emptyMap(),
     val requireBiometricUnlock: Boolean = false,
+    val tenantId: String? = null,
 ) {
     init {
         require(issuer.startsWith("https://")) { "issuer 必须以 https:// 开头" }

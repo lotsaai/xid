@@ -20,6 +20,7 @@ module Xid
         jwks_cache: @jwks_cache,
         issuer:     configuration.issuer,
         audience:   configuration.audience,
+        tenant_id:  configuration.tenant_id,
         leeway:     configuration.leeway
       )
       @request_authenticator = RequestAuthenticator.new(
@@ -50,6 +51,7 @@ module Xid
 
     # 从 Rack request 对象或 Rack env Hash 中提取并验证 token，返回 AuthState。
     # 本方法不抛异常。
+    # When the JWKS is unavailable, the reason is "JWKS unavailable".
     #
     # @param request_or_env [#get_header | Hash]
     # @return [Xid::AuthState]

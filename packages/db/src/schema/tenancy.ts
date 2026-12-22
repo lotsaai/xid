@@ -198,8 +198,7 @@ export const applications = sqliteTable(
     // NULL 才继承 application->org->instance;列默认值会让 policy 层永远轮不到。
     accessTokenTtlSec: numCol('access_token_ttl_sec'),
     idTokenSignedAlg: text('id_token_signed_alg').notNull().default('ES256'),
-    // NULL = classical ES256; 'ML-DSA-65' applies only to client_credentials, and only when the
-    // tenant also opts in and the requested resource server requires ML-DSA-65.
+    // Legacy column: XID signs every access JWT with ML-DSA-65 whatever this value holds.
     accessTokenSigningAlg: text('access_token_signing_alg'),
     firstParty: boolCol('first_party').notNull().default(false),
     requireOrgContext: boolCol('require_org_context').notNull().default(false),

@@ -20,6 +20,8 @@
 
   <ItemGroup>
     <ProjectReference Include="../Xid.csproj" />
+    <Compile Include="../../testdata/pq/PqTestTokens.cs" Link="PqTestTokens.cs" />
+    <None Include="../../testdata/pq/vectors.json" Link="vectors.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

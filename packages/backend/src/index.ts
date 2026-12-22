@@ -6,7 +6,8 @@ export type { BackendErrorCode } from './errors'
 export { AppError, BACKEND_ERROR_CODES } from './errors'
 
 export type { JwtKey, JwksCacheOptions } from './jwks'
-export { toVerifyKeySet, JwksCache } from './jwks'
+export { toVerifyKeySet, JwksCache, parseJwks } from './jwks'
+export type { XidKeySet, XidPublicJwk, XidVerifyKey } from '@xid-kit/core'
 
 export type { VerifyTokenOptions, VerifyTokenError } from './verify-token'
 export { verifyToken } from './verify-token'

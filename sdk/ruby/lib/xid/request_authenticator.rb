@@ -9,7 +9,12 @@ module Xid
   #
   # 本类不抛异常 -- 所有失败以 AuthState.unauthenticated 返回，
   # 方便 Rack/Sinatra/Rails 中间件直接使用。
+  # An unavailable JWKS is also returned as unauthenticated, not raised.
   class RequestAuthenticator
+    # JwksError text may carry upstream response details, so only a fixed reason is exposed;
+    # a direct verify! still raises JwksError.
+    JWKS_UNAVAILABLE = "JWKS unavailable"
+
     # @param token_verifier  [Xid::TokenVerifier]
     # @param cookie_name     [String, nil] 应用自有 JWT cookie 名；nil 禁用 fallback
     def initialize(token_verifier:, cookie_name: nil)
@@ -36,6 +41,8 @@ module Xid
       AuthState.authenticated(claims)
     rescue TokenVerificationError => e
       AuthState.unauthenticated(e.message)
+    rescue JwksError
+      AuthState.unauthenticated(JWKS_UNAVAILABLE)
     end
 
     # 直接从原始 Rack env Hash 认证（无需构建 Rack::Request）
@@ -50,6 +57,8 @@ module Xid
       AuthState.authenticated(claims)
     rescue TokenVerificationError => e
       AuthState.unauthenticated(e.message)
+    rescue JwksError
+      AuthState.unauthenticated(JWKS_UNAVAILABLE)
     end
 
     private

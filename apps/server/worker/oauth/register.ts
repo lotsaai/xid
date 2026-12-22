@@ -7,7 +7,7 @@ import { sha256Hex, base64UrlEncode } from '@xid-kit/crypto'
 import { createTenantDb, schema } from '@xid-kit/db'
 import { normalizePublicJwks, STANDARD_OIDC_SCOPES } from '@xid-kit/protocol'
 import type { NormalizedPublicJwks } from '@xid-kit/protocol'
-import { TOKEN_POLICY_BOUNDS } from '@xid-kit/types'
+import { PQ_SIGNING_ALG, TOKEN_POLICY_BOUNDS } from '@xid-kit/types'
 import type { Result } from '@xid-kit/types'
 import type { Context } from 'hono'
 import type { XidHonoEnv } from '../lib/types'
@@ -49,6 +49,7 @@ const registrationBodySchema = v.object({
   scope: v.optional(v.string()),
   jwks: v.optional(v.record(v.string(), v.unknown())),
   id_token_signed_response_alg: v.optional(v.string()),
+  authorization_signed_response_alg: v.optional(v.string()),
   sector_identifier_uri: v.optional(v.string()),
   subject_type: v.optional(v.string()),
   request_uris: v.optional(v.array(v.string())),
@@ -77,7 +78,9 @@ type DcrErrorCode =
   | 'invalid_redirect_uri'
   | 'invalid_client_metadata'
   | 'invalid_software_statement'
-type DcrError = { code: DcrErrorCode; description: string }
+type DcrError =
+  | { code: DcrErrorCode; description: string }
+  | { code: DcrErrorCode; message: 'unsupportedAuthorizationSignedResponseAlg' }
 
 function metaErr(description: string): DcrError {
   return { code: 'invalid_client_metadata', description }
@@ -87,8 +90,19 @@ function redirectErr(description: string): DcrError {
   return { code: 'invalid_redirect_uri', description }
 }
 
-function dcrFail(c: Context<XidHonoEnv>, err: DcrError): Response {
-  return oauthError(c, { status: 400, error: err.code, description: err.description })
+function dcrFail(c: Context<XidHonoEnv>, err: DcrError): Response | Promise<Response> {
+  if ('description' in err) {
+    return oauthError(c, { status: 400, error: err.code, description: err.description })
+  }
+  const key = err.message
+  // Dynamic import: @xid-kit/i18n's Lingui macros evaluate only under the production Vite transform.
+  return import('@xid-kit/i18n').then(({ registrationMessages }) =>
+    oauthError(c, {
+      status: 400,
+      error: err.code,
+      description: c.get('i18n')._(registrationMessages[key]),
+    }),
+  )
 }
 
 function genSecret(): string {
@@ -228,9 +242,16 @@ function validatePublicRefreshPolicy(input: {
 function validateOidcMetadata(body: Partial<RegistrationRequest>): DcrError | null {
   if (
     body.id_token_signed_response_alg !== undefined &&
-    body.id_token_signed_response_alg !== 'ES256'
+    body.id_token_signed_response_alg !== PQ_SIGNING_ALG
   ) {
     return metaErr(`unsupported id_token_signed_response_alg: ${body.id_token_signed_response_alg}`)
+  }
+  // JARM responses are always ML-DSA-65; the JARM RS256 default for an omitted value is not honoured.
+  if (
+    body.authorization_signed_response_alg !== undefined &&
+    body.authorization_signed_response_alg !== PQ_SIGNING_ALG
+  ) {
+    return { code: 'invalid_client_metadata', message: 'unsupportedAuthorizationSignedResponseAlg' }
   }
   if (body.subject_type !== undefined && body.subject_type !== 'public') {
     return metaErr(`unsupported subject_type: ${body.subject_type}`)
@@ -420,7 +441,8 @@ function buildInsert(opts: {
     accessTokenFormat: 'jwt',
     // 未提供时存 NULL = 继承租户 token 策略;不能回落内置默认,否则 policy 层永远轮不到。
     accessTokenTtlSec: opts.accessTokenTtlSec,
-    idTokenSignedAlg: body.id_token_signed_response_alg ?? 'ES256',
+    // Explicit: the released DDL default is 'ES256' (design chapter 10).
+    idTokenSignedAlg: PQ_SIGNING_ALG,
     firstParty: false,
     requireOrgContext: false,
     customClaimsConfig: buildCustomClaimsConfig(body),
@@ -562,6 +584,7 @@ app.post('/register', async (c) => {
     access_token_ttl_sec: insert.accessTokenTtlSec,
     subject_type: 'public',
     id_token_signed_response_alg: insert.idTokenSignedAlg,
+    authorization_signed_response_alg: PQ_SIGNING_ALG,
     scope: (insert.allowedScopes as string[]).join(' '),
   }
   if (insert.jwks !== null) respBody.jwks = insert.jwks
@@ -770,6 +793,7 @@ function buildClientResponse(
     access_token_ttl_sec: row.accessTokenTtlSec,
     subject_type: 'public',
     id_token_signed_response_alg: row.idTokenSignedAlg,
+    authorization_signed_response_alg: PQ_SIGNING_ALG,
     scope: row.allowedScopes.join(' '),
     jwks: row.jwks,
   }

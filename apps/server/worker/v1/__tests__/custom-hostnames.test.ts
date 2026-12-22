@@ -87,7 +87,6 @@ const TENANT: TenantContext = {
   hostedAuthOrigin: 'https://acme.xid.test',
   rpId: 'acme.xid.test',
   resolution: { kind: 'tenant', primaryDomain: 'xid.test' },
-  signingKeys: { activeKid: 'kid_1', defaultAlg: 'ES256', keys: [] },
   policy: {},
 }
 

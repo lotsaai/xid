@@ -41,6 +41,9 @@ public sealed class StoredTokenSet
     /// <summary>id token (JWT)。guest 会话为 null。</summary>
     public string? IdToken { get; init; }
 
+    /// <summary>Nonce from the verified OIDC authorization attempt.</summary>
+    public string? Nonce { get; init; }
+
     /// <summary>access token 过期时间 (UTC,ISO 8601)。guest 会话为 null。</summary>
     public DateTimeOffset? ExpiresAt { get; init; }
 

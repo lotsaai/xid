@@ -2,7 +2,7 @@
 //
 // 提供 IServiceCollection.AddXid() 便捷注册方式。
 // 调用方只需在 Program.cs / Startup.cs 添加一行:
-//   builder.Services.AddXid(options => { options.Issuer = "https://xid.dev"; });
+//   builder.Services.AddXid(options => { options.Issuer = "https://xid.dev"; options.Audience = "your-client-id"; });
 //
 // XidClient 注册为 Singleton:内部 JwksCache / HttpClient 线程安全,
 // 跨请求复用缓存减少 JWKS 源站压力。

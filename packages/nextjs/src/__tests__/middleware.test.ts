@@ -2,8 +2,11 @@
 // next/server 为 peer dep，vi.mock 提供最小 NextResponse。
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-import { exportPublicJwk, signJwt } from '@xid-kit/crypto'
-import type { PublicJwk } from '@xid-kit/crypto'
+import {
+  makeMlDsaKey as makeKey,
+  mintToken as signFixture,
+  type TestKey,
+} from '../../../core/src/__tests__/xid-jwt-fixture'
 
 // 捕获 next() 收到的下游 request headers，供透传断言。
 let lastNextRequestHeaders: Headers | undefined
@@ -27,38 +30,22 @@ vi.mock('next/server', () => {
 // mock 之后再 import，确保取到 mock 的 next/server。
 const { xidMiddleware } = await import('../middleware')
 
-type TestKey = { kid: string; signingKey: CryptoKey; publicJwk: PublicJwk }
-
-async function makeKey(kid: string): Promise<TestKey> {
-  const pair = (await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, [
-    'sign',
-    'verify',
-  ])) as CryptoKeyPair
-  const publicJwk = await exportPublicJwk(pair.publicKey, kid, 'ES256')
-  return { kid, signingKey: pair.privateKey, publicJwk }
-}
-
 async function mintToken(key: TestKey): Promise<string> {
   const nowSec = Math.floor(Date.now() / 1000)
-  return signJwt(
-    {
-      header: { alg: 'ES256', kid: key.kid, typ: 'at+jwt' },
-      payload: {
-        iss: 'https://acme.xid.dev',
-        sub: 'user_mw',
-        aud: 'client_abc',
-        azp: 'client_abc',
-        sid: 'sess_mw',
-        exp: nowSec + 3600,
-        iat: nowSec - 5,
-        nbf: nowSec - 5,
-        jti: 'jti_mw',
-        scope: 'openid',
-        client_id: 'client_abc',
-      },
-    },
-    key.signingKey,
-  )
+  return signFixture(key, {
+    iss: 'https://acme.xid.dev',
+    sub: 'user_mw',
+    aud: 'client_abc',
+    azp: 'client_abc',
+    sid: 'sess_mw',
+    exp: nowSec + 3600,
+    iat: nowSec - 5,
+    nbf: nowSec - 5,
+    jti: 'jti_mw',
+    scope: 'openid',
+    client_id: 'client_abc',
+    tenant_id: 'tenant_1',
+  })
 }
 
 function makeNextRequest(url: string, cookieHeader?: string): Record<string, unknown> {
@@ -82,6 +69,8 @@ describe('xidMiddleware response does not leak x-xid-auth', () => {
     const key = await makeKey('kid_mw')
     const token = await mintToken(key)
     const mw = xidMiddleware({
+      issuer: 'https://acme.xid.dev',
+      audience: 'client_abc',
       jwtKey: key.publicJwk,
       jwtCookieName: '__Host-app.xid.jwt',
     })
@@ -99,6 +88,8 @@ describe('xidMiddleware response does not leak x-xid-auth', () => {
     const key = await makeKey('kid_mw')
     const token = await mintToken(key)
     const mw = xidMiddleware({
+      issuer: 'https://acme.xid.dev',
+      audience: 'client_abc',
       jwtKey: key.publicJwk,
       jwtCookieName: '__Host-app.xid.jwt',
     })
@@ -130,6 +121,8 @@ describe('xidMiddleware response does not leak x-xid-auth', () => {
     const token = await mintToken(key)
     const fetcher = vi.fn(async () => Response.json({ token }))
     const mw = xidMiddleware({
+      issuer: 'https://acme.xid.dev',
+      audience: 'client_abc',
       jwtKey: key.publicJwk,
       sessionTokenExchange: {
         endpoint: '/v1/sessions/token',
@@ -152,7 +145,12 @@ describe('xidMiddleware response does not leak x-xid-auth', () => {
 describe('xidMiddleware route protection', () => {
   it('redirects unauthenticated access to a protected route', async () => {
     const key = await makeKey('kid_mw')
-    const mw = xidMiddleware({ jwtKey: key.publicJwk, protectedRoutes: ['/dashboard'] })
+    const mw = xidMiddleware({
+      issuer: 'https://acme.xid.dev',
+      audience: 'client_abc',
+      jwtKey: key.publicJwk,
+      protectedRoutes: ['/dashboard'],
+    })
 
     const request = makeNextRequest('https://acme.xid.dev/dashboard')
     const res = (await mw(request as never)) as Response
@@ -167,6 +165,8 @@ describe('xidMiddleware route protection', () => {
     const key = await makeKey('kid_mw')
     const token = await mintToken(key)
     const mw = xidMiddleware({
+      issuer: 'https://acme.xid.dev',
+      audience: 'client_abc',
       jwtKey: key.publicJwk,
       jwtCookieName: '__Host-app.xid.jwt',
       protectedRoutes: ['/dashboard'],

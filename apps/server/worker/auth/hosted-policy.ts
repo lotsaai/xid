@@ -266,7 +266,6 @@ export function ambiguousHostedAuthConfig(input: {
     tenantId: '',
     issuer: '',
     rpId: '',
-    signingKeys: { activeKid: '', defaultAlg: 'ES256', keys: [] },
     policy: { hostedAuth: DEFAULT_HOSTED_AUTH_POLICY },
   }
   return {

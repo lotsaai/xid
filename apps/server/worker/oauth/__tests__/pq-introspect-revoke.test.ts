@@ -1,5 +1,6 @@
-// Online status of ML-DSA-65 client_credentials access tokens on a migrated SQLite D1: a token the
-// local /token route issues introspects active, its owner revokes it, and it then reads inactive.
+// Online status of ML-DSA-65 access tokens on a migrated SQLite D1: a client_credentials token the
+// local /token route issues introspects active, its owner revokes it, and it then reads inactive;
+// a user token is accepted the same way.
 // The header only selects the lane; only an active or retiring PQ key verifies, the signed claims
 // must hold, and a verifier or denylist failure is server_error, never a revocation or an inactive
 // status that did not happen.
@@ -17,7 +18,13 @@ import type { PqSigningKeyMaterial, SigningKeyStatus, TenantContext } from '@xid
 import { cleanupExpiredAccessTokenRevocations } from '../../crons/hourly'
 import { seedOrganization, SqliteD1 } from '../../me/__tests__/sqlite-d1'
 import { registerTokenRoutes } from '../../oidc/token'
-import { buildTestTenant, makeApp, makeEnv, makeFakeKv } from '../../oidc/__tests__/helpers'
+import {
+  buildTestTenant,
+  CLASSICAL_TEST_KID,
+  makeApp,
+  makeEnv,
+  makeFakeKv,
+} from '../../oidc/__tests__/helpers'
 import { registerIntrospect } from '../introspect'
 import { registerRevoke } from '../revoke'
 
@@ -25,7 +32,7 @@ const PQ_AUDIENCE = 'https://pq-api.example/v1'
 const SECRET = 'synthetic-secret'
 const NOW = Date.now()
 
-const { ctx: classical, kekB64 } = await buildTestTenant()
+const { ctx: base, kekB64 } = await buildTestTenant()
 const kekRaw = Uint8Array.from(atob(kekB64), (ch) => ch.charCodeAt(0))
 
 async function pqKey(kid: string): Promise<PqSigningKeyMaterial> {
@@ -42,7 +49,7 @@ function tenant(
   options: { tenantId?: string; optIn?: boolean } = {},
 ): TenantContext {
   return {
-    ...classical,
+    ...base,
     tenantId: options.tenantId ?? 't_1',
     pqSigningKeys: keys.map(([key, status]) => ({ ...key, status })),
     policy:
@@ -54,7 +61,6 @@ function tenant(
               sessionTokenTtlSec: 60,
               refreshIdleTimeoutDays: 30,
               refreshAbsoluteTimeoutDays: 7,
-              mlDsaClientCredentials: true,
             },
           },
   }
@@ -229,7 +235,8 @@ async function signPayloadText(key: PqSigningKeyMaterial, payloadText: string): 
   return `${signingInput}.${Buffer.from(signature).toString('base64url')}`
 }
 
-async function issueClassical(): Promise<string> {
+// A client with no ML-DSA-65 setting and no resource: /token still signs ML-DSA-65.
+async function issueUnconfigured(): Promise<string> {
   const res = await post(ACTIVE_A, '/token', {
     grant_type: 'client_credentials',
     scope: 'api.read',
@@ -238,7 +245,7 @@ async function issueClassical(): Promise<string> {
   expect(res.status).toBe(200)
   const token = ((await res.json()) as { access_token: string }).access_token
   expect(JSON.parse(base64UrlDecodeToString(token.split('.')[0] ?? ''))).toMatchObject({
-    alg: 'ES256',
+    alg: 'ML-DSA-65',
   })
   return token
 }
@@ -304,22 +311,32 @@ describe('ML-DSA-65 access token introspection and revocation', () => {
     await expect(introspect(ACTIVE_A, token)).resolves.toMatchObject({ active: true })
   })
 
-  it('still introspects and revokes after issuance is paused', async () => {
+  it('ignores signing settings for issuance and status checks', async () => {
     db = await seed()
     const token = await issue()
-    const paused = tenant([[PQ_A, 'active']], { optIn: false })
-    db.database.prepare(`UPDATE applications SET access_token_signing_alg = NULL`).run()
+    const unset = tenant([[PQ_A, 'active']], { optIn: false })
+    db.database.prepare(`UPDATE applications SET access_token_signing_alg = 'ES256'`).run()
+    db.database.prepare(`UPDATE resource_servers SET signing_alg = 'ES256'`).run()
 
-    const refused = await post(paused, '/token', {
-      grant_type: 'client_credentials',
-      scope: 'api.read',
-      resource: PQ_AUDIENCE,
+    await issue(unset)
+    await expect(introspect(unset, token)).resolves.toMatchObject({ active: true })
+    expect((await revoke(unset, token)).status).toBe(200)
+    await expect(introspect(unset, token)).resolves.toEqual({ active: false })
+  })
+
+  it('introspects and revokes a user token whose sub is not the client', async () => {
+    db = await seed()
+    const claims = { ...claimsOf(await issue()), sub: 'u_1', jti: 'jti_user' }
+    const token = await sign(PQ_A, claims)
+
+    await expect(introspect(ACTIVE_A, token)).resolves.toMatchObject({
+      active: true,
+      sub: 'u_1',
       client_id: 'cli_pq',
     })
-    expect(((await refused.json()) as { error?: string }).error).toBe('invalid_target')
-    await expect(introspect(paused, token)).resolves.toMatchObject({ active: true })
-    expect((await revoke(paused, token)).status).toBe(200)
-    await expect(introspect(paused, token)).resolves.toEqual({ active: false })
+    expect((await revoke(ACTIVE_A, token)).status).toBe(200)
+    expect(revocations()).toMatchObject([{ jti: 'jti_user', client_id: 'cli_pq', subject: 'u_1' }])
+    await expect(introspect(ACTIVE_A, token)).resolves.toEqual({ active: false })
   })
 
   it('verifies through rotation while retiring and stops once the key is retired', async () => {
@@ -365,12 +382,12 @@ describe('ML-DSA-65 access token introspection and revocation', () => {
       ['kid of one key, signed by another', await sign(PQ_B, claims, { kid: 'pq_a' })],
       ['typ JWT', await sign(PQ_A, claims, { typ: 'JWT' })],
       ['extra header member', await sign(PQ_A, claims, { extra: { jku: 'https://x.example' } })],
-      ['classical kid', await sign(PQ_A, claims, { kid: classical.signingKeys.activeKid })],
+      ['classical kid', await sign(PQ_A, claims, { kid: CLASSICAL_TEST_KID })],
       ['ES256 header on a PQ kid', await sign(PQ_A, claims, { extra: { alg: 'ES256' } })],
       ['wrong issuer', await sign(PQ_A, { ...claims, iss: 'https://evil.example' })],
       ['missing tenant_id', await sign(PQ_A, noTenant)],
       ['foreign tenant_id', await sign(PQ_A, { ...claims, tenant_id: 't_2' })],
-      ['sub is not the client', await sign(PQ_A, { ...claims, sub: 'u_1' })],
+      ['empty sub', await sign(PQ_A, { ...claims, sub: '' })],
       ['missing nbf', await sign(PQ_A, noNbf)],
       ['future iat', await sign(PQ_A, { ...claims, iat: (claims.iat ?? 0) + 3600 })],
       ['expired', await sign(PQ_A, { ...claims, exp: Math.floor(NOW / 1000) - 120 })],
@@ -502,7 +519,7 @@ describe('ML-DSA-65 access token introspection and revocation', () => {
 // delete it only once no lane accepts the token; an unrevoked twin shows validity is unchanged.
 describe.each([
   ['ML-DSA-65', () => issue()],
-  ['classical', () => issueClassical()],
+  ['unconfigured-client ML-DSA-65', () => issueUnconfigured()],
 ])('%s revocation retention at the tolerance boundary', (lane, issueToken) => {
   it('keeps the row before, at and within the last accepted second and drops it after', async () => {
     db = await seed()
@@ -513,7 +530,7 @@ describe.each([
     const exp = claimsOf(revoked).exp ?? 0
     expect(claimsOf(twin).exp).toBe(exp)
     expect(
-      (await revoke(ACTIVE_A, revoked, lane === 'classical' ? 'cli_other' : 'cli_pq')).status,
+      (await revoke(ACTIVE_A, revoked, lane === 'ML-DSA-65' ? 'cli_pq' : 'cli_other')).status,
     ).toBe(200)
     expect(revocations()).toMatchObject([{ expires_at: exp * 1000 }])
 

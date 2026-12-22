@@ -12,7 +12,7 @@ XID publishes no packages to any registry. Use this SDK from the XID repository 
 - `TokenStorageAdapter` interface for custom storage backends
 - independent 32-byte state and OIDC nonce values persisted across the browser callback
 - state CSRF validation before code exchange and exact nonce validation against the verified ID token
-- JWKS-backed ES256/RS256 ID token signature, issuer, audience, expiry and issued-at validation
+- JWKS-backed ML-DSA-65 ID token signature (classical algorithms rejected), issuer, audience, expiry and issued-at validation
 - Chrome Custom Tabs warmup and RP-initiated logout through Custom Tabs
 - Sealed `XidException` hierarchy covering all error paths
 

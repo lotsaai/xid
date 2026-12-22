@@ -87,6 +87,7 @@ impl XidClient {
 
         let timeout = Duration::from_secs(config.http_timeout_secs);
         let http = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(timeout)
             .user_agent(format!("xid-linux/{}", env!("CARGO_PKG_VERSION")))
             .build()
@@ -129,12 +130,14 @@ impl XidClient {
         let discovery = self.get_discovery().await?;
         let pkce = PkceParams::generate();
         let state = generate_state();
+        let nonce = generate_state();
 
         let auth_url = Self::build_authorize_url_with_config(
             &config,
             &discovery.authorization_endpoint,
             &pkce,
             &state,
+            &nonce,
             options.as_ref(),
         )?;
 
@@ -155,12 +158,12 @@ impl XidClient {
             )
             .await?;
 
-        let stored = StoredTokens::from_response(&token_resp);
+        let mut stored = StoredTokens::from_response(&token_resp);
+        stored.nonce = Some(nonce);
+        let session = self.build_session(&stored).await?;
         self.storage.save(&stored).await?;
-        // 正式登录后旧 guest 会话作废:转正由服务端延续 sub,换账号则是新用户
         self.storage.clear_guest_session().await?;
-
-        self.build_session(stored).await
+        Ok(session)
     }
 
     /// 发起 custom scheme / 深链接登录:持久化 PKCE state,打开浏览器,由应用回调 handle_redirect。
@@ -182,6 +185,7 @@ impl XidClient {
             &discovery.authorization_endpoint,
             &pkce,
             &state,
+            &pending.nonce,
             options.as_ref(),
         )?;
 
@@ -241,12 +245,12 @@ impl XidClient {
             )
             .await?;
 
-        let stored = StoredTokens::from_response(&token_resp);
+        let mut stored = StoredTokens::from_response(&token_resp);
+        stored.nonce = Some(pending.nonce);
+        let session = self.build_session(&stored).await?;
         self.storage.save(&stored).await?;
-        // 同 sign_in:正式登录成功后旧 guest 会话作废
         self.storage.clear_guest_session().await?;
-
-        self.build_session(stored).await
+        Ok(session)
     }
 
     /// 匿名 (guest) 登录。对应 signInAnonymously()。
@@ -369,7 +373,7 @@ impl XidClient {
             return Err(XidError::SessionExpired);
         }
 
-        self.build_session(tokens).await
+        self.build_session(&tokens).await
     }
 
     /// 获取 access_token 字符串。对应 getAccessToken(options)。
@@ -386,6 +390,7 @@ impl XidClient {
             return Err(XidError::SessionExpired);
         }
 
+        self.build_session(&tokens).await?;
         Ok(tokens.access_token)
     }
 
@@ -422,8 +427,23 @@ impl XidClient {
         }
 
         // 发现文档 URL:issuer 末尾去掉斜杠 + /.well-known/openid-configuration
-        let issuer = self.config.issuer.trim_end_matches('/');
-        let discovery_url = format!("{issuer}/.well-known/openid-configuration");
+        let issuer = Url::parse(&self.config.issuer)?;
+        let test_loopback = cfg!(test)
+            && issuer.scheme() == "http"
+            && matches!(issuer.host_str(), Some("127.0.0.1" | "[::1]"));
+        if (!test_loopback && issuer.scheme() != "https")
+            || issuer.host().is_none()
+            || !issuer.username().is_empty()
+            || issuer.password().is_some()
+            || issuer.query().is_some()
+            || issuer.fragment().is_some()
+        {
+            return Err(XidError::DiscoveryError(
+                "Expected a trusted HTTPS issuer".into(),
+            ));
+        }
+        let base = self.config.issuer.trim_end_matches('/');
+        let discovery_url = format!("{base}/.well-known/openid-configuration");
 
         let resp = self
             .http
@@ -438,7 +458,12 @@ impl XidClient {
             .await
             .map_err(|e| XidError::DiscoveryError(format!("JSON 解析失败: {e}")))?;
 
-        // 缓存
+        if doc.issuer != self.config.issuer {
+            return Err(XidError::IssuerMismatch {
+                expected: self.config.issuer.clone(),
+                got: doc.issuer,
+            });
+        }
         let mut guard = self.discovery.write().await;
         *guard = Some(OidcDiscovery {
             issuer: doc.issuer.clone(),
@@ -459,6 +484,7 @@ impl XidClient {
         authorization_endpoint: &str,
         pkce: &PkceParams,
         state: &str,
+        nonce: &str,
         options: Option<&SignInOptions>,
     ) -> Result<String> {
         Self::build_authorize_url_with_config(
@@ -466,6 +492,7 @@ impl XidClient {
             authorization_endpoint,
             pkce,
             state,
+            nonce,
             options,
         )
     }
@@ -475,6 +502,7 @@ impl XidClient {
         authorization_endpoint: &str,
         pkce: &PkceParams,
         state: &str,
+        nonce: &str,
         options: Option<&SignInOptions>,
     ) -> Result<String> {
         let mut url = Url::parse(authorization_endpoint)?;
@@ -486,6 +514,7 @@ impl XidClient {
             q.append_pair("redirect_uri", &config.redirect_uri);
             q.append_pair("scope", &config.scopes.join(" "));
             q.append_pair("state", state);
+            q.append_pair("nonce", nonce);
             q.append_pair("code_challenge", &pkce.code_challenge);
             q.append_pair("code_challenge_method", pkce.code_challenge_method);
 
@@ -555,15 +584,20 @@ impl XidClient {
     }
 
     /// 从 StoredTokens 构建 Session (验证 id_token 签名与 claims)
-    async fn build_session(&self, tokens: StoredTokens) -> Result<Session> {
+    async fn build_session(&self, tokens: &StoredTokens) -> Result<Session> {
         let id_token = tokens
             .id_token
             .as_deref()
             .ok_or_else(|| XidError::JwtError("id_token 缺失".into()))?;
 
+        let nonce = tokens
+            .nonce
+            .as_ref()
+            .filter(|nonce| !nonce.is_empty())
+            .ok_or_else(|| XidError::JwtError("Missing authorization nonce".into()))?;
         let cache = self.jwks_cache().await?;
-        let discovery = self.get_discovery().await?;
-        let opts = IdTokenVerifyOptions::new(&discovery.issuer, &self.config.client_id);
+        let mut opts = IdTokenVerifyOptions::new(&self.config.issuer, &self.config.client_id);
+        opts.nonce = Some(nonce.clone());
         let claims = verify_id_token(id_token, &opts, &cache).await?;
 
         let user = User::from(&claims);
@@ -575,7 +609,7 @@ impl XidClient {
         Ok(Session {
             user,
             organization,
-            access_token: Some(tokens.access_token),
+            access_token: Some(tokens.access_token.clone()),
             access_token_expires_at: tokens.access_token_expires_at,
         })
     }
@@ -662,7 +696,7 @@ fn open_browser(url: &str) -> Result<()> {
 mod tests {
     use super::*;
     use crate::storage::InMemoryStorage;
-    use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
+    use crate::test_key::PqTestKey;
     use mockito::Server;
     use serde_json::json;
     use std::sync::Arc;
@@ -678,18 +712,17 @@ mod tests {
         }
     }
 
-    fn sample_id_token(issuer: &str, encoding_key: &EncodingKey, client_id: &str) -> String {
-        let claims = json!({
+    fn sample_id_token(issuer: &str, key: &PqTestKey, client_id: &str, nonce: &str) -> String {
+        key.sign(&json!({
             "sub": "user_123",
             "iss": issuer,
             "aud": client_id,
             "exp": 9_999_999_999_i64,
             "iat": 1_700_000_000_i64,
+            "tenant_id": "test-tenant",
+            "nonce": nonce,
             "email": "user@example.com"
-        });
-        let mut header = Header::new(Algorithm::ES256);
-        header.kid = Some("test-kid".into());
-        encode(&header, &claims, encoding_key).unwrap()
+        }))
     }
 
     #[test]
@@ -704,6 +737,7 @@ mod tests {
                     "https://attacker.example/callback".into(),
                 ),
                 ("prompt".into(), "login".into()),
+                ("nonce".into(), "untrusted".into()),
             ],
         };
 
@@ -712,6 +746,7 @@ mod tests {
             "https://xid.dev/authorize",
             &pkce,
             "state",
+            "bound-nonce",
             Some(&options),
         )
         .unwrap();
@@ -727,6 +762,14 @@ mod tests {
         assert_eq!(
             pairs
                 .iter()
+                .filter(|(key, _)| key == "nonce")
+                .map(|(_, value)| value.as_ref())
+                .collect::<Vec<_>>(),
+            ["bound-nonce"]
+        );
+        assert_eq!(
+            pairs
+                .iter()
                 .filter(|(key, _)| key == "redirect_uri")
                 .map(|(_, value)| value.as_ref())
                 .collect::<Vec<_>>(),
@@ -738,10 +781,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn handle_redirect_exchanges_code_with_pending_auth() {
+    async fn handle_redirect_verifies_nonce_before_saving() {
+        check_redirect_nonce(true).await;
+        check_redirect_nonce(false).await;
+    }
+
+    async fn check_redirect_nonce(correct_nonce: bool) {
         let mut server = Server::new_async().await;
         let issuer = server.url();
-        let key = crate::test_key::generate_es256_test_key();
+        let key = PqTestKey::generate();
+        let pending = PendingAuthState::new("state-xyz", "verifier-abc");
 
         let discovery = json!({
             "issuer": issuer,
@@ -750,7 +799,12 @@ mod tests {
             "jwks_uri": format!("{issuer}/jwks")
         });
         let jwk = json!({ "keys": [key.jwk] });
-        let id_token = sample_id_token(&issuer, &key.encoding_key, "client_test");
+        let nonce = if correct_nonce {
+            &pending.nonce
+        } else {
+            "wrong-nonce"
+        };
+        let id_token = sample_id_token(&issuer, &key, "client_test", nonce);
         let token_body = json!({
             "access_token": "access-token-value",
             "token_type": "Bearer",
@@ -783,19 +837,32 @@ mod tests {
 
         let config = test_config(&issuer, "com.example.app://callback");
         let storage: TokenStorage = Arc::new(InMemoryStorage::new());
-        storage
-            .save_pending_auth(&PendingAuthState::new("state-xyz", "verifier-abc"))
-            .await
-            .unwrap();
+        storage.save_pending_auth(&pending).await.unwrap();
 
         let client = XidClient::configure_with_storage(config, Arc::clone(&storage)).unwrap();
-        let session = client
+        let result = client
             .handle_redirect("com.example.app://callback?code=auth-code&state=state-xyz")
-            .await
-            .unwrap();
-
-        assert_eq!(session.user.sub, "user_123");
-        assert_eq!(session.access_token.as_deref(), Some("access-token-value"));
+            .await;
+        if correct_nonce {
+            let session = result.unwrap();
+            assert_eq!(session.user.sub, "user_123");
+            assert_eq!(session.access_token.as_deref(), Some("access-token-value"));
+            assert_eq!(client.get_session().await.unwrap().user.sub, "user_123");
+            assert_eq!(
+                client.get_access_token(None).await.unwrap(),
+                "access-token-value"
+            );
+            let mut persisted = storage.load().await.unwrap().unwrap();
+            persisted.nonce = Some("wrong-nonce".into());
+            storage.save(&persisted).await.unwrap();
+            assert!(matches!(
+                client.get_access_token(None).await,
+                Err(XidError::JwtError(_))
+            ));
+        } else {
+            assert!(matches!(result, Err(XidError::JwtError(_))));
+            assert!(storage.load().await.unwrap().is_none());
+        }
         assert!(storage.load_pending_auth().await.unwrap().is_none());
     }
 

@@ -27,9 +27,26 @@ export const XID_SESSION_ACCESS_TOKEN_KEY = 'xid:access_token'
 export const XID_SESSION_REFRESH_TOKEN_KEY = 'xid:refresh_token'
 export const XID_SESSION_RETURN_TO_KEY = 'xid:return_to'
 
+export type XidSessionData = Record<string, string>
+
+// Remix SessionIdStorageStrategy without the cookie. The application persists session records
+// server-side; see the README for the ID, TTL, revocation and token-handling requirements.
+export type XidSessionIdStorageStrategy = {
+  // Returns a new unpredictable ID from a CSPRNG (at least 128 bits); never reuses an ID.
+  createData: (data: XidSessionData, expires?: Date) => Promise<string>
+  // Returns null for a missing, expired or revoked record.
+  readData: (id: string) => Promise<XidSessionData | null>
+  // Updates an existing live record only; throws instead of recreating a missing one.
+  updateData: (id: string, data: XidSessionData, expires?: Date) => Promise<void>
+  // Durably deletes the record so the ID can never be read again.
+  deleteData: (id: string) => Promise<void>
+}
+
 export type XidSessionStorageOptions = {
   // cookie 签名 secret，防篡改；禁止进客户端 bundle。
   secret: string | readonly string[]
+  // Required server-side persistence; there is no in-memory or cookie fallback.
+  strategy: XidSessionIdStorageStrategy
   cookieName?: string
   maxAge?: number
   // 默认 true；本地 HTTP 开发可传 false。
@@ -51,7 +68,7 @@ export type XidSession = {
   set: (key: string, value: string) => void
   unset: (key: string) => void
   has: (key: string) => boolean
-  data: Record<string, string>
+  data: XidSessionData
 }
 
 export type XidServerClientOptions = {

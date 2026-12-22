@@ -31,19 +31,19 @@ vi.mock('@xid-kit/protocol', async (importOriginal) => {
   return {
     ...actual,
     buildAccessTokenClaims: vi.fn().mockReturnValue({ sub: 'user-1', sid: 'session-1' }),
-    signAccessTokenClaims: vi.fn().mockResolvedValue('signed.session.jwt'),
   }
 })
+
+vi.mock('@xid-kit/crypto', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@xid-kit/crypto')>()),
+  signMlDsaJwt: vi.fn().mockResolvedValue('signed.session.jwt'),
+}))
 
 vi.mock('../../oidc/shared', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../oidc/shared')>()
   return {
     ...actual,
-    loadActiveSigner: vi.fn().mockResolvedValue({
-      kid: 'k1',
-      alg: 'ES256',
-      privateKey: {},
-    }),
+    loadPqSigner: vi.fn().mockResolvedValue({ kid: 'pq_1', privateKey: {} }),
   }
 })
 

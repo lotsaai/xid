@@ -9,14 +9,7 @@ export type { PkceMethod } from './pkce'
 export { computeS256Challenge, generateCodeVerifier, verifyPkce, enforcePkceBinding } from './pkce'
 
 export type { AuthSubject, AuthContext, AccessTokenOptions } from './tokens'
-export {
-  buildIdTokenClaims,
-  buildAccessTokenClaims,
-  signClaims,
-  signAccessTokenClaims,
-  leftHalfHash,
-  DEFAULT_ACCESS_TTL_SEC,
-} from './tokens'
+export { buildIdTokenClaims, buildAccessTokenClaims, DEFAULT_ACCESS_TTL_SEC } from './tokens'
 
 export type { RefreshTokenRecord, IssuedRefreshToken, RefreshDecision } from './refresh'
 export {
@@ -50,6 +43,8 @@ export type {
 export {
   evaluateAuthorize,
   generateAuthorizationCode,
+  requiresAuthorizationEndpointHash,
+  ML_DSA_HASHLESS_RESPONSE_TYPE,
   validateAuthorizationCode,
   AUTH_CODE_PREFIX,
   DEFAULT_CODE_TTL_SEC,
@@ -73,5 +68,10 @@ export { STANDARD_OIDC_SCOPES, parseScopeSet, hasScope } from './scopes'
 export type { NormalizedPublicJwk, NormalizedPublicJwks, PublicJwksError } from './client-jwks'
 export { normalizePublicJwks } from './client-jwks'
 
-export type { SetDelivery, SetEventInput } from './set'
-export { signSet, CAEP_SESSION_REVOKED, RISC_ACCOUNT_CREDENTIAL_CHANGE } from './set'
+export type { SetDelivery, SetEventInput, SetSigner } from './set'
+export {
+  signSet,
+  DEFAULT_SET_TTL_SEC,
+  CAEP_SESSION_REVOKED,
+  RISC_ACCOUNT_CREDENTIAL_CHANGE,
+} from './set'

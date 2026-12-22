@@ -13,8 +13,8 @@
 
 本 SDK 覆盖**服务端职责**:
 
-- **JWT 验证**:从 issuer 的 `/jwks` 拉取公钥(带本地缓存,默认 TTL 1h),验证 access token 签名(ES256 主,RS256 兼容)与 `iss`/`aud`/`exp`/`iat`/`nbf` claims。
-- **请求认证**:默认只读取 `Authorization: Bearer`;仅在显式配置 `CookieName` 时读取应用自己持有的 JWT cookie。
+- **JWT verification:** accepts only ML-DSA-65 access tokens with public AKP keys from the trusted HTTPS issuer's `/jwks`. An exact issuer, resource audience, tenant claim and valid lifetime are required.
+- **请求认证**:默认只读取 `Authorization: Bearer`;仅在显式配置 `CookieName` 时读取应用自己持有的 JWT cookie (non-browser callers only).
 - **Core session exchange**:将完整 `Cookie` header 只转发到 exact same-origin
   `POST /v1/sessions/token`,换取 short-lived JWT。不会扫描或本地验证
   `__Host-xid.rt.*` opaque Core browser session cookie。
@@ -48,7 +48,7 @@ import "github.com/StringKe/xid/sdk/go/xid"
 
 client, err := xid.NewClient(xid.ClientOptions{
     Issuer:        "https://xid.dev",   // 或自托管域名
-    Audience:      "my-client-id",      // 留空则跳过 aud 验证
+    Audience:      "https://api.example", // Required for token verification.
     WebhookSecret: "whs_...",           // XID 控制台配置的签名密钥
 })
 if err != nil {
@@ -83,14 +83,11 @@ if err != nil {
 fmt.Println(claims.Subject, claims.OrgID)
 ```
 
-### 显式使用应用自有 JWT cookie
+### Non-browser JWT cookie compatibility
 
-```go
-client, err := xid.NewClient(xid.ClientOptions{
-    Issuer:     "https://xid.dev",
-    CookieName: "__Host-myapp.xid-jwt",
-})
-```
+Browsers send the JWT as `Authorization: Bearer` or use the same-origin Core exchange. The cookie
+option is compatibility input for non-browser callers that set the `Cookie` header themselves: an
+ML-DSA-65 signature alone exceeds 4,096 bytes, so a browser cannot hold the JWT in a cookie.
 
 不配置 `CookieName` 时 cookie fallback 关闭。Core 的 `__Host-xid.rt.*` cookie 是 opaque
 session handle,不能作为 JWT 验证。
@@ -131,18 +128,19 @@ func webhookHandler(w http.ResponseWriter, r *http.Request) {
 
 ### `NewClient(opts ClientOptions) (*Client, error)`
 
-构造 SDK 客户端。`Issuer` 必填,其余可选。
+构造 SDK 客户端。`Issuer` 必填。Token verification also requires `Audience`; other fields are optional.
 
 `ClientOptions` 字段:
 
 | 字段            | 类型            | 默认               | 说明                                |
 | --------------- | --------------- | ------------------ | ----------------------------------- |
 | `Issuer`        | `string`        | 必填               | XID issuer URL,如 `https://xid.dev` |
-| `Audience`      | `string`        | 空(跳过验证)       | 期望的 JWT `aud` claim              |
+| `Audience`      | `string`        | None              | Resource audience; required for verification. |
+| `TenantID`      | `string`        | None              | Optional exact tenant binding. |
 | `WebhookSecret` | `string`        | 空                 | Webhook HMAC 签名密钥               |
 | `JWKSCacheTTL`  | `time.Duration` | 1h                 | JWKS 本地缓存有效期                 |
 | `HTTPClient`    | `*http.Client`  | 10s 超时默认客户端 | 拉取 JWKS 用的 HTTP 客户端          |
-| `CookieName`    | `string`        | 空                 | 应用自有 JWT cookie;空值禁用 fallback |
+| `CookieName`    | `string`        | 空                 | 应用自有 JWT cookie;空值禁用 fallback; non-browser compatibility only |
 
 ### `(*Client).VerifyAccessToken(ctx, tokenStr) (*Claims, error)`
 
@@ -151,7 +149,7 @@ func webhookHandler(w http.ResponseWriter, r *http.Request) {
 ### `(*Client).AuthenticateRequest(ctx, r) AuthState`
 
 默认从 Bearer header 提取并验证 token。只有显式配置 `CookieName` 时才读取该应用自有 JWT
-cookie。始终返回 `AuthState`,不 panic。
+cookie (non-browser callers only)。始终返回 `AuthState`,不 panic。
 
 `AuthState` 字段:
 
@@ -207,7 +205,7 @@ sdk/go/
   xid/
     doc.go            包文档
     client.go         Client 结构体 + JWKS 缓存 + HTTP 拉取
-    keys.go           JWK 解析(EC P-256 + RSA)
+    keys.go           Public ML-DSA-65 AKP JWK parsing
     verify.go         JWT 验证 + 请求认证 + HTTP 中间件
     session_exchange.go Core session -> JWT exchange
     webhook.go        Webhook HMAC-SHA256 验证
@@ -218,7 +216,7 @@ sdk/go/
 
 ## 已实现的增强能力
 
-- **EC 曲线** -- JWK 解析 P-256/P-384/P-521;JWT 验证白名单含 ES256/ES384/ES512
+- Classical, unsigned, ID and sender-constrained tokens are rejected by the access-token verifier.
 
 ---
 

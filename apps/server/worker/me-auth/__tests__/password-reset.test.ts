@@ -52,8 +52,7 @@ vi.mock('../../auth/password', () => ({
 }))
 
 vi.mock('../../oidc/shared', () => ({
-  buildVerifyKeySet: vi.fn().mockResolvedValue({ keys: [] }),
-  loadActiveSigner: vi.fn().mockResolvedValue({ kid: 'k1', alg: 'ES256', privateKey: {} }),
+  loadPqSigner: vi.fn().mockResolvedValue({ kid: 'pq_k1', privateKey: {} }),
 }))
 
 import {
@@ -69,7 +68,7 @@ import {
   validatePasswordLength,
   verifyResetToken,
 } from '../../auth/password'
-import { buildVerifyKeySet, loadActiveSigner } from '../../oidc/shared'
+import { loadPqSigner } from '../../oidc/shared'
 import { registerSessionAuthRoutes } from '../index'
 import { execCtx, makeApp, makeEnv, makeTenant } from './helpers'
 
@@ -215,13 +214,13 @@ describe('POST /auth/forgot-password', () => {
     const env = issuingEnv({ emailSend, auditSend }, inserts)
     const res = await post(app, env, '/auth/forgot-password', { email: 'user@example.com' })
     expect(res.status).toBe(200)
-    expect(loadActiveSigner).toHaveBeenCalledWith(
+    expect(loadPqSigner).toHaveBeenCalledWith(
       expect.objectContaining({ tenantId: 'tenant-1' }),
       expect.any(String),
     )
     expect(createResetToken).toHaveBeenCalledWith(
       'user-1',
-      expect.objectContaining({ kid: 'k1' }),
+      expect.objectContaining({ kid: 'pq_k1' }),
       expect.objectContaining({
         issuer: 'https://tenant-1.xid.dev',
         tenantId: 'tenant-1',
@@ -235,7 +234,7 @@ describe('POST /auth/forgot-password', () => {
         payload: expect.objectContaining({
           purpose: 'password_reset',
           issuer: 'https://tenant-1.xid.dev',
-          kid: 'k1',
+          kid: 'pq_k1',
         }),
       }),
     )
@@ -289,7 +288,7 @@ describe('POST /auth/forgot-password', () => {
     expect(res.status).toBe(200)
     expect(createResetToken).toHaveBeenCalledWith(
       'user-1',
-      expect.objectContaining({ kid: 'k1' }),
+      expect.objectContaining({ kid: 'pq_k1' }),
       expect.objectContaining({ issuer: 'https://xid.dev', tenantId: 'default' }),
     )
     expect(emailSend).toHaveBeenCalledWith(
@@ -341,7 +340,7 @@ describe('POST /auth/forgot-password', () => {
     })
     expect(createResetToken).toHaveBeenCalledWith(
       'admin-user',
-      expect.objectContaining({ kid: 'k1' }),
+      expect.objectContaining({ kid: 'pq_k1' }),
       expect.objectContaining({ issuer: 'https://xid.dev', tenantId: 'default' }),
     )
     expect(auditSend).toHaveBeenCalledWith(
@@ -351,7 +350,7 @@ describe('POST /auth/forgot-password', () => {
         payload: expect.objectContaining({
           purpose: 'password_reset',
           issuer: 'https://xid.dev',
-          kid: 'k1',
+          kid: 'pq_k1',
         }),
       }),
     )
@@ -408,7 +407,7 @@ describe('POST /auth/forgot-password', () => {
     expect(resolveInstanceLogin).not.toHaveBeenCalled()
     expect(createResetToken).toHaveBeenCalledWith(
       'selected-user',
-      expect.objectContaining({ kid: 'k1' }),
+      expect.objectContaining({ kid: 'pq_k1' }),
       expect.objectContaining({ issuer: 'https://xid.dev', tenantId: 'org-selected' }),
     )
     expect(auditSend).toHaveBeenCalledWith(
@@ -418,7 +417,7 @@ describe('POST /auth/forgot-password', () => {
         payload: expect.objectContaining({
           purpose: 'password_reset',
           issuer: 'https://xid.dev',
-          kid: 'k1',
+          kid: 'pq_k1',
         }),
       }),
     )
@@ -620,6 +619,100 @@ describe('POST /auth/forgot-password', () => {
     )
   })
 
+  it.each([
+    ['has no usable signer', () => vi.mocked(loadPqSigner).mockResolvedValueOnce(null)],
+    [
+      'fails to sign',
+      () => vi.mocked(createResetToken).mockRejectedValueOnce(new Error('sign_failed')),
+    ],
+  ])(
+    'one organization that %s keeps the 200 and the other organization still receives its link',
+    async (_label, failFirstSigner) => {
+      const emailSend = vi.fn()
+      const auditSend = vi.fn()
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+      const tenantA = { ...makeTenant('tenant-a', 'https://xid.dev'), issuer: 'https://xid.dev' }
+      const tenantB = { ...makeTenant('tenant-b', 'https://xid.dev'), issuer: 'https://xid.dev' }
+      vi.mocked(resolveInstanceLogin).mockResolvedValue({
+        ok: true,
+        value: {
+          status: 'ambiguous',
+          matchedBy: 'email',
+          matches: [
+            { tenantId: 'tenant-a', slug: 'a', name: 'A', issuer: 'https://xid.dev' },
+            { tenantId: 'tenant-b', slug: 'b', name: 'B', issuer: 'https://xid.dev' },
+          ],
+        },
+      } as never)
+      vi.mocked(resolveTenantContextById).mockImplementation(
+        async (_req, _env, id) =>
+          ({
+            ok: true,
+            value: { status: 'resolved', tenant: id === 'tenant-a' ? tenantA : tenantB },
+          }) as never,
+      )
+      vi.mocked(createTenantDb).mockImplementation(
+        (_d1, tenant) =>
+          ({
+            userEmails: {
+              findOne: vi.fn().mockResolvedValue({
+                id: `email-of-${tenant.tenantId}`,
+                userId: `user-of-${tenant.tenantId}`,
+              }),
+            },
+            passwordResetTokens: { hardDelete: vi.fn().mockResolvedValue(undefined) },
+          }) as unknown as ReturnType<typeof createTenantDb>,
+      )
+      const app = makeApp(registerSessionAuthRoutes, {
+        tenant: {
+          ...makeTenant('root', 'https://xid.dev'),
+          resolution: { kind: 'instance_entry', unresolvedRoot: true },
+        } as never,
+      })
+      const inserts: unknown[][] = []
+      failFirstSigner()
+
+      const res = await post(
+        app,
+        issuingEnv({ emailSend, auditSend }, inserts),
+        'https://xid.dev/auth/forgot-password',
+        { email: 'multi@example.com' },
+      )
+
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({ ok: true })
+      expect(inserts).toHaveLength(1)
+      expect(inserts[0]?.[1]).toBe('tenant-b')
+      expect(auditSend).toHaveBeenCalledOnce()
+      expect(emailSend).toHaveBeenCalledOnce()
+      expect(emailSend).toHaveBeenCalledWith(
+        expect.objectContaining({ payload: expect.objectContaining({ tenantId: 'tenant-b' }) }),
+      )
+      expect(logged).toHaveBeenCalledOnce()
+      expect(logged.mock.calls[0]?.[0]).toMatchObject({
+        event: 'password_reset.signer_unavailable',
+      })
+      expect(JSON.stringify(logged.mock.calls)).not.toMatch(/multi@example\.com|user-of-|email-of-/)
+      logged.mockRestore()
+    },
+  )
+
+  it('a queue failure after signing is not hidden behind the opaque 200', async () => {
+    vi.mocked(createTenantDb).mockReturnValue({
+      userEmails: { findOne: vi.fn().mockResolvedValue({ id: 'email-1', userId: 'user-1' }) },
+      passwordResetTokens: { hardDelete: vi.fn().mockResolvedValue(undefined) },
+    } as unknown as ReturnType<typeof createTenantDb>)
+    const emailSend = vi.fn().mockRejectedValue(new Error('queue_unavailable'))
+    const app = makeApp(registerSessionAuthRoutes)
+
+    const res = await post(app, issuingEnv({ emailSend }), '/auth/forgot-password', {
+      email: 'user@example.com',
+    })
+
+    expect(res.status).toBe(500)
+    expect(createResetToken).toHaveBeenCalledOnce()
+  })
+
   it('a genuine failure during issuance is not hidden behind the opaque 200', async () => {
     vi.mocked(createTenantDb).mockReturnValue({
       userEmails: {
@@ -776,7 +869,10 @@ describe('POST /auth/reset-password', () => {
       password: 'NewStrongPass1',
     })
     expect(((await res.json()) as { code: string }).code).toBe('token_expired')
-    expect(buildVerifyKeySet).toHaveBeenCalled()
+    expect(verifyResetToken).toHaveBeenCalledWith(
+      'expired.token',
+      expect.objectContaining({ tenantId: 'tenant-1' }),
+    )
   })
 
   it('token 无效(签名错误) -> token_invalid', async () => {

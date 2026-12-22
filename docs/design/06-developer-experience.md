@@ -422,8 +422,9 @@ Deno. Built on standard V8 web APIs.
 
 Token and session verification:
 
-- `authenticateRequest(request, options)`: checks `Authorization: Bearer`, or an application-owned
-  short-lived JWT cookie only when `jwtCookieName` is explicit, then verifies signature, exp, and azp
+- `authenticateRequest(request, options)`: checks `Authorization: Bearer`, then verifies signature,
+  exp, and azp. The deprecated `jwtCookieName` option still reads one application-owned JWT from a
+  `Cookie` header for non-browser callers only; it is not a supported browser transport
 - `sessionTokenExchange`: for same-origin framework deployments, forwards the incoming Cookie header
   only to an exact same-origin Core `POST /v1/sessions/token` endpoint and verifies the returned JWT;
   it never validates `__Host-xid.rt.*` locally
@@ -434,7 +435,11 @@ This request-authentication contract is shared by `@xid-kit/backend` and the nat
 `sdk/{go,rust,python,ruby,php,java,dotnet}`:
 
 1. `Authorization: Bearer` is the only default credential source. Cookie fallback is disabled until
-   the application explicitly supplies the name of its own short-lived JWT cookie.
+   the application explicitly supplies the name of its own JWT cookie. That read-only option is
+   deprecated and kept only for non-browser callers that set a `Cookie` header themselves: an
+   ML-DSA-65 signature alone is 4,412 base64url characters, more than the 4,096 bytes browsers
+   commonly allow per cookie before any name or attributes are counted (browsers count those bytes
+   differently). SDKs do not recommend, write, chunk, or shorten JWT cookies.
 2. `__Host-xid.rt.*` values are Core-owned opaque refresh credentials. An SDK never scans that
    prefix, parses one as a JWT, or silently treats a legacy `__session` cookie as an access token.
 3. Core browser-session exchange is a separate, explicit operation. The caller supplies the
@@ -449,10 +454,15 @@ This request-authentication contract is shared by `@xid-kit/backend` and the nat
    not the adapter, still enforces origin, endpoint, redirect, status, and response-shape checks.
 
 Networkless mode: pass `jwtKey` (the JWKS public key) and no API request is needed, which suits edge
-cold starts. This applies to Bearer or application JWT handoffs. A Core browser session requires the
-one same-origin cookie-to-JWT exchange first. If Core and the application do not share an origin, the
-application must establish an explicit Bearer/JWT handoff; it MUST NOT copy or forward Core opaque
-refresh cookies across origins.
+cold starts. This applies to Bearer tokens. A Core browser session requires the one same-origin
+cookie-to-JWT exchange first.
+
+Supported browser transports are: same-origin Core `sessionTokenExchange`, `Authorization: Bearer`
+from the browser SDK's `getToken()`, or an application server-side session whose browser cookie
+holds only a small opaque session ID (for example, Remix `createXidSessionStorage` with a
+`strategy`). If Core and the application do not share an origin, the application uses Bearer for
+requests that can send it and a server-side session with a small opaque ID for document navigation.
+It MUST NOT copy or forward Core opaque refresh cookies across origins.
 
 ## 7. Management API (REST)
 

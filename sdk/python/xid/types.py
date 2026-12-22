@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable
-from typing import Any, Protocol
+from typing import Protocol
 
 # jti_store: 返回 True 表示首次使用(接受),False 表示已处理过(重放拒绝)
 JtiStore = Callable[[str, int], Awaitable[bool]]
@@ -19,7 +19,12 @@ class JwksExternalCache(Protocol):
     """多 worker 场景下的 JWKS 外部缓存协议(Redis / Memcached 等)。"""
 
     async def get(self, key: str) -> str | bytes | None:
-        """读取缓存的 JWKS JSON 字符串;未命中返回 None。"""
+        """
+        读取缓存的 JWKS JSON 字符串;未命中返回 None。
+
+        Must return None once the TTL given to ``set`` has expired: a hit is trusted for one
+        lookup and is not copied into the in-memory cache.
+        """
 
     async def set(self, key: str, value: str | bytes, ttl: int) -> None:
         """写入 JWKS JSON,TTL 与 JwksCache.ttl 对齐(秒)。"""

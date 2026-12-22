@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { createMemoryKeychainAdapter } from '../keychain'
 import { createXidTauriClient } from '../client'
 import { TauriTokenError } from '../token-exchange'
+import { mintClassicalToken } from '../../../core/src/__tests__/xid-jwt-fixture'
+import { CLAIMS, makeTokenFetcher, TOKEN } from './session-fixture'
 
 const BASE_OPTIONS = {
   issuer: 'https://xid.dev',
@@ -10,23 +12,6 @@ const BASE_OPTIONS = {
   redirectUri: 'myapp://auth/callback',
   keychain: createMemoryKeychainAdapter(),
   now: () => 1_000_000,
-}
-
-function makeTokenFetcher(
-  accessToken = 'at.jwt',
-  unexpectedRefreshToken: string | null = null,
-  expiresIn = 3600,
-) {
-  return async (_input: RequestInfo | URL, _init?: RequestInit): Promise<Response> =>
-    new Response(
-      JSON.stringify({
-        access_token: accessToken,
-        token_type: 'Bearer',
-        expires_in: expiresIn,
-        ...(unexpectedRefreshToken ? { refresh_token: unexpectedRefreshToken } : {}),
-      }),
-      { status: 200 },
-    )
 }
 
 function makeCallbackUrl(code: string, state: string): string {
@@ -106,21 +91,39 @@ describe('createXidTauriClient.handleRedirect', () => {
     const client = createXidTauriClient({
       ...BASE_OPTIONS,
       keychain,
-      fetcher: makeTokenFetcher('at.success'),
+      fetcher: makeTokenFetcher(),
     })
 
     const state = await signInAndGetState(client)
     await client.handleRedirect(makeCallbackUrl('auth-code-1', state))
 
-    expect(await client.getAccessToken()).toBe('at.success')
+    expect(await client.getAccessToken()).toBe(TOKEN)
   })
+
+  it.each(['ES256', 'ES384'] as const)(
+    'rejects a genuine %s access token before writing a session',
+    async (alg) => {
+      const keychain = createMemoryKeychainAdapter()
+      const { token } = await mintClassicalToken(alg, CLAIMS, 'at+jwt')
+      const client = createXidTauriClient({
+        ...BASE_OPTIONS,
+        keychain,
+        fetcher: makeTokenFetcher(token),
+      })
+      const state = await signInAndGetState(client)
+      await expect(
+        client.handleRedirect(makeCallbackUrl('auth-code-1', state)),
+      ).rejects.toMatchObject({ code: 'invalid_token' })
+      expect(await keychain.getItem('xid.access_token')).toBeNull()
+    },
+  )
 
   it('discards an unexpected refresh token from the code exchange response', async () => {
     const keychain = createMemoryKeychainAdapter()
     const client = createXidTauriClient({
       ...BASE_OPTIONS,
       keychain,
-      fetcher: makeTokenFetcher('at.success', 'rt.unexpected'),
+      fetcher: makeTokenFetcher(TOKEN, 'rt.unexpected'),
     })
 
     const state = await signInAndGetState(client)
@@ -133,7 +136,7 @@ describe('createXidTauriClient.handleRedirect', () => {
     const client = createXidTauriClient({
       ...BASE_OPTIONS,
       keychain: createMemoryKeychainAdapter(),
-      fetcher: makeTokenFetcher('at.expired', null, 0),
+      fetcher: makeTokenFetcher(TOKEN, null, 0),
     })
 
     const state = await signInAndGetState(client)

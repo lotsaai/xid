@@ -1,4 +1,4 @@
-<!-- xid-translation source=docs/design/06-developer-experience.md source-commit=working-tree source-blob=f2b7a85ef2464f04bbd0931a733367ef3fd2346b -->
+<!-- xid-translation source=docs/design/06-developer-experience.md source-commit=working-tree source-blob=37ed4ab55754b28a4757870f4e3c85773433c269 -->
 
 > Translation of `docs/design/06-developer-experience.md` at commit `5d55b0c`. The English version is authoritative.
 > 本文是 [`docs/design/06-developer-experience.md`](../../design/06-developer-experience.md) 的中文翻译,英文版为准。两版不一致时以英文版为准。
@@ -351,8 +351,9 @@ control,但不得 iframe Hosted UI,也不得声称支持 `hash` / `path` embedde
 
 token/session 验证:
 
-- `authenticateRequest(request, options)`:检查 `Authorization: Bearer`,或者只在显式配置
-  `jwtCookieName` 时读取应用自己持有的 short-lived JWT cookie,再验证 JWT 签名/exp/azp
+- `authenticateRequest(request, options)`:检查 `Authorization: Bearer`,再验证 JWT 签名/exp/azp。
+  已废弃的 `jwtCookieName` 仍从 `Cookie` header 读取应用自己持有的 JWT,但只用于非浏览器调用方,
+  不是受支持的浏览器 transport
 - `sessionTokenExchange`:同源 framework 部署把请求 Cookie header 只转发给 exact
   same-origin Core `POST /v1/sessions/token`,并只验证返回的 JWT;绝不在本地验证
   `__Host-xid.rt.*`
@@ -363,7 +364,9 @@ token/session 验证:
 `sdk/{go,rust,python,ruby,php,java,dotnet}` 的 native server SDK:
 
 1. `Authorization: Bearer` 是唯一默认 credential source。只有应用显式提供自己持有的
-   short-lived JWT cookie 名称时,才启用 cookie fallback。
+   JWT cookie 名称时,才启用 cookie fallback。该只读选项已废弃,只保留给自行设置 `Cookie` header
+   的非浏览器调用方:单个 ML-DSA-65 签名就有 4,412 个 base64url 字符,不计 cookie 名称和属性
+   就已超过浏览器通常允许的每个 cookie 4,096 字节(各浏览器对这些字节的计法不同)。SDK 不推荐、不写入、不分块、也不缩短 JWT cookie。
 2. `__Host-xid.rt.*` 是 Core 拥有的 opaque refresh credential。SDK 不得扫描此前缀、把值解析
    为 JWT,也不得静默把 legacy `__session` cookie 当 access token。
 3. Core browser session exchange 是独立且显式的操作。调用方提供 absolute incoming request
@@ -375,9 +378,14 @@ token/session 验证:
 5. 不持有 HTTP client 的 runtime 可以接收显式 transport adapter,但 origin、endpoint、
    redirect、status 和 response shape 仍必须由 SDK 校验,不能下放给 adapter。
 
-networkless 模式:传 jwtKey(JWKS 公钥)无需请求 API,适合 Edge 冷启动。它适用于 Bearer 或应用
-JWT handoff。Core 浏览器 session 必须先完成一次同源 cookie-to-JWT exchange。如果 Core 与应用
-不同源,应用必须建立显式 Bearer/JWT handoff,不得跨域复制或转发 Core opaque refresh cookie。
+networkless 模式:传 jwtKey(JWKS 公钥)无需请求 API,适合 Edge 冷启动。它适用于 Bearer token。
+Core 浏览器 session 必须先完成一次同源 cookie-to-JWT exchange。
+
+受支持的浏览器 transport 是:同源 Core `sessionTokenExchange`、浏览器 SDK `getToken()` 提供的
+`Authorization: Bearer`,或应用 server-side session(浏览器 cookie 只保存小的 opaque session ID,
+例如带 `strategy` 的 Remix `createXidSessionStorage`)。如果 Core 与应用不同源,能发送 Bearer 的
+请求使用 Bearer,document navigation 使用带小 opaque ID 的 server-side session。不得跨域复制或
+转发 Core opaque refresh cookie。
 
 ## 7. Management API(REST)
 

@@ -49,15 +49,17 @@ for (const mirror of listMirrors(MIRROR_ROOT)) {
 
   const actual = gitBlobSha(readFileSync(source))
   if (actual === recorded) {
-    console.log(`SKIP ${mirror} (${source} 未变更)`)
+    process.stdout.write(`SKIP ${mirror} (${source} 未变更)\n`)
     continue
   }
 
   const rebuilt = `<!-- xid-translation source=${source} source-commit=${commit} source-blob=${actual} -->`
   writeFileSync(mirror, rebuilt + (newlineAt === -1 ? '' : text.slice(newlineAt)))
-  console.log(`UPDATED ${mirror}: ${recorded.slice(0, 8)} -> ${actual.slice(0, 8)} (${source})`)
+  process.stdout.write(
+    `UPDATED ${mirror}: ${recorded.slice(0, 8)} -> ${actual.slice(0, 8)} (${source})\n`,
+  )
   updated += 1
 }
 
-console.log(`\n刷新完成: ${updated} 个已更新, ${failed} 个失败`)
+process.stdout.write(`\n刷新完成: ${updated} 个已更新, ${failed} 个失败\n`)
 process.exit(failed > 0 ? 1 : 0)

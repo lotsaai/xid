@@ -1348,8 +1348,8 @@ msgid "<0>Claims</0> embeds <1>jwt.RegisteredClaims</1> and adds <2>ClientID</2>
 msgstr "<0>Claims</0> は <1>jwt.RegisteredClaims</1> を埋め込み、<2>ClientID</2>、<3>Scope</3>、<4>AMR</4>、<5>ACR</5>、<6>OrgID</6>、<7>OrgSlug</7> を追加します。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "<0>createXidServerMiddleware</0> returns an H3 handler that verifies a Bearer or explicit application JWT and writes <1>event.context.xidAuth</1>. Configure same-origin Core sessions through <2>sessionTokenExchange</2>; H3 v1 relative URLs also require a trusted <3>requestOrigin</3>. Place the file in <4>server/middleware/</4> for global Nitro registration."
-msgstr "<0>createXidServerMiddleware</0> は Bearer または明示的なアプリケーション JWT を検証し、<1>event.context.xidAuth</1> に書き込む H3 ハンドラーを返します。同一オリジンの Core セッションは <2>sessionTokenExchange</2> で設定し、H3 v1 の相対 URL では信頼済みの <3>requestOrigin</3> も必要です。Nitro がグローバルミドルウェアとして登録するよう <4>server/middleware/</4> に配置してください。"
+msgid "<0>createXidServerMiddleware</0> returns an H3 handler that verifies a Bearer JWT and writes <1>event.context.xidAuth</1>. Configure same-origin Core sessions through <2>sessionTokenExchange</2>; H3 v1 relative URLs also require a trusted <3>requestOrigin</3>. Place the file in <4>server/middleware/</4> for global Nitro registration."
+msgstr "<0>createXidServerMiddleware</0> は Bearer JWT を検証し、<1>event.context.xidAuth</1> に書き込む H3 ハンドラーを返します。同一オリジンの Core セッションは <2>sessionTokenExchange</2> で設定し、H3 v1 の相対 URL では信頼済みの <3>requestOrigin</3> も必要です。Nitro がグローバルミドルウェアとして登録するよう <4>server/middleware/</4> に配置してください。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "<0>event.context.xidAuth</0> is server-side only and is never sent to the browser."
@@ -1364,8 +1364,8 @@ msgid "<0>GET /auth/config</0> returns the public Hosted Auth configuration for 
 msgstr "<0>GET /auth/config</0> は組織の公開 Hosted Auth 設定を返します。プロバイダーのシークレットと無効なプロバイダーはブラウザーに返されません。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "<0>getAuth</0> verifies a Bearer token, explicit application JWT cookie, optional same-origin Core exchange, or the configured Remix session JWT, then returns an <1>AuthResult</1>. <2>requireAuth</2> throws a 302 redirect to <3>redirectPath</3> when unauthenticated."
-msgstr "<0>getAuth</0> は Bearer トークン、明示的なアプリケーション JWT Cookie、任意の同一オリジン Core exchange、または設定済み Remix セッション JWT を検証し、<1>AuthResult</1> を返します。<2>requireAuth</2> は未認証時に <3>redirectPath</3> への 302 リダイレクトをスローします。"
+msgid "<0>getAuth</0> verifies a Bearer token, optional same-origin Core exchange, or the JWT held in the configured Remix server-side session, then returns an <1>AuthResult</1>. <2>requireAuth</2> throws a 302 redirect to <3>redirectPath</3> when unauthenticated."
+msgstr "<0>getAuth</0> は Bearer トークン、任意の同一オリジン Core exchange、または設定済み Remix サーバーサイドセッションに保持された JWT を検証し、<1>AuthResult</1> を返します。<2>requireAuth</2> は未認証時に <3>redirectPath</3> への 302 リダイレクトをスローします。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "<0>getToken()</0> returns a short-lived JWT (60 s) cached only in memory by <1>TokenManager</1> in <2>@xid-kit/core</2>."
@@ -1436,8 +1436,8 @@ msgid "<0>XidError</0> uses <1>thiserror</1> for structured error variants inclu
 msgstr "<0>XidError</0> は <1>thiserror</1> を使って <2>JwtValidation</2>、<3>JwksFetch</3>、<4>KeyNotFound</4>、<5>IssuerMismatch</5>、webhook 固有のバリアントを含む構造化エラーバリアントを定義します。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "<0>xidMiddleware()</0> verifies a Bearer or explicit application JWT on the Edge Runtime. For a same-origin Core session, it exchanges the opaque cookie through <1>/v1/sessions/token</1>, verifies the returned JWT, and injects auth state into downstream server request headers."
-msgstr "<0>xidMiddleware()</0> は Edge Runtime で Bearer または明示的なアプリケーション JWT を検証します。同一オリジンの Core セッションでは、opaque Cookie を <1>/v1/sessions/token</1> で交換し、返された JWT を検証して認証状態を下流のサーバーリクエストヘッダーに注入します。"
+msgid "<0>xidMiddleware()</0> verifies a Bearer JWT on the Edge Runtime. For a same-origin Core session, it exchanges the opaque cookie through <1>/v1/sessions/token</1>, verifies the returned JWT, and injects auth state into downstream server request headers."
+msgstr "<0>xidMiddleware()</0> は Edge Runtime で Bearer JWT を検証します。同一オリジンの Core セッションでは、opaque Cookie を <1>/v1/sessions/token</1> で交換し、返された JWT を検証して認証状態を下流のサーバーリクエストヘッダーに注入します。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "1 hour"
@@ -1730,8 +1730,8 @@ msgid "Access token lifetime in minutes"
 msgstr "アクセストークンの有効期間（分）"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Access tokens are stored in <0>HttpOnly</0> session cookies; they are never written to <1>localStorage</1>."
-msgstr "アクセストークンは <0>HttpOnly</0> セッション Cookie に保存されます。<1>localStorage</1> には書き込まれません。"
+msgid "Access tokens are stored in the application's server-side session strategy; the browser holds only a signed <0>HttpOnly</0> session-ID cookie, and tokens are never written to <1>localStorage</1> or <2>sessionStorage</2>."
+msgstr "アクセストークンはアプリケーションのサーバーサイドセッション戦略に保存されます。ブラウザーが保持するのは署名付きの <0>HttpOnly</0> セッション ID Cookie のみで、トークンが <1>localStorage</1> や <2>sessionStorage</2> に書き込まれることはありません。"
 
 #: apps/console/src/routes/org/AuthPolicySessionsSection.tsx
 msgid "Access tokens: 1 minute to 24 hours. Refresh tokens rotate on every use; reusing an old one signs out the whole chain. Leave a field empty to use the instance default."
@@ -2724,8 +2724,8 @@ msgid "Application type"
 msgstr "アプリケーションの種類"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Application-owned JWT cookie name; disabled unless explicitly configured"
-msgstr "アプリケーション所有の JWT cookie 名。明示的に設定した場合のみ有効"
+msgid "Application-owned JWT cookie name for non-browser HTTP clients that set the Cookie header themselves; disabled unless explicitly configured"
+msgstr "Cookie ヘッダーを自ら設定する非ブラウザー HTTP クライアント向けの、アプリケーション所有の JWT cookie 名。明示的に設定した場合のみ有効"
 
 #: apps/console/src/components/layout/ConsoleCommandMenu.tsx
 #: apps/console/src/components/layout/nav-data.ts
@@ -3039,6 +3039,10 @@ msgstr "認証コード"
 msgid "Authorization"
 msgstr "認可"
 
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Authorization code (the only supported response type), PKCE S256, refresh rotation, PAR, DPoP proof and <0>dpop_jkt</0> binding, dynamic client registration, ID tokens, userinfo, signed JAR request objects, signed JARM responses, RAR <1>resource_access</1> authorization details, token exchange, mTLS client authentication, front-channel and back-channel logout, Device Flow, Session Management, CIBA, Browser-Based Apps profile gates, and FAPI 2.0 profile gates."
+msgstr "認証コード（唯一サポートされる応答タイプ）、PKCE S256、リフレッシュローテーション、PAR、DPoP プルーフおよび <0>dpop_jkt</0> バインディング、動的クライアント登録、ID トークン、ユーザー情報、署名された JAR リクエスト オブジェクト、署名された JARM 応答、RAR <1>resource_access</1> 認証の詳細、トークン交換、mTLS クライアント認証、フロントチャネルおよびバックチャネルのログアウト、デバイス フロー、セッション管理、CIBA、ブラウザベースのアプリプロファイル ゲート、および FAPI 2.0 プロファイル ゲート。"
+
 #: apps/site/src/lib/home-surface.ts
 msgid "Authorization code flow: verified locally with protocol clients. SDKs are distributed as source in the XID repository."
 msgstr "認可コードフロー：プロトコルクライアントでローカル検証済み。SDK は XID リポジトリでソースとして配布しています。"
@@ -3062,10 +3066,6 @@ msgstr "PKCE S256 を使う認可コード。"
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Authorization code with server side token exchange."
 msgstr "サーバー側トークン交換を使う認可コード。"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Authorization code, PKCE S256, refresh rotation, PAR, DPoP proof and <0>dpop_jkt</0> binding, dynamic client registration, ID tokens, userinfo, hybrid response types, signed JAR request objects, signed JARM responses, RAR <1>resource_access</1> authorization details, token exchange, mTLS client authentication, front-channel and back-channel logout, Device Flow, Session Management, CIBA, Browser-Based Apps profile gates, and FAPI 2.0 profile gates."
-msgstr "認証コード、PKCE S256、リフレッシュローテーション、PAR、DPoP プルーフおよび <0>dpop_jkt</0> バインディング、動的クライアント登録、ID トークン、ユーザー情報、ハイブリッド応答タイプ、署名された JAR リクエスト オブジェクト、署名された JARM 応答、RAR <1>resource_access</1> 認証の詳細、トークン交換、mTLS クライアント認証、フロントチャネルおよびバックチャネルのログアウト、デバイス フロー、セッション管理、CIBA、ブラウザベースのアプリプロファイル ゲート、および FAPI 2.0 プロファイル ゲート。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Authorization code, refresh token, client credentials, device code, and token exchange."
@@ -4020,8 +4020,8 @@ msgid "Configuration options"
 msgstr "設定オプション"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Configure an application-owned JWT cookie name; disabled by default."
-msgstr "アプリケーション所有の JWT cookie 名を設定します。デフォルトでは無効です。"
+msgid "Configure an application-owned JWT cookie name for non-browser HTTP clients that set the Cookie header themselves; disabled by default."
+msgstr "Cookie ヘッダーを自ら設定する非ブラウザー HTTP クライアント向けに、アプリケーション所有の JWT cookie 名を設定します。デフォルトでは無効です。"
 
 #: apps/console/src/routes/console/ConsoleEntryRoutes.tsx
 msgid "Configure authentication, provider connections, enterprise identity, and organization presentation."
@@ -4234,8 +4234,8 @@ msgid "Construct one <0>XidClient</0> at startup and reuse it. The client caches
 msgstr "起動時に <0>XidClient</0> を 1 つ作成して再利用します。クライアントは内部で JWKS をキャッシュします。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Construct the client. <0>Issuer</0> is required; other fields are optional."
-msgstr "クライアントを構築します。<0>Issuer</0> は必須で、他のフィールドはオプションです。"
+msgid "Construct the client. <0>Issuer</0> is required, and token verification also requires <1>Audience</1>; other fields are optional."
+msgstr "クライアントを構築します。<0>Issuer</0> は必須で、トークン検証には <1>Audience</1> も必要です。他のフィールドはオプションです。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Constructor options for JwksCache: jwksUri, ttlSec, fetchFn"
@@ -5264,10 +5264,6 @@ msgid "Depends on <0>pyjwt[crypto] >=2.8</0> and <1>httpx >=0.27</1>. Python 3.1
 msgstr "<0>pyjwt[crypto] >=2.8</0> と <1>httpx >=0.27</1> が必要です。Python 3.10+ が必要です。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Depends on the <0>jwt</0> gem (ES256/RS256 support). Ruby 3.1+ required."
-msgstr "<0>jwt</0> gem（ES256/RS256 サポート）が必要です。Ruby 3.1+ が必要です。"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Deploy the same three Workers to your own Cloudflare account."
 msgstr "同じ 3 つの Worker を自分の Cloudflare アカウントにデプロイします。"
 
@@ -5932,10 +5928,6 @@ msgstr "埋め込み登録パネル"
 msgid "empty"
 msgstr "（空）"
 
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "empty (skip)"
-msgstr "（スキップ）"
-
 #: apps/console/src/routes/org/OrgWebhooks.tsx
 #: apps/console/src/routes/org/WebhookDetail.tsx
 msgid "Enable endpoint"
@@ -6295,14 +6287,6 @@ msgstr "エラーレスポンス"
 msgid "Error types"
 msgstr "エラー型"
 
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "ES256 is the primary algorithm; RS256 is supported for compatibility. ES384 and ES512 are not yet implemented."
-msgstr "ES256 が主要アルゴリズムです。RS256 は互換性のためにサポートされています。ES384 と ES512 はまだ実装されていません。"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "ES256 is the primary algorithm; RS256 is supported. PS256 support is planned. ES384/ES512 are not yet implemented."
-msgstr "ES256 が主要アルゴリズムです。RS256 はサポートされています。PS256 のサポートは計画中です。ES384/ES512 はまだ実装されていません。"
-
 #: packages/web-ui/src/components/ui/CommandMenu.tsx
 msgid "Esc to close"
 msgstr "Esc で閉じる"
@@ -6498,32 +6482,12 @@ msgid "Expand diagram"
 msgstr "図を拡大"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected aud claim; nil skips validation"
-msgstr "expected aud クレーム。nil は検証をスキップします"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected aud claim; None skips validation"
-msgstr "expected aud クレーム。None は検証をスキップします"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected aud claim; null skips validation"
-msgstr "expected aud クレーム。null は検証をスキップします"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected aud; null skips validation"
-msgstr "expected aud。null は検証をスキップします"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected audience; null skips validation"
-msgstr "expected audience。null は検証をスキップします"
+msgid "Expected aud claim; required for token verification"
+msgstr "expected aud クレーム。トークン検証に必須です"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Expected failures return Result types; unexpected errors throw AppError."
 msgstr "想定される失敗は Result 型を返します。予期しないエラーは AppError をスローします。"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected JWT aud claim"
-msgstr "expected JWT aud クレーム"
 
 #: apps/console/src/routes/platform/AuditChainVerifyPanel.tsx
 msgid "Expected prev_hash"
@@ -7720,6 +7684,18 @@ msgstr "ログアウトトークンにセッション ID（sid）を含める"
 msgid "Included"
 msgstr "含まれる"
 
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Incompatible with XID-issued ID tokens today. ID token verification accepts only ES256, but XID signs every ID token with ML-DSA-65 only. ML-DSA-65 verification is deferred. Nonce validation and persisted state-keyed PKCE are implemented and locally tested."
+msgstr "現時点では XID が発行する ID token と互換性がありません。ID token 検証は ES256 のみを受け入れますが、XID はすべての ID token を ML-DSA-65 のみで署名します。ML-DSA-65 検証は延期されています。nonce 検証と state に紐づく永続化 PKCE は実装済みでローカルテスト済みです。"
+
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Incompatible with XID-issued ID tokens today. ID token verification accepts only ES256, RS256, and PS256, but XID signs every ID token with ML-DSA-65 only. ML-DSA-65 verification is deferred. End_session logout is implemented but not locally tested."
+msgstr "現時点では XID が発行する ID トークンと互換性がありません。ID トークン検証は ES256、RS256、PS256 のみを受け入れますが、XID はすべての ID トークンを ML-DSA-65 のみで署名します。ML-DSA-65 検証は延期されています。end_session ログアウトは実装済みですが、ローカルではテストされていません。"
+
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Incompatible with XID-issued ID tokens today. ID token verification accepts only ES256, RS256, and PS256, but XID signs every ID token with ML-DSA-65 only. ML-DSA-65 verification is deferred. Nonce validation is implemented and locally tested. End_session logout is implemented but not locally tested."
+msgstr "現時点では XID が発行する ID トークンと互換性がありません。ID トークン検証は ES256、RS256、PS256 のみを受け入れますが、XID はすべての ID トークンを ML-DSA-65 のみで署名します。ML-DSA-65 検証は延期されています。nonce 検証は実装済みで、ローカルでテスト済みです。end_session ログアウトは実装済みですが、ローカルではテストされていません。"
+
 #: apps/console/src/routes/platform/PlatformAnnouncements.tsx
 msgid "Information"
 msgstr "情報"
@@ -7805,10 +7781,6 @@ msgstr "インスタンスマネージャーを読み込めませんでした"
 #: apps/console/src/routes/platform/PlatformSettings.tsx
 msgid "Instance name"
 msgstr "インスタンス名"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Instance public signing keys with active and rotating kids."
-msgstr "アクティブおよびローテーション中の kid を含むインスタンス公開署名鍵。"
 
 #: apps/console/src/routes/platform/PlatformSettings.tsx
 msgid "Instance settings"
@@ -8097,28 +8069,16 @@ msgid "JWKS URI"
 msgstr "JWKS URI"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "JWKS-backed ES256 ID token verification, nonce validation, and persisted state-keyed PKCE are implemented and locally tested. Real device and IdP validation are still required before L4 support."
-msgstr "JWKS-backed ES256 ID token verification、nonce validation、永続化された state-keyed PKCE は実装され、ローカルでテスト済みです。L4 support の前に、実デバイスと IdP での検証が引き続き必要です。"
+msgid "JWKS-backed ID token verification accepts only ML-DSA-65 and binds the authorization nonce on login and restore. End_session sign-out is implemented. Real Windows WebView2, DPAPI, and IdP round-trip validation is still required before L4 support."
+msgstr "JWKS による ID token 検証は ML-DSA-65 のみを受け入れ、ログイン時と復元時に認可 nonce をバインドします。end_session sign-out は実装済みです。L4 サポートには、実際の Windows WebView2、DPAPI、IdP のラウンドトリップ検証がまだ必要です。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "JWKS-backed ES256/RS256 ID token verification and end_session logout are implemented and locally tested. Real macOS Keychain and IdP round-trip validation is still required before L4 support."
-msgstr "JWKS による ES256/RS256 ID token 検証と end_session logout は実装済みでローカルテスト済みです。L4 には macOS Keychain と IdP の検証が必要です。"
+msgid "JWKS-backed ID token verification accepts only ML-DSA-65, verifies signatures with public AKP keys through the Bouncy Castle lightweight API, and validates the nonce. It is locally unit-tested. Android device or emulator and real IdP validation are still required before L4 support."
+msgstr "JWKS ベースの ID トークン検証は ML-DSA-65 のみを受け入れ、Bouncy Castle の軽量 API を通じて公開 AKP 鍵で署名を検証し、nonce を検証します。ローカルでユニットテスト済みです。L4 サポートの前に、Android 実機またはエミュレーターと実際の IdP での検証が引き続き必要です。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "JWKS-backed ES256/RS256 ID token verification, nonce validation, and end_session logout are implemented and locally tested. A real IdP round-trip on an iOS device or simulator is still required before L4 support."
-msgstr "JWKS-backed ES256/RS256 ID token verification、nonce validation、end_session logout は実装され、ローカルでテスト済みです。L4 support の前に、iOS 実機または simulator での実 IdP round-trip が引き続き必要です。"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "JWKS-backed ID token verification and end_session sign-out are implemented and locally tested. Real Windows WebView2, DPAPI, and IdP round-trip validation is still required before L4 support."
-msgstr "JWKS による ID token 検証と end_session sign-out は実装済みでローカルテスト済みです。L4 には Windows WebView2、DPAPI、IdP の検証が必要です。"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "JWKS-backed ID token verification is implemented and locally unit-tested. Android device or emulator and real IdP validation are still required before L4 support."
-msgstr "JWKS による ID token 検証は実装済みでローカル単体テスト済みです。L4 には Android 実機または emulator と IdP の検証が必要です。"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "JWKS-backed ID token verification, nonce validation, and JWKS cache renewal are implemented and locally tested. A desktop Secret Service and real IdP round-trip are still required before L4 support."
-msgstr "JWKS-backed ID token verification、nonce validation、JWKS cache renewal は実装され、ローカルでテスト済みです。L4 support の前に、desktop Secret Service と実 IdP round-trip が引き続き必要です。"
+msgid "JWKS-backed ML-DSA-65 ID token verification, nonce validation, and JWKS cache renewal are implemented and locally tested. A desktop Secret Service and real IdP round-trip are still required before L4 support."
+msgstr "JWKS による ML-DSA-65 ID token 検証、nonce 検証、JWKS キャッシュ更新は実装済みでローカルテスト済みです。L4 サポートには、デスクトップの Secret Service と実際の IdP ラウンドトリップがまだ必要です。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "JWT bearer and SAML bearer assertion grants are not enabled. Registration rejects assertion grant metadata until a trust root exists."
@@ -10784,8 +10744,8 @@ msgid "Optional. Needs the app's signing certificate below."
 msgstr "任意。下のアプリ署名証明書が必要です。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Options for authenticateRequest: jwtKey, issuer, audience, authorizedParties, clockToleranceSec, now, jwtCookieName, sessionTokenExchange"
-msgstr "authenticateRequest のオプション: jwtKey、issuer、audience、authorizedParties、clockToleranceSec、now、jwtCookieName、sessionTokenExchange"
+msgid "Options for authenticateRequest: jwtKey, issuer, audience, authorizedParties, clockToleranceSec, now, sessionTokenExchange"
+msgstr "authenticateRequest のオプション: jwtKey、issuer、audience、authorizedParties、clockToleranceSec、now、sessionTokenExchange"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Options for getToken: skipCache, leewaySeconds, signal"
@@ -10804,8 +10764,8 @@ msgid "Options for xidClient"
 msgstr "xidClient のオプション"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Options for xidMiddleware: jwtKey, issuer, jwtCookieName, sessionTokenExchange, protectedRoutes, publicRoutes"
-msgstr "xidMiddleware のオプション：jwtKey、issuer、jwtCookieName、sessionTokenExchange、protectedRoutes、publicRoutes"
+msgid "Options for xidMiddleware: jwtKey, issuer, audience, sessionTokenExchange, protectedRoutes, publicRoutes"
+msgstr "xidMiddleware のオプション：jwtKey、issuer、audience、sessionTokenExchange、protectedRoutes、publicRoutes"
 
 #: apps/console/src/routes/org/BrandPreview.tsx
 #: apps/server/src/routes/sign-in/IdentifierStep.tsx
@@ -11072,8 +11032,8 @@ msgid "Package status is <0>Current package</0>. Main process app, contextBridge
 msgstr "パッケージステータス：<0>現行パッケージ</0>。メインプロセスアプリ、contextBridge プリロード、レンダラー側ブリッジが実装済みです。本番インフラでの実際の IdP ラウンドトリップはまだ手動検証待ちです。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Package status is <0>Current package</0>. Remix loader/action auth helpers, cookie session integration, and OAuth callback handler are implemented. A real IdP round-trip on production infrastructure is still pending manual verification."
-msgstr "パッケージステータス：<0>現行パッケージ</0>。Remix ローダー/アクション認証ヘルパー、Cookie セッション統合、OAuth コールバックハンドラーが実装済みです。本番インフラでの実際の IdP ラウンドトリップはまだ手動検証待ちです。"
+msgid "Package status is <0>Current package</0>. Remix loader/action auth helpers, server-side session integration, and OAuth callback handler are implemented. A real IdP round-trip on production infrastructure is still pending manual verification."
+msgstr "パッケージステータス：<0>現行パッケージ</0>。Remix ローダー/アクション認証ヘルパー、サーバーサイドセッション統合、OAuth コールバックハンドラーが実装済みです。本番インフラでの実際の IdP ラウンドトリップはまだ手動検証待ちです。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Package status is <0>Current package</0>. SolidJS context provider, signal-based primitives, and headless components are implemented. A real IdP round-trip on production infrastructure is still pending manual verification."
@@ -12079,6 +12039,10 @@ msgstr "パブリッククライアントはクライアントシークレット
 msgid "Public clients use Authorization Code with PKCE S256. No client secret is stored."
 msgstr "パブリッククライアントは PKCE S256 付き認可コードを使用します。クライアントシークレットは保存されません。"
 
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Public keys for the instance's next, active, and retiring ML-DSA-65 signing keys, published as AKP JWKs with their key IDs."
+msgstr "インスタンスの next、active、retiring 状態の ML-DSA-65 署名鍵に対応する公開鍵。鍵 ID 付きの AKP JWK として公開されます。"
+
 #: apps/console/src/routes/users/tabs/ProfileTab.tsx
 msgid "public metadata"
 msgstr "公開メタデータ"
@@ -12515,12 +12479,12 @@ msgid "Remix"
 msgstr "Remix"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Remix cookie session storage for XID tokens"
-msgstr "XID トークン用の Remix Cookie セッションストレージ"
+msgid "Remix loader and action server helpers, server-side session storage, and OAuth callback handler with React SDK re-exports."
+msgstr "Remix ローダーとアクションサーバーヘルパー、サーバーサイドセッションストレージ、React SDK の再エクスポートを含む OAuth コールバックハンドラー。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Remix loader and action server helpers, cookie session storage, and OAuth callback handler with React SDK re-exports."
-msgstr "Remix ローダーとアクションサーバーヘルパー、Cookie セッションストレージ、React SDK の再エクスポートを含む OAuth コールバックハンドラー。"
+msgid "Remix server-side session storage for XID tokens"
+msgstr "XID トークン用の Remix サーバーサイドセッションストレージ"
 
 #: apps/console/src/routes/org/OrgRoles.tsx
 #: apps/console/src/routes/org/OrgSocialProviders.tsx
@@ -14283,10 +14247,6 @@ msgid "Set by your instance operator as {0}"
 msgstr "インスタンスの運用者が {0} として設定"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Set expected audience claim."
-msgstr "期待される audience クレームを設定します。"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Set issuer, clientId, redirectUri, and scopes. Call before all other methods."
 msgstr "issuer、clientId、redirectUri、scopes を設定します。他のすべてのメソッドより前に呼び出します。"
 
@@ -15943,6 +15903,10 @@ msgid "The authorization request is still pending."
 msgstr "認可リクエストはまだ保留中です。"
 
 #: packages/i18n/src/messages.ts
+msgid "The authorization response signing algorithm is not supported. Use ML-DSA-65."
+msgstr "この認可レスポンス署名アルゴリズムはサポートされていません。ML-DSA-65 を使用してください。"
+
+#: packages/i18n/src/messages.ts
 msgid "The authorization server does not support this grant type."
 msgstr "認可サーバーはこのグラント種別に対応していません。"
 
@@ -15977,6 +15941,10 @@ msgstr "コードは {minutes} 分で期限切れになります。"
 #: apps/console/src/routes/org/OrgRoles.tsx
 msgid "The condition must be a JSON object."
 msgstr "条件は JSON オブジェクトである必要があります。"
+
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "The configured JWT cookie is a compatibility reader only for non-browser HTTP clients that set the Cookie header themselves. An ML-DSA-65 signature alone exceeds the 4,096-byte browser cookie limit, so a browser cannot store this JWT in a cookie; browser sessions use the opaque Core cookie exchange above."
+msgstr "設定された JWT Cookie は、Cookie ヘッダーを自ら設定する非ブラウザー HTTP クライアント向けの互換リーダーにすぎません。ML-DSA-65 署名だけでブラウザーの Cookie 上限である 4,096 バイトを超えるため、ブラウザーはこの JWT を Cookie に保存できません。ブラウザーセッションでは前述の opaque Core Cookie 交換を使用します。"
 
 #: packages/i18n/src/messages.ts
 msgid "The cryptographic signature could not be verified."
@@ -17809,18 +17777,6 @@ msgid "Users, settings and audit history are kept. Resume restores sign-in right
 msgstr "ユーザー、設定、監査履歴は保持されます。再開するとすぐにサインインできるようになります。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Uses <0>firebase/php-jwt</0> for ES256/RS256 verification. HS256 and <1>none</1> alg are rejected."
-msgstr "ES256/RS256 検証に <0>firebase/php-jwt</0> を使用します。HS256 と <1>none</1> アルゴリズムは拒否されます。"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Uses <0>Microsoft.IdentityModel.Tokens</0> and <1>System.IdentityModel.Tokens.Jwt</1> 8.x. ES256 is primary; RS256 and PS256 are supported."
-msgstr "ES256 を主として <0>Microsoft.IdentityModel.Tokens</0> と <1>System.IdentityModel.Tokens.Jwt</1> 8.x を使用します。RS256 と PS256 もサポートしています。"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Uses <0>nimbus-jose-jwt</0> for JWT/JWKS parsing. ES256 is primary; RS256 and PS256 are supported."
-msgstr "JWT/JWKS 解析に <0>nimbus-jose-jwt</0> を使用します。ES256 を主として、RS256 と PS256 もサポートしています。"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Uses public JWKS only. Never loads instance signing private keys."
 msgstr "公開 JWKS のみを使用します。インスタンス署名の秘密鍵は読み込みません。"
 
@@ -17992,6 +17948,30 @@ msgstr "古いトークンを検証します。"
 msgid "Verifies older tokens. Leaves JWKS on {leaves}."
 msgstr "古いトークンを検証します。{leaves} に JWKS から外れます。"
 
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Verifies only ML-DSA-65 access tokens, using public AKP keys and <0>BouncyCastle.Cryptography</0> 2.7.0. Classical algorithms are rejected."
+msgstr "ML-DSA-65 アクセストークンのみを、公開 AKP 鍵と <0>BouncyCastle.Cryptography</0> 2.7.0 で検証します。従来型アルゴリズムは拒否されます。"
+
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Verifies only ML-DSA-65 access tokens, using public AKP keys and <0>cloudflare/circl</0>. ES256, RS256, and every other classical algorithm are rejected."
+msgstr "ML-DSA-65 アクセストークンのみを、公開 AKP 鍵と <0>cloudflare/circl</0> で検証します。ES256、RS256、その他すべての従来型アルゴリズムは拒否されます。"
+
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Verifies only ML-DSA-65 access tokens, using public AKP keys and the RustCrypto <0>ml-dsa</0> crate. ES256, RS256, PS256, and every other classical algorithm are rejected."
+msgstr "ML-DSA-65 アクセストークンのみを、公開 AKP 鍵と RustCrypto の <0>ml-dsa</0> クレートで検証します。ES256、RS256、PS256、その他すべての従来型アルゴリズムは拒否されます。"
+
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Verifies only ML-DSA-65 access tokens, using public AKP keys. Verification requires <0>ext-openssl</0> linked to OpenSSL 3.5 or later with no-digest ML-DSA-65 support. Classical algorithms, HS256, and <1>none</1> are rejected."
+msgstr "ML-DSA-65 アクセストークンのみを、公開 AKP 鍵で検証します。検証には、ダイジェストなしの ML-DSA-65 をサポートする OpenSSL 3.5 以降にリンクされた <0>ext-openssl</0> が必要です。従来型アルゴリズム、HS256、<1>none</1> は拒否されます。"
+
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Verifies only ML-DSA-65 access tokens, using public AKP keys. Verification requires an installed JCA provider with <0>ML-DSA-65</0> <1>KeyFactory</1> and <2>Signature</2> support. If no installed provider supports ML-DSA-65, verification fails. Classical algorithms are rejected."
+msgstr "ML-DSA-65 アクセストークンのみを、公開 AKP 鍵で検証します。検証には、<0>ML-DSA-65</0> の <1>KeyFactory</1> と <2>Signature</2> をサポートするインストール済み JCA プロバイダーが必要です。ML-DSA-65 をサポートするプロバイダーがインストールされていない場合、検証は失敗します。従来型アルゴリズムは拒否されます。"
+
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Verifies only ML-DSA-65 access tokens, using public AKP keys. Verification requires Ruby OpenSSL linked to OpenSSL 3.5 or later with one-shot ML-DSA-65 support. Classical algorithms are rejected."
+msgstr "ML-DSA-65 アクセストークンのみを、公開 AKP 鍵で検証します。検証には、ML-DSA-65 のワンショット処理をサポートする OpenSSL 3.5 以降にリンクされた Ruby OpenSSL が必要です。従来型アルゴリズムは拒否されます。"
+
 #: apps/server/src/routes/mfa/CodeChallenges.tsx
 msgid "Verify"
 msgstr "検証"
@@ -18011,8 +17991,8 @@ msgid "Verify {domain}"
 msgstr "{domain} を確認"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Verify a Bearer or explicit application JWT from an incoming <0>Request</0>. A same-origin Core browser session is first exchanged through <1>/v1/sessions/token</1>; its opaque refresh cookie is never verified locally."
-msgstr "受信 <0>Request</0> の Bearer または明示的なアプリケーション JWT を検証します。同一オリジンの Core ブラウザーセッションは最初に <1>/v1/sessions/token</1> で交換され、opaque refresh Cookie がローカルで検証されることはありません。"
+msgid "Verify a Bearer JWT from an incoming <0>Request</0>. A same-origin Core browser session is first exchanged through <1>/v1/sessions/token</1>; its opaque refresh cookie is never verified locally."
+msgstr "受信 <0>Request</0> の Bearer JWT を検証します。同一オリジンの Core ブラウザーセッションは最初に <1>/v1/sessions/token</1> で交換され、opaque refresh Cookie がローカルで検証されることはありません。"
 
 #: apps/console/src/routes/platform/AuditChainVerifyPanel.tsx
 msgid "Verify a chain"
@@ -18028,8 +18008,8 @@ msgid "Verify and continue"
 msgstr "確認して続行"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Verify Bearer or explicit app JWT credentials, with optional same-origin Core session exchange"
-msgstr "Bearer または明示的なアプリケーション JWT credential を検証し、任意で同一オリジン Core セッションを交換します"
+msgid "Verify Bearer JWT credentials, with optional same-origin Core session exchange"
+msgstr "Bearer JWT credential を検証し、任意で同一オリジン Core セッションを交換します"
 
 #: apps/console/src/routes/platform/AuditChainVerifyPanel.tsx
 msgid "Verify chain"

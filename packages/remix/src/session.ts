@@ -1,40 +1,44 @@
-// Remix HttpOnly cookie session 存 access_token / refresh_token；禁止落入 localStorage，session secret 禁止进客户端 bundle。
+// Remix session: access_token / refresh_token live in the application's server-side strategy and the
+// HttpOnly cookie carries only a signed session ID. Never use localStorage; keep the secret out of client bundles.
 
 import { XID_SESSION_ACCESS_TOKEN_KEY, XID_SESSION_REFRESH_TOKEN_KEY } from './types'
-import type { XidSession, XidSessionStorage, XidSessionStorageOptions } from './types'
+import type {
+  XidSession,
+  XidSessionData,
+  XidSessionIdStorageStrategy,
+  XidSessionStorage,
+  XidSessionStorageOptions,
+} from './types'
 
-// @remix-run/node createCookieSessionStorage 最小接口（peer dep，运行时由消费者提供）。
-type RemixCookieSessionStorageOptions = {
-  cookie: {
-    name?: string
-    secrets: readonly string[]
-    maxAge?: number
-    secure?: boolean
-    path?: string
-    domain?: string
-    sameSite?: 'strict' | 'lax' | 'none'
-    httpOnly?: boolean
-  }
+// Minimal @remix-run/node surface used here (peer dep, supplied by the consumer at runtime).
+type RemixCookieOptions = {
+  secrets: readonly string[]
+  maxAge?: number
+  secure?: boolean
+  path?: string
+  domain?: string
+  sameSite?: 'strict' | 'lax' | 'none'
+  httpOnly?: boolean
 }
 
-type RemixSessionData = Record<string, string>
-
-type RemixSession = {
-  get: (key: string) => string | undefined
-  set: (key: string, value: string) => void
-  unset: (key: string) => void
-  has: (key: string) => boolean
-  data: RemixSessionData
+type RemixCookie = {
+  parse: (cookieHeader: string | null) => Promise<unknown>
 }
+
+type RemixSession = XidSession & { readonly id: string }
 
 type RemixSessionStorage = {
-  getSession: (cookieHeader?: string | null) => Promise<RemixSession>
   commitSession: (session: RemixSession) => Promise<string>
   destroySession: (session: RemixSession) => Promise<string>
 }
 
 type RemixNodeModule = {
-  createCookieSessionStorage: (options: RemixCookieSessionStorageOptions) => RemixSessionStorage
+  createCookie: (name: string, options: RemixCookieOptions) => RemixCookie
+  createSession: (data: XidSessionData, id: string) => RemixSession
+  isSession: (value: unknown) => value is RemixSession
+  createSessionStorage: (
+    options: XidSessionIdStorageStrategy & { cookie: RemixCookie },
+  ) => RemixSessionStorage
 }
 
 // 延迟 import，避免 library bundle 硬依赖 @remix-run/node。
@@ -43,66 +47,111 @@ async function getRemixNode(): Promise<RemixNodeModule> {
   return mod
 }
 
-function wrapRemixSession(remixSession: RemixSession): XidSession {
-  return {
-    get: (key) => remixSession.get(key),
-    set: (key, value) => remixSession.set(key, value),
-    unset: (key) => remixSession.unset(key),
-    has: (key) => remixSession.has(key),
-    get data() {
-      return remixSession.data
-    },
-  }
-}
-
 // 首次 getSession/commit/destroy 时才动态 import Remix（peerDep 运行时满足）。
 export function createXidSessionStorage(options: XidSessionStorageOptions): XidSessionStorage {
   const secrets = Array.isArray(options.secret) ? options.secret : [options.secret as string]
+  // Remix serializes the cookie unsigned when there are no secrets, so fail before any request.
+  if (
+    secrets.length === 0 ||
+    secrets.some((value) => typeof value !== 'string' || value.trim() === '')
+  ) {
+    throw new TypeError('createXidSessionStorage requires at least one non-blank secret')
+  }
+  const { strategy } = options
+  if (!strategy) {
+    throw new TypeError('createXidSessionStorage requires a server-side strategy')
+  }
+  // Remix's isSession is structural; only sessions issued by this instance may be committed here.
+  const issued = new WeakSet<object>()
+  // Remix never sets the ID on a fresh session object; remember the record its first commit created.
+  const persistedIds = new WeakMap<object, string>()
+  const busy = new WeakSet<object>()
+  const destroyed = new WeakSet<object>()
 
-  let storage: RemixSessionStorage | null = null
+  let runtime: {
+    remix: RemixNodeModule
+    cookie: RemixCookie
+    storage: RemixSessionStorage
+  } | null = null
 
-  async function ensureStorage(): Promise<RemixSessionStorage> {
-    if (storage) return storage
-    const { createCookieSessionStorage } = await getRemixNode()
-    storage = createCookieSessionStorage({
-      cookie: {
-        name: options.cookieName ?? '__xid_session',
-        secrets,
-        maxAge: options.maxAge ?? 2592000,
-        secure: options.secure ?? true,
-        path: options.path ?? '/',
-        sameSite: options.sameSite ?? 'lax',
-        httpOnly: true,
-        ...(options.domain ? { domain: options.domain } : {}),
+  async function ensureRuntime() {
+    if (runtime) return runtime
+    const remix = await getRemixNode()
+    const cookie = remix.createCookie(options.cookieName ?? '__xid_session', {
+      secrets,
+      maxAge: options.maxAge ?? 2592000,
+      secure: options.secure ?? true,
+      path: options.path ?? '/',
+      sameSite: options.sameSite ?? 'lax',
+      httpOnly: true,
+      ...(options.domain ? { domain: options.domain } : {}),
+    })
+    const storage = remix.createSessionStorage({
+      cookie,
+      createData: (data, expires) => strategy.createData(data, expires),
+      readData: (id) => strategy.readData(id),
+      updateData: (id, data, expires) => strategy.updateData(id, data, expires),
+      // A session that was never stored has no record to delete.
+      deleteData: async (id) => {
+        if (id) await strategy.deleteData(id)
       },
     })
-    return storage
+    runtime = { remix, cookie, storage }
+    return runtime
+  }
+
+  // Runs one commit or destroy at a time per session object, against the record it currently owns.
+  async function withSession(
+    session: XidSession,
+    operation: (current: RemixSession, rt: NonNullable<typeof runtime>) => Promise<string>,
+  ): Promise<string> {
+    const rt = await ensureRuntime()
+    if (!rt.remix.isSession(session) || !issued.has(session)) {
+      throw new TypeError('Session was not created by this session storage')
+    }
+    if (destroyed.has(session)) throw new Error('Session has been destroyed')
+    // Checked and claimed synchronously so overlapping calls cannot both create a record.
+    if (busy.has(session)) throw new Error('Session has another operation in progress')
+    busy.add(session)
+    try {
+      const id = persistedIds.get(session) ?? session.id
+      return await operation(rt.remix.createSession(session.data, id), rt)
+    } finally {
+      busy.delete(session)
+    }
   }
 
   return {
     async getSession(cookieHeader) {
-      const s = await ensureStorage()
-      const remixSession = await s.getSession(cookieHeader)
-      return wrapRemixSession(remixSession)
+      const { remix, cookie } = await ensureRuntime()
+      const parsed = cookieHeader ? await cookie.parse(cookieHeader) : null
+      const id = typeof parsed === 'string' ? parsed : ''
+      const data = id ? await strategy.readData(id) : null
+      // Remix keeps the cookie's ID when no record exists; drop it so a commit never writes a
+      // missing, expired or attacker-chosen ID and always creates a fresh record instead.
+      const session = data ? remix.createSession(data, id) : remix.createSession({}, '')
+      issued.add(session)
+      return session
     },
 
-    async commitSession(session) {
-      const s = await ensureStorage()
-      // wrap 后丢失 RemixSession 引用，只能用 session.data 重建再 commit。
-      const remixSession = await s.getSession(null)
-      for (const [key, value] of Object.entries(session.data)) {
-        remixSession.set(key, value)
-      }
-      return s.commitSession(remixSession)
+    commitSession(session) {
+      return withSession(session, async (current, { cookie, storage }) => {
+        const setCookie = await storage.commitSession(current)
+        if (!current.id) {
+          const id = await cookie.parse(setCookie.split(';')[0] as string)
+          if (typeof id !== 'string' || !id) throw new Error('Committed session has no ID')
+          persistedIds.set(session, id)
+        }
+        return setCookie
+      })
     },
 
-    async destroySession(session) {
-      const s = await ensureStorage()
-      const remixSession = await s.getSession(null)
-      for (const [key, value] of Object.entries(session.data)) {
-        remixSession.set(key, value)
-      }
-      return s.destroySession(remixSession)
+    destroySession(session) {
+      return withSession(session, async (current, { storage }) => {
+        const setCookie = await storage.destroySession(current)
+        destroyed.add(session)
+        return setCookie
+      })
     },
   }
 }

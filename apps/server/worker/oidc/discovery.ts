@@ -4,22 +4,31 @@
 
 import { buildDiscoveryMetadata } from '@xid-kit/protocol'
 import type { DiscoveryMetadata } from '@xid-kit/protocol'
+import { sha256Hex } from '@xid-kit/crypto'
+import type { TenantContext } from '@xid-kit/types'
 import type { Context, Hono } from 'hono'
 import type { XidHonoEnv } from '../lib/types'
 import { DISCOVERY_CACHE_TTL_SEC } from '../lib/ttl'
 
-function cacheKey(tenantId: string, issuer: string): string {
-  return `discovery:${tenantId}:${issuer}`
+// The signing algorithm lists depend on whether an active ML-DSA-65 key exists, so the active kid is
+// part of the key: activating a key is never hidden behind cached metadata. JSON plus a digest keeps
+// the tuple unambiguous and the KV key bounded, as for /jwks.
+export async function discoveryCacheKey(
+  tenantId: string,
+  issuer: string,
+  activeKid: string | null,
+): Promise<string> {
+  return `discovery:v2:${await sha256Hex(JSON.stringify([tenantId, issuer, activeKid]))}`
 }
 
 // 取缓存或计算(KV miss 时 buildDiscoveryMetadata 并回填)。
 async function getMetadata(c: {
   env: Env
-  tenantId: string
-  issuer: string
+  ctx: TenantContext
   build: () => DiscoveryMetadata
 }): Promise<DiscoveryMetadata> {
-  const key = cacheKey(c.tenantId, c.issuer)
+  const activeKid = c.ctx.pqSigningKeys?.find((key) => key.status === 'active')?.kid ?? null
+  const key = await discoveryCacheKey(c.ctx.tenantId, c.ctx.issuer, activeKid)
   const cached = await c.env.CACHE.get(key, 'json')
   if (cached) return cached as DiscoveryMetadata
   const meta = c.build()
@@ -34,8 +43,7 @@ export function registerDiscoveryRoutes(app: Hono<XidHonoEnv>): void {
     // require_par 是 FAPI 2.0 租户策略(03 章 10.3);TenantPolicy 未含该字段时默认 false。
     const meta = await getMetadata({
       env: c.env,
-      tenantId: ctx.tenantId,
-      issuer: ctx.issuer,
+      ctx,
       build: () =>
         buildDiscoveryMetadata({
           ctx,

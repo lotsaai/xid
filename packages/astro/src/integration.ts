@@ -40,6 +40,7 @@ function hasServerOptions(options: XidIntegrationOptions): boolean {
   return (
     options.jwtKey !== undefined ||
     options.issuer !== undefined ||
+    options.audience !== undefined ||
     options.authorizedParties !== undefined ||
     options.jwtCookieName !== undefined ||
     options.sessionTokenExchange !== undefined ||
@@ -79,10 +80,14 @@ function middlewareOptions(options: XidIntegrationOptions): SerializableMiddlewa
   if (!options.jwtKey) {
     throw new TypeError('xidIntegration requires jwtKey when configuring server authentication')
   }
+  if (!options.issuer || !options.audience) {
+    throw new TypeError('xidIntegration requires issuer and audience for server authentication')
+  }
 
   return {
     jwtKey: options.jwtKey,
-    ...(options.issuer ? { issuer: options.issuer } : {}),
+    issuer: options.issuer,
+    audience: options.audience,
     ...(options.authorizedParties ? { authorizedParties: options.authorizedParties } : {}),
     ...(options.jwtCookieName ? { jwtCookieName: options.jwtCookieName } : {}),
     ...(options.sessionTokenExchange ? { sessionTokenExchange: options.sessionTokenExchange } : {}),

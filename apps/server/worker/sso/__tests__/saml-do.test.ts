@@ -347,7 +347,6 @@ function makeContext(env: Env): Context<XidHonoEnv> {
             tenantId: 'tenant_1',
             issuer: 'https://acme.xid.dev',
             rpId: 'acme.xid.dev',
-            signingKeys: { activeKid: 'key_1', defaultAlg: 'ES256', keys: [] },
             policy: {},
           }
         : undefined,

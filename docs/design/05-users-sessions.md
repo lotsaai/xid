@@ -286,7 +286,7 @@ The core entity is Session (see chapter 08): device, status, lifetimes, active o
 
 ### 8.1 Complete access token JWT claims spec
 
-This section specifies the claims of the OAuth access token. The default algorithm is ES256, and the
+This section specifies the claims of the OAuth access token. It is always signed with ML-DSA-65 (chapter 10), and the
 TTL resolves through a three-level chain: application (`access_token_ttl_sec`, nullable, where NULL
 means inherit) -> org token_policy -> instance token_policy, defaulting to 3600 seconds (bounds
 60-86400, see chapter 03 section 3). The signing key kid comes from TenantContext's current active kid
@@ -510,8 +510,9 @@ __Host-xid.rt.01HZ9K3T = {refresh_token_B}; Path=/; Secure; HttpOnly; SameSite=L
    subsequent `/v1/me` selects any remaining valid browser session.
 6. Server/framework SDKs never treat `__Host-xid.rt.*` as a JWT. When the application reserves the
    session-token path to Core on the same origin, the SDK forwards the Cookie header to that endpoint
-   and verifies only the returned short-lived JWT. A separate-origin application uses an explicit
-   Bearer or application-owned JWT cookie handoff and never receives the Core opaque refresh token.
+   and verifies only the returned short-lived JWT. A separate-origin application sends the JWT as
+   `Authorization: Bearer` and never receives the Core opaque refresh token. A signed ML-DSA-65 JWT
+   is not a browser cookie value: its signature alone exceeds 4,096 bytes.
 
 **Org context switching (changing the active_org within one session):**
 

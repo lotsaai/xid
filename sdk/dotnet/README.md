@@ -12,8 +12,8 @@ XID Identity Platform 的 .NET 服务端 SDK。目标运行时 net8.0。
 
 职责范围:
 
-- networkless JWT 验证(JWKS 带内存缓存,ES256 主 / RS256 / PS256 兼容)
-- 请求认证(默认 Authorization: Bearer;应用自有 JWT cookie 必须显式配置)
+- ML-DSA-65 access token verification with a trusted HTTPS JWKS cache
+- 请求认证(默认 Authorization: Bearer;应用自有 JWT cookie 必须显式配置, non-browser callers only)
 - Core opaque browser session -> short-lived JWT 显式 exchange
 - webhook 验证(svix 风格 HMAC-SHA256 + 5 分钟时间窗防重放)
 
@@ -47,12 +47,16 @@ using Xid;
 builder.Services.AddXid(options =>
 {
     options.Issuer = "https://xid.dev";       // 或自托管域名
-    options.Audience = "your-client-id";       // 可选
+    options.Audience = "your-client-id";       // Required: requested resource, or the client ID
 });
 ```
 
 默认不读取任何 cookie。只有设置
-`SessionCookieName = "__Host-myapp.xid-jwt"` 时才读取应用自己持有的 JWT cookie。
+`SessionCookieName` 时才读取应用自己持有的 JWT cookie。
+Browsers send the JWT as `Authorization: Bearer` or use the same-origin Core exchange. The cookie
+option is compatibility input for non-browser callers that set the `Cookie` header themselves: an
+ML-DSA-65 signature alone exceeds 4,096 bytes, so a browser cannot hold the JWT in a cookie.
+
 `__Host-xid.rt.*` 是 opaque Core browser session,SDK 不会扫描或本地验证它。
 
 ```csharp
@@ -151,10 +155,10 @@ app.MapPost("/webhooks/xid", async (HttpRequest req, XidClient xid) =>
 | 属性                     | 类型       | 默认值      | 说明                                                   |
 | ------------------------ | ---------- | ----------- | ------------------------------------------------------ |
 | `Issuer`                 | `string`   | (必填)      | XID issuer URL,例如 `https://xid.dev`                  |
-| `Audience`               | `string?`  | null        | 期望的 aud claim;null 时跳过 audience 校验             |
+| `Audience`               | `string?`  | null        | Required resource audience for access token verification.             |
 | `JwksUri`                | `string?`  | null        | 自定义 JWKS endpoint;null 时自动构造为 `{Issuer}/jwks` |
 | `JwksTtl`                | `TimeSpan` | 1 小时      | JWKS 内存缓存有效期                                    |
-| `SessionCookieName`      | `string?`  | null        | 应用自有 JWT cookie;null 禁用 fallback                 |
+| `SessionCookieName`      | `string?`  | null        | 应用自有 JWT cookie;null 禁用 fallback; non-browser compatibility only |
 | `ClockSkew`              | `TimeSpan` | 5 分钟      | JWT exp/nbf 时钟偏差容忍                               |
 | `WebhookToleranceWindow` | `TimeSpan` | 5 分钟      | Webhook 时间窗防重放                                   |
 
@@ -251,8 +255,8 @@ sdk/dotnet/
 ## 已实现的增强能力
 
 - [x] **ILogger 接入**:`JwksCache` 构造器接受 `ILogger<JwksCache>?`,单条 JWK 解析失败时 `LogWarning`
-- [x] **分布式缓存接口**:`IJwksExternalCache` + `JwksCache` 可选注入,多实例共享 JWKS 快照
-- [x] **测试覆盖**:`dotnet test` 16 项单元测试(ES256/RS256、aud/iss/exp 负路径、webhook)
+- [x] **分布式缓存接口**:`IJwksExternalCache` + `JwksCache` 可选注入,多实例共享 JWKS 快照。The store must enforce the TTL passed to `SetAsync`; a snapshot hit answers that lookup only and is not copied into memory, so lookups read the store again until an origin fetch.
+- [x] **测试覆盖**:`dotnet test` covers ML-DSA-65, classical rejection, issuer/audience/lifetime and webhooks.
 
 ---
 
@@ -260,6 +264,5 @@ sdk/dotnet/
 
 - [ ] **JWKS 预热**:启动时主动拉取 JWKS 而非等第一次请求触发,减少冷启动延迟
 - [ ] **多 Audience 支持**:XidOptions.Audience 目前只接受单字符串,待支持 `IEnumerable<string>`
-- [ ] **PS256 公钥解析验证**:RSA 公钥路径同时服务 RS256 和 PS256,需确认 alg 头匹配逻辑
 - [ ] **Source Link 与符号包**:调试体验
 - [ ] **ASP.NET Core Middleware**:封装 AuthenticateRequestAsync 为标准 AuthenticationHandler,接入 [Authorize] 属性体系

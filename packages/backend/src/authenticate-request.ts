@@ -15,12 +15,16 @@ const BEARER_PREFIX = 'Bearer '
 
 export type AuthenticateRequestOptions = {
   jwtKey: JwtKey
-  issuer?: string
-  audience?: string
+  issuer: string
+  audience: string
   authorizedParties?: readonly string[]
   clockToleranceSec?: number
   now?: number
-  // 无默认 cookie 名,避免把 Core opaque refresh 误当 JWT。
+  /**
+   * @deprecated Non-browser callers that set `Cookie` themselves. No default; never a Core
+   * `__Host-xid.rt.*` name. An ML-DSA-65 signature alone exceeds 4,096 bytes, so browsers use
+   * Bearer, same-origin `sessionTokenExchange`, or a server-side session.
+   */
   jwtCookieName?: string
   // endpoint 必须解析到 request 的 exact origin。
   sessionTokenExchange?: SessionTokenExchangeOptions
@@ -35,7 +39,7 @@ export type SignedInState = {
 
 export type SignedOutState = {
   isSignedIn: false
-  reason: 'no_token' | SessionTokenExchangeError | VerifyTokenError
+  reason: 'no_token' | 'sender_proof_required' | SessionTokenExchangeError | VerifyTokenError
 }
 
 export type RequestState = SignedInState | SignedOutState
@@ -102,6 +106,7 @@ export async function authenticateRequest(
   }
 
   const claims = result.value
+  if (claims.cnf !== undefined) return { isSignedIn: false, reason: 'sender_proof_required' }
   return {
     isSignedIn: true,
     userId: claims.sub,

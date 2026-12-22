@@ -1,4 +1,4 @@
-<!-- xid-translation source=docs/deployment.md source-commit=working-tree source-blob=7c6fd960073ae6c2250c8bf50b52cb4b573bdc99 -->
+<!-- xid-translation source=docs/deployment.md source-commit=working-tree source-blob=58d270075d3aac6a1ec6f626c642003fbbe90e55 -->
 
 > Translation of `docs/deployment.md` at commit `5d55b0c`. The English version is authoritative.
 > 本文是 [`docs/deployment.md`](../deployment.md) 的中文翻译,英文版为准。两版不一致时以英文版为准。
@@ -667,7 +667,7 @@ POST /admin/bootstrap
 - 必须在 D1 空库状态执行。
 - D1 已存在任意 `instances` 行时返回 `409 already_initialized`,不会重复创建。
 - 配置 `BOOTSTRAP_TOKEN` 后,请求必须带 `X-Bootstrap-Token`。
-- 首次执行会创建 instance、default organization、instance ES256 signing key、初始 super admin user、`instance_manager` manager assignment。
+- 首次执行会创建 instance、default organization、instance ML-DSA-65 signing key、初始 super admin user、`instance_manager` manager assignment。
 - 这些 relational resource 在一个 D1 batch transaction 中提交。任一 statement 失败都会回滚完整 bootstrap,因此可以用同一请求重试,不会被半成品 `instances` row 卡住。
 - 初始 super admin user 的 `users.primary_email_id` 必须指向 `user_emails.is_primary=1` 的邮箱行。
 - multi tenant 模式下默认 OIDC、Magic Link、Email verification、password reset 等 JWT 签发均使用 instance signing key。default organization 不作为独立 issuer 签发方。Email OTP 不签发 JWT,只发送短期验证码并在 D1 存 hash。
@@ -684,8 +684,9 @@ POST /admin/bootstrap/repair
 行为:
 
 - 必须配置 `BOOTSTRAP_TOKEN`,且请求必须带 `X-Bootstrap-Token`。
-- 只扫描 active 顶层 org。
-- 只为缺失 active、next、retiring signing key 的 instance 创建 ES256 active signing key。
+- 每次请求最多扫描 20 个 active instance。
+- 为每个没有 active ML-DSA-65 signing key 的 instance 创建 active ML-DSA-65 signing key。从不创建 classical key。
+- 逐个生成并写入 key。运行时无法生成 ML-DSA-65 key 时,请求返回 503 `temporarily_unavailable`;已为前面 instance 写入的 key 保留,`primary_email_id` 修复不会执行。
 - 使用 Worker 运行时 `env.KEK` 信封加密私钥,响应只返回 `instanceId` 和 `kid`。
 - 用于修复 instance signing key 缺失或用户缺失 `primary_email_id` 的历史数据。
 

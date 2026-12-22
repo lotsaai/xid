@@ -1,5 +1,5 @@
 // Astro SSR middleware:认证结果写入 locals.xidAuth。
-// locals 仅服务端可见;JWT 来自 Bearer / 应用 JWT cookie / 显式同源 exchange。
+// locals is server-only. JWT sources: Bearer, explicit same-origin exchange, deprecated non-browser jwtCookieName.
 // 永不本地验证 Core __Host-xid.rt.* opaque refresh token。
 
 import { authenticateRequest } from '@xid-kit/backend'
@@ -60,6 +60,7 @@ export function createXidMiddleware(options: XidMiddlewareOptions): AstroMiddlew
   const {
     jwtKey,
     issuer,
+    audience,
     authorizedParties,
     jwtCookieName,
     sessionTokenExchange,
@@ -74,7 +75,8 @@ export function createXidMiddleware(options: XidMiddlewareOptions): AstroMiddlew
   ): Promise<Response> {
     const requestState = await authenticateRequest(context.request, {
       jwtKey,
-      ...(issuer ? { issuer } : {}),
+      issuer,
+      audience,
       ...(authorizedParties ? { authorizedParties } : {}),
       ...(jwtCookieName ? { jwtCookieName } : {}),
       ...(sessionTokenExchange ? { sessionTokenExchange } : {}),

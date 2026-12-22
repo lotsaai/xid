@@ -705,7 +705,7 @@ Behaviour:
 - Must run against an empty D1 database.
 - Returns `409 already_initialized` when any `instances` row already exists; it never creates a second one.
 - Once `BOOTSTRAP_TOKEN` is configured, the request must carry `X-Bootstrap-Token`.
-- The first run creates the instance, the default organization, the instance ES256 signing key, the initial super admin user, and an `instance_manager` manager assignment.
+- The first run creates the instance, the default organization, the instance ML-DSA-65 signing key, the initial super admin user, and an `instance_manager` manager assignment.
 - Those relational resources are committed in one D1 batch transaction. Any statement failure rolls back the complete bootstrap, so the same request can be retried instead of being blocked by a partial `instances` row.
 - The initial super admin user's `users.primary_email_id` must point at a `user_emails` row with `is_primary=1`.
 - In multi-tenant mode the instance signing key signs every default JWT: OIDC, Magic Link, email verification, password reset. The default organization is not an independent issuer. Email OTP signs no JWT at all; it sends a short-lived code and stores only its hash in D1.
@@ -722,8 +722,9 @@ POST /admin/bootstrap/repair
 Behaviour:
 
 - Requires `BOOTSTRAP_TOKEN` to be configured, and the request must carry `X-Bootstrap-Token`.
-- Scans active top-level orgs only.
-- Creates an ES256 active signing key only for instances that have no active, next or retiring signing key.
+- Scans up to 20 active instances per request.
+- Creates an active ML-DSA-65 signing key for each instance that has no active ML-DSA-65 signing key. It never creates a classical key.
+- Generates and inserts each key in turn. If the runtime cannot generate an ML-DSA-65 key, the request returns 503 `temporarily_unavailable`; keys already inserted for earlier instances remain, and the primary email repair does not run.
 - Envelope-encrypts the private key with the Worker runtime `env.KEK`; the response returns only `instanceId` and `kid`.
 - Use it to repair legacy data where the instance signing key is missing or a user has no `primary_email_id`.
 

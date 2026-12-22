@@ -1,5 +1,5 @@
-// /introspect on a migrated SQLite D1 for access tokens the local /token route issues, classical
-// ES256 and ML-DSA-65: the verified cnf of an mTLS-bound (x5t#S256) or DPoP-bound (jkt) token is
+// /introspect on a migrated SQLite D1 for the ML-DSA-65 access tokens the local /token route issues,
+// for clients with and without signing settings (neither changes the algorithm): the verified cnf of an mTLS-bound (x5t#S256) or DPoP-bound (jkt) token is
 // echoed, an unbound token has none, and a cnf this issuer never writes is not reported as unbound.
 // Malformed, invalid, expired and revoked tokens stay active:false and still try the refresh lane;
 // a key, native verifier or denylist outage is server_error and never reaches the refresh lane.
@@ -56,11 +56,11 @@ const CTX: TenantContext = {
       sessionTokenTtlSec: 60,
       refreshIdleTimeoutDays: 30,
       refreshAbsoluteTimeoutDays: 7,
-      mlDsaClientCredentials: true,
     },
   },
 }
 
+// 'classical': a client and resource with no ML-DSA-65 setting; /token still signs ML-DSA-65.
 type Lane = 'classical' | 'pq'
 type Binding = 'unbound' | 'mtls' | 'dpop'
 
@@ -212,8 +212,10 @@ async function issue(lane: Lane, binding: Binding): Promise<{ token: string; jkt
   )
   expect(res.status).toBe(200)
   const token = ((await res.json()) as { access_token: string }).access_token
-  expect(JSON.parse(base64UrlDecodeToString(token.split('.')[0] ?? ''))).toMatchObject({
-    alg: pq ? 'ML-DSA-65' : 'ES256',
+  expect(JSON.parse(base64UrlDecodeToString(token.split('.')[0] ?? ''))).toEqual({
+    alg: 'ML-DSA-65',
+    kid: PQ_A.kid,
+    typ: 'at+jwt',
   })
   return dpop ? { token, jkt: dpop.jkt } : { token }
 }
@@ -250,122 +252,125 @@ function rejectImport(name: string) {
 
 const reachedRefresh = (sql: string[]) => sql.some((s) => /refresh_tokens/i.test(s))
 
-describe.each(['classical', 'pq'] as const)('%s access token introspection binding', (lane) => {
-  it('echoes the verified x5t#S256 of an mTLS-bound token as Bearer', async () => {
-    db = await seed()
-    const { token } = await issue(lane, 'mtls')
-    expect(claimsOf(token).cnf).toEqual({ 'x5t#S256': X5T })
+describe.each(['classical', 'pq'] as const)(
+  '%s-client access token introspection binding',
+  (lane) => {
+    it('echoes the verified x5t#S256 of an mTLS-bound token as Bearer', async () => {
+      db = await seed()
+      const { token } = await issue(lane, 'mtls')
+      expect(claimsOf(token).cnf).toEqual({ 'x5t#S256': X5T })
 
-    const body = await inspect(token)
-    expect(body).toMatchObject({ active: true, token_type: 'Bearer' })
-    expect(body.cnf).toEqual({ 'x5t#S256': X5T })
-  })
+      const body = await inspect(token)
+      expect(body).toMatchObject({ active: true, token_type: 'Bearer' })
+      expect(body.cnf).toEqual({ 'x5t#S256': X5T })
+    })
 
-  it('issues no token, bound or unbound, for a malformed verified fingerprint', async () => {
-    db = await seed()
-    for (const fingerprint of [
-      'AB:CD:EF:12',
-      DIGEST_HEX.slice(2),
-      `${DIGEST_HEX}00`,
-      'zz'.repeat(32),
-    ]) {
-      const res = await post(
-        '/token',
-        {
-          grant_type: 'client_credentials',
-          scope: 'api.read',
-          client_id: lane === 'pq' ? 'cli_pq_mtls' : 'cli_es_mtls',
-          ...(lane === 'pq' ? { resource: PQ_AUDIENCE } : {}),
-        },
-        {
-          headers: {
-            'x-mock-tls-client-auth': JSON.stringify({
-              ...(JSON.parse(TLS_HEADER) as object),
-              certFingerprintSHA256: fingerprint,
-            }),
+    it('issues no token, bound or unbound, for a malformed verified fingerprint', async () => {
+      db = await seed()
+      for (const fingerprint of [
+        'AB:CD:EF:12',
+        DIGEST_HEX.slice(2),
+        `${DIGEST_HEX}00`,
+        'zz'.repeat(32),
+      ]) {
+        const res = await post(
+          '/token',
+          {
+            grant_type: 'client_credentials',
+            scope: 'api.read',
+            client_id: lane === 'pq' ? 'cli_pq_mtls' : 'cli_es_mtls',
+            ...(lane === 'pq' ? { resource: PQ_AUDIENCE } : {}),
           },
-        },
+          {
+            headers: {
+              'x-mock-tls-client-auth': JSON.stringify({
+                ...(JSON.parse(TLS_HEADER) as object),
+                certFingerprintSHA256: fingerprint,
+              }),
+            },
+          },
+        )
+        expect([fingerprint, res.status]).toEqual([fingerprint, 500])
+        expect(await res.json()).not.toHaveProperty('access_token')
+      }
+    })
+
+    it('keeps DPoP: token_type DPoP and cnf.jkt only', async () => {
+      db = await seed()
+      const { token, jkt } = await issue(lane, 'dpop')
+
+      const body = await inspect(token)
+      expect(body).toMatchObject({ active: true, token_type: 'DPoP' })
+      expect(body.cnf).toEqual({ jkt })
+    })
+
+    it('reports an unbound token as Bearer without cnf', async () => {
+      db = await seed()
+      const { token } = await issue(lane, 'unbound')
+
+      const body = await inspect(token)
+      expect(body).toMatchObject({ active: true, token_type: 'Bearer' })
+      expect(body).not.toHaveProperty('cnf')
+    })
+
+    it('reads a revoked bound token inactive', async () => {
+      db = await seed()
+      const { token } = await issue(lane, 'mtls')
+      const owner = lane === 'pq' ? 'cli_pq_mtls' : 'cli_es_mtls'
+      const revoked = await post(
+        '/revoke',
+        { token, token_type_hint: 'access_token', client_id: owner },
+        { headers: { 'x-mock-tls-client-auth': TLS_HEADER } },
       )
-      expect([fingerprint, res.status]).toEqual([fingerprint, 500])
-      expect(await res.json()).not.toHaveProperty('access_token')
-    }
-  })
+      expect(revoked.status).toBe(200)
+      await expect(inspect(token)).resolves.toEqual({ active: false })
+    })
 
-  it('keeps DPoP: token_type DPoP and cnf.jkt only', async () => {
-    db = await seed()
-    const { token, jkt } = await issue(lane, 'dpop')
+    it('reads an expired bound token inactive and still tries the refresh lane', async () => {
+      db = await seed()
+      const { token } = await issue(lane, 'mtls')
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(((claimsOf(token).exp ?? 0) + 61) * 1000)
+      const recorded = env()
 
-    const body = await inspect(token)
-    expect(body).toMatchObject({ active: true, token_type: 'DPoP' })
-    expect(body.cnf).toEqual({ jkt })
-  })
+      await expect(inspect(token, recorded.env)).resolves.toEqual({ active: false })
+      expect(reachedRefresh(recorded.sql)).toBe(true)
+    })
 
-  it('reports an unbound token as Bearer without cnf', async () => {
-    db = await seed()
-    const { token } = await issue(lane, 'unbound')
+    it('fails with server_error on a denylist outage and never reaches the refresh lane', async () => {
+      db = await seed()
+      const { token } = await issue(lane, 'mtls')
+      const failing = env(/access_token_revocations/i)
 
-    const body = await inspect(token)
-    expect(body).toMatchObject({ active: true, token_type: 'Bearer' })
-    expect(body).not.toHaveProperty('cnf')
-  })
+      const res = await introspect(token, failing.env)
+      expect(res.status).toBe(500)
+      expect(await res.json()).toEqual({ code: 'server_error' })
+      expect(reachedRefresh(failing.sql)).toBe(false)
+    })
 
-  it('reads a revoked bound token inactive', async () => {
-    db = await seed()
-    const { token } = await issue(lane, 'mtls')
-    const owner = lane === 'pq' ? 'cli_pq_mtls' : 'cli_es_mtls'
-    const revoked = await post(
-      '/revoke',
-      { token, token_type_hint: 'access_token', client_id: owner },
-      { headers: { 'x-mock-tls-client-auth': TLS_HEADER } },
-    )
-    expect(revoked.status).toBe(200)
-    await expect(inspect(token)).resolves.toEqual({ active: false })
-  })
+    it('fails with server_error when the native verifier is unavailable', async () => {
+      db = await seed()
+      const { token } = await issue(lane, 'dpop')
+      rejectImport('ML-DSA-65')
+      const recorded = env()
 
-  it('reads an expired bound token inactive and still tries the refresh lane', async () => {
-    db = await seed()
-    const { token } = await issue(lane, 'mtls')
-    vi.useFakeTimers({ toFake: ['Date'] })
-    vi.setSystemTime(((claimsOf(token).exp ?? 0) + 61) * 1000)
-    const recorded = env()
+      const res = await introspect(token, recorded.env)
+      expect(res.status).toBe(500)
+      expect(await res.json()).toEqual({ code: 'server_error' })
+      expect(reachedRefresh(recorded.sql)).toBe(false)
+    })
 
-    await expect(inspect(token, recorded.env)).resolves.toEqual({ active: false })
-    expect(reachedRefresh(recorded.sql)).toBe(true)
-  })
+    it('authenticates the caller before any verifier outage can surface', async () => {
+      db = await seed()
+      const { token } = await issue(lane, 'mtls')
+      rejectImport('ML-DSA-65')
 
-  it('fails with server_error on a denylist outage and never reaches the refresh lane', async () => {
-    db = await seed()
-    const { token } = await issue(lane, 'mtls')
-    const failing = env(/access_token_revocations/i)
-
-    const res = await introspect(token, failing.env)
-    expect(res.status).toBe(500)
-    expect(await res.json()).toEqual({ code: 'server_error' })
-    expect(reachedRefresh(failing.sql)).toBe(false)
-  })
-
-  it('fails with server_error when the native verifier is unavailable', async () => {
-    db = await seed()
-    const { token } = await issue(lane, 'dpop')
-    rejectImport(lane === 'pq' ? 'ML-DSA-65' : 'ECDSA')
-    const recorded = env()
-
-    const res = await introspect(token, recorded.env)
-    expect(res.status).toBe(500)
-    expect(await res.json()).toEqual({ code: 'server_error' })
-    expect(reachedRefresh(recorded.sql)).toBe(false)
-  })
-
-  it('authenticates the caller before any verifier outage can surface', async () => {
-    db = await seed()
-    const { token } = await issue(lane, 'mtls')
-    rejectImport(lane === 'pq' ? 'ML-DSA-65' : 'ECDSA')
-
-    const res = await introspect(token, undefined, 'cli_other')
-    expect(res.status).toBe(401)
-    await expect(res.json()).resolves.toMatchObject({ error: 'invalid_client' })
-  })
-})
+      const res = await introspect(token, undefined, 'cli_other')
+      expect(res.status).toBe(401)
+      await expect(res.json()).resolves.toMatchObject({ error: 'invalid_client' })
+    })
+  },
+)
 
 describe('access token introspection outside the bound lanes', () => {
   it('reads malformed and wrongly signed tokens inactive through the refresh lane', async () => {

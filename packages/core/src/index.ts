@@ -4,6 +4,15 @@ export const PACKAGE = '@xid-kit/core'
 
 export { XidClient } from './client'
 export { BrowserOidcError } from './browser-oidc'
+export { XidJwksCache, xidIssuerOrigin, type XidJwksOptions } from './xid-jwks'
+export {
+  verifyXidJwt,
+  readXidJwks,
+  type XidJwtError,
+  type XidKeySet,
+  type XidPublicJwk,
+  type XidVerifyKey,
+} from './xid-jwt'
 export { executeBrowserSamlLogout } from './saml-logout'
 export type { BrowserSamlLogoutAction, SignOutResponse } from './saml-logout'
 

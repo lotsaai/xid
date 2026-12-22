@@ -32,8 +32,14 @@ type AuthenticateRequestFn = (
   req: Request,
   opts: {
     jwtKey: unknown
-    issuer?: string
+    issuer: string
+    audience: string
     authorizedParties?: readonly string[]
+    /**
+     * @deprecated Non-browser callers that set `Cookie` themselves. No default; never a Core
+     * `__Host-xid.rt.*` name. An ML-DSA-65 signature alone exceeds 4,096 bytes, so browsers use
+     * Bearer, same-origin `sessionTokenExchange`, or a server-side session.
+     */
     jwtCookieName?: string
     sessionTokenExchange?: {
       endpoint?: string
@@ -46,9 +52,14 @@ type AuthenticateRequestFn = (
 export type HandleXidOptions = {
   // 同 @xid-kit/backend JwtKey；通常 JSON.parse(process.env.XID_JWT_KEY)
   jwtKey: unknown
-  issuer?: string
+  issuer: string
+  audience: string
   authorizedParties?: readonly string[]
-  // 应用侧 short-lived JWT cookie，无库内默认名
+  /**
+   * @deprecated Non-browser callers that set `Cookie` themselves. No default; never a Core
+   * `__Host-xid.rt.*` name. An ML-DSA-65 signature alone exceeds 4,096 bytes, so browsers use
+   * Bearer, same-origin `sessionTokenExchange`, or a server-side session.
+   */
   jwtCookieName?: string
   // 同源 Core opaque cookie 换 short-lived JWT
   sessionTokenExchange?: {
@@ -92,6 +103,7 @@ export function handleXid(options: HandleXidOptions) {
   const {
     jwtKey,
     issuer,
+    audience,
     authorizedParties,
     jwtCookieName,
     sessionTokenExchange,
@@ -120,7 +132,8 @@ export function handleXid(options: HandleXidOptions) {
 
     const requestState = await authenticateRequest(cleanRequest, {
       jwtKey,
-      ...(issuer ? { issuer } : {}),
+      issuer,
+      audience,
       ...(authorizedParties ? { authorizedParties } : {}),
       ...(jwtCookieName ? { jwtCookieName } : {}),
       ...(sessionTokenExchange ? { sessionTokenExchange } : {}),

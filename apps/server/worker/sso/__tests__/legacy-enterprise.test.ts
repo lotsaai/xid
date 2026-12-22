@@ -105,7 +105,6 @@ function buildApp() {
       tenantId: 'tenant-1',
       issuer: 'https://tenant-1.xid.dev',
       rpId: 'tenant-1.xid.dev',
-      signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
       policy: { hostedAuth: ENTERPRISE_SSO_ENABLED },
     })
     await next()
@@ -217,7 +216,6 @@ describe('enterprise legacy protocols', () => {
           tenantId: 'tenant-1',
           issuer: 'https://tenant-1.xid.dev',
           rpId: 'tenant-1.xid.dev',
-          signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
           policy: { hostedAuth: ENTERPRISE_SSO_ENABLED },
         },
       },

@@ -2,6 +2,8 @@
 
 **Status: implemented.** `sdk/ios` has a complete Swift package with source and tests; `swift test` passes (compiled on macOS targeting iOS). Real IdP round-trip (L4) and real iOS simulator/device testing are pending.
 
+> **Incompatible with XID-issued ID tokens (deferred).** XID signs ID tokens with ML-DSA-65 only. This SDK still verifies ID tokens with ES256/RS256/PS256 only, so sign-in with an ID token fails. ML-DSA-65 support is deferred; see [docs/design/11-native-pq-verification.md](../design/11-native-pq-verification.md).
+
 XID publishes no packages to any registry. Use this SDK from the XID repository as a Swift Package Manager local package.
 
 ## What is implemented

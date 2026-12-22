@@ -1,6 +1,10 @@
 // OAuth callback：强制 state（CSRF）与 PKCE code_verifier；return_to 仅允许相对路径防开放重定向；公开客户端 token 请求不含 client_secret。
 
-import { XID_SESSION_RETURN_TO_KEY } from './types'
+import {
+  XID_SESSION_ACCESS_TOKEN_KEY,
+  XID_SESSION_REFRESH_TOKEN_KEY,
+  XID_SESSION_RETURN_TO_KEY,
+} from './types'
 import type { XidSessionStorage } from './types'
 import { setTokensInSession } from './session'
 
@@ -96,11 +100,6 @@ export async function handleCallback(
   // PKCE 单次使用，交换后立即清除。
   session.unset('xid:code_verifier')
 
-  setTokensInSession(session, {
-    accessToken: tokenResult.value.access_token,
-    ...(tokenResult.value.refresh_token ? { refreshToken: tokenResult.value.refresh_token } : {}),
-  })
-
   // 优先级：query return_to -> session return_to -> defaultReturnTo -> /；query 侧必须经相对路径校验。
   const rawReturnTo = url.searchParams.get('return_to')
   const sessionReturnTo = session.get(XID_SESSION_RETURN_TO_KEY) ?? undefined
@@ -116,7 +115,20 @@ export async function handleCallback(
 
   session.unset(XID_SESSION_RETURN_TO_KEY)
 
-  const setCookieValue = await options.sessionStorage.commitSession(session)
+  // Rotate the session ID on sign-in to prevent fixation: carry the remaining state into a new
+  // record, then delete the pre-login record before persisting the tokens. Previous tokens are never
+  // carried over, so a response without refresh_token cannot pair a new access token with an old one.
+  const authenticated = await options.sessionStorage.getSession(null)
+  for (const [key, value] of Object.entries(session.data)) {
+    if (key === XID_SESSION_ACCESS_TOKEN_KEY || key === XID_SESSION_REFRESH_TOKEN_KEY) continue
+    authenticated.set(key, value)
+  }
+  setTokensInSession(authenticated, {
+    accessToken: tokenResult.value.access_token,
+    ...(tokenResult.value.refresh_token ? { refreshToken: tokenResult.value.refresh_token } : {}),
+  })
+  await options.sessionStorage.destroySession(session)
+  const setCookieValue = await options.sessionStorage.commitSession(authenticated)
   const redirectFn = await getRemixRedirect()
   const response = redirectFn(returnTo, {
     headers: { 'Set-Cookie': setCookieValue },

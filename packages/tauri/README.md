@@ -222,6 +222,11 @@ All keys are namespaced under `xid.*`:
 | `xid.pkce_verifier` | Ephemeral PKCE verifier (cleared after exchange)           |
 | `xid.oauth_state`   | Ephemeral OAuth state (cleared after exchange)             |
 
+Code exchange and session restore verify the XID access JWT with native Web Crypto ML-DSA-65,
+using public AKP keys from the configured issuer. The token must be for the configured client.
+WebViews without native ML-DSA-65 cannot establish a session. This SDK does not implement sender
+proofs and does not accept sender-constrained access tokens as local sessions.
+
 Session reads, new code exchange, `signOut()` and expired-session cleanup remove the legacy
 `xid.refresh_token` key written by older SDK builds. The current SDK never reads or writes that key.
 

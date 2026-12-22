@@ -60,6 +60,8 @@ export default {
     const state = await authenticateRequest(request, {
       jwtKey: env.XID_JWKS_PUBLIC_KEY,
       issuer: 'https://xid.dev',
+      // /v1/sessions/token JWTs use the issuer as their audience.
+      audience: 'https://xid.dev',
       // Only when /v1/sessions/token on this exact origin is routed to XID Core:
       sessionTokenExchange: { endpoint: '/v1/sessions/token' },
     })
@@ -77,9 +79,13 @@ Core's trusted `POST /v1/sessions/token` route, then verifies the returned short
 endpoint is rejected if it resolves to another origin.
 
 For a separate application origin, send a short-lived JWT as
-`Authorization: Bearer <token>`. Alternatively, place that JWT in an application-owned HttpOnly
-cookie and explicitly set `jwtCookieName`. Do not copy or forward a Core refresh cookie across
-origins.
+`Authorization: Bearer <token>`. For browser navigation, keep the application's own opaque
+server-side session (a small session-ID cookie) and attach the JWT from it on the server. Do not
+copy or forward a Core refresh cookie across origins.
+
+Do not store the JWT in a browser cookie: an ML-DSA-65 signature alone is 4,412 base64url
+characters, more than the 4,096 bytes browsers commonly allow per cookie. The deprecated
+`jwtCookieName` option remains only for non-browser callers that set a `Cookie` header themselves.
 
 ## Exported API
 
@@ -115,7 +121,7 @@ origins.
 | `JwksCacheOptions`            | Constructor options for `JwksCache`: jwksUri, ttlSec, fetchFn                                  |
 | `VerifyTokenOptions`          | Options for `verifyToken`: jwtKey, issuer, audience, authorizedParties, clockToleranceSec, now |
 | `VerifyTokenError`            | Structured error returned when token verification fails (expected failure; not thrown)         |
-| `AuthenticateRequestOptions`  | Verification options plus jwtCookieName and sessionTokenExchange                               |
+| `AuthenticateRequestOptions`  | Verification options plus sessionTokenExchange and deprecated non-browser jwtCookieName        |
 | `SessionTokenExchangeOptions` | Same-origin endpoint, server fetcher, and abort signal for Core cookie-to-JWT exchange         |
 | `RequestState`                | Discriminated union: `SignedInState` or `SignedOutState`                                       |
 | `SignedInState`               | Valid signed JWT state with `userId`, optional `sessionId`, and verified `claims`              |

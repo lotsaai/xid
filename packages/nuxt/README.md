@@ -111,7 +111,9 @@ import { createXidServerMiddleware } from '@xid-kit/nuxt'
 export default createXidServerMiddleware({
   // jwtKey: PublicJwk | PublicJwk[] -- JWKS public key(s) for networkless verification
   jwtKey: JSON.parse(process.env.XID_JWKS_PUBLIC_KEY!),
-  issuer: 'https://acme.xid.dev',
+  issuer: 'https://xid.dev',
+  // /v1/sessions/token JWTs use the issuer as their audience.
+  audience: 'https://xid.dev',
   // Required for Core browser sessions when this path is routed to Core on the same origin.
   sessionTokenExchange: { endpoint: '/v1/sessions/token' },
   // Required on H3 v1 Node/Nitro when req.url is relative.
@@ -163,16 +165,17 @@ hooks such as `fetcher`, `tokenCache`, `now`, and `secretKey` are intentionally 
 
 #### `XidServerMiddlewareOptions`
 
-| Field                   | Type                                         | Description                                                   |
-| ----------------------- | -------------------------------------------- | ------------------------------------------------------------- |
-| `jwtKey`                | `JwtKey`                                     | JWKS public key(s) for networkless JWT verification           |
-| `issuer?`               | `string`                                     | Expected issuer (multi-tenant)                                |
-| `authorizedParties?`    | `readonly string[]`                          | azp whitelist                                                 |
-| `jwtCookieName?`        | `string`                                     | Explicit application-owned short-lived JWT cookie             |
-| `sessionTokenExchange?` | `SessionTokenExchangeOptions`                | Exact same-origin Core opaque-cookie to JWT exchange          |
-| `requestOrigin?`        | `string`                                     | Trusted app origin for relative H3 v1 Node/Nitro request URLs |
-| `protectedRoutes?`      | `readonly string[]`                          | Route prefixes requiring auth (returns 401 if not signed in)  |
-| `onUnauthenticated?`    | `(event) => { statusCode, message } \| null` | Custom auth failure handler                                   |
+| Field                   | Type                                         | Description                                                     |
+| ----------------------- | -------------------------------------------- | --------------------------------------------------------------- |
+| `jwtKey`                | `JwtKey`                                     | JWKS public key(s) for networkless JWT verification             |
+| `issuer`                | `string`                                     | Expected issuer (multi-tenant)                                  |
+| `audience`              | `string`                                     | Expected `aud`; one value per middleware                        |
+| `authorizedParties?`    | `readonly string[]`                          | azp whitelist                                                   |
+| `jwtCookieName?`        | `string`                                     | Deprecated, non-browser only (PQ JWT exceeds 4,096-byte cookie) |
+| `sessionTokenExchange?` | `SessionTokenExchangeOptions`                | Exact same-origin Core opaque-cookie to JWT exchange            |
+| `requestOrigin?`        | `string`                                     | Trusted app origin for relative H3 v1 Node/Nitro request URLs   |
+| `protectedRoutes?`      | `readonly string[]`                          | Route prefixes requiring auth (returns 401 if not signed in)    |
+| `onUnauthenticated?`    | `(event) => { statusCode, message } \| null` | Custom auth failure handler                                     |
 
 ### Composables (re-exported from @xid-kit/vue)
 
@@ -191,6 +194,6 @@ hooks such as `fetcher`, `tokenCache`, `now`, and `secretKey` are intentionally 
 - `event.context.xidAuth` is server-side only; it is never sent to the browser.
 - The middleware strips any client-supplied auth tokens and re-injects only the verified result.
 - The middleware never verifies `__Host-xid.rt.*` locally. Same-origin Core sessions use
-  `POST /v1/sessions/token`; separate origins require a Bearer/JWT handoff.
+  `POST /v1/sessions/token`; separate origins send the JWT as `Authorization: Bearer`.
 - For production, ensure the server middleware is registered as a global Nitro middleware
   (file placed in `server/middleware/`) so it covers all routes.

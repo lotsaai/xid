@@ -32,12 +32,13 @@ from xid import XidClient
 # 长寿命对象,应用启动时构造一次
 client = XidClient(
     issuer="https://xid.dev",   # 或自托管地址
-    audience="https://api.yourapp.com",  # 可选:校验 aud claim
+    audience="https://api.yourapp.com",  # Required for token verification.
 )
 
 # 纯 networkless(预置 JWKS,不发 HTTP)
 client = XidClient(
     issuer="https://xid.dev",
+    audience="https://api.yourapp.com",
     preset_jwks={"keys": [...]},  # 从控制台或 /.well-known/jwks.json 导出
 )
 ```
@@ -74,6 +75,9 @@ else:
 
 Core 的 `__Host-xid.rt.*` cookie 是 opaque session handle,SDK 不会扫描或本地验证它。应用
 如需自己的 JWT cookie fallback,必须在构造时显式传入 `cookie_name`。
+Browsers send the JWT as `Authorization: Bearer` or use the same-origin Core exchange. The cookie
+option is compatibility input for non-browser callers that set the `Cookie` header themselves: an
+ML-DSA-65 signature alone exceeds 4,096 bytes, so a browser cannot hold the JWT in a cookie.
 
 ### 将 Core browser session 交换为 JWT
 
@@ -118,7 +122,7 @@ from fastapi import FastAPI, Depends, HTTPException, Request
 from xid import XidClient, TokenClaims
 
 app = FastAPI()
-xid = XidClient(issuer="https://xid.dev")
+xid = XidClient(issuer="https://xid.dev", audience="https://api.yourapp.com")
 
 @app.on_event("shutdown")
 async def shutdown():
@@ -144,10 +148,11 @@ async def me(claims: TokenClaims = Depends(require_auth)):
 | 参数               | 类型                              | 默认值                 | 说明                                                |
 | ------------------ | --------------------------------- | ---------------------- | --------------------------------------------------- |
 | issuer             | str                               | 必填                   | XID issuer URL                                      |
-| audience           | str / list[str] / None            | None                   | 期望的 aud claim;None 跳过校验                      |
+| audience           | str / list[str] / None            | None                   | Resource audience; required for verification. |
+| tenant_id          | str / None                        | None                   | When set, require an exact signed tenant ID. |
 | jwks_ttl           | int                               | 3600                   | JWKS 内存缓存 TTL(秒)                               |
 | http_timeout       | float                             | 10.0                   | JWKS 拉取超时(秒)                                   |
-| cookie_name        | str / None                        | None                   | 应用自有 JWT cookie 名;None 时禁用 cookie fallback |
+| cookie_name        | str / None                        | None                   | 应用自有 JWT cookie 名;None 时禁用 cookie fallback; non-browser compatibility only |
 | leeway             | int                               | 0                      | JWT exp/iat 时钟偏差容忍(秒)                        |
 | nbf_leeway_seconds | int / None                        | None                   | nbf 独立 leeway;None 时与 `leeway` 相同             |
 | preset_jwks        | dict / None                       | None                   | 预置 JWKS 文档,跳过 HTTP 拉取                       |
@@ -156,14 +161,20 @@ async def me(claims: TokenClaims = Depends(require_auth)):
 | logger             | logging.Logger / None             | None                   | SDK 内部 logger(如 JWK 解析 warning)                |
 | external_cache     | JwksExternalCache / None          | None                   | 多 worker JWKS 外部缓存(Redis 等)                   |
 
+`external_cache` must enforce the TTL passed to `set`. A snapshot hit answers that lookup
+only and is not copied into memory, so lookups read the store again until an origin fetch.
+
 ### `await client.verify_token(token, *, audience) -> TokenClaims`
+
+Accepts only XID ML-DSA-65 access tokens against trusted HTTPS or preset JWKS.
+Classical JWTs, ID tokens and sender-constrained tokens are not accepted.
 
 验证 JWT access token。失败抛 `TokenVerificationError`。
 
 ### `await client.authenticate_request(headers, cookies, *, audience) -> AuthStatus`
 
 默认从 Bearer header 提取并验证 token。仅在显式配置 `cookie_name` 时读取该应用自有 JWT
-cookie。不抛异常,通过 `AuthStatus.authenticated` 判断。
+cookie (non-browser callers only)。不抛异常,通过 `AuthStatus.authenticated` 判断。
 
 ### `await client.exchange_session_token(*, incoming_request_url, cookie_header, endpoint, http_client) -> str`
 

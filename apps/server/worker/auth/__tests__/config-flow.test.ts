@@ -81,7 +81,6 @@ function tenant(
     tenantId,
     issuer: 'https://xid.dev',
     rpId: unresolvedRoot ? 'xid.dev' : `${tenantId}.xid.dev`,
-    signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
     policy: {
       hostedAuth: {
         identifierMode: 'email',

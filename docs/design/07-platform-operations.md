@@ -28,10 +28,12 @@
 - Queue dead-letter operations: redacted metadata for every business Queue, per-queue counts,
   encrypted replay of one message or up to 25 messages from one source Queue with a per-message
   result, and an auditable operator action
-- Signing keys: the instance settings page lists the `next`, `active`, and `retiring` keys. Promoting
-  a `next` key to active (rotation step 3) is an explicit action that needs a fresh step-up and is
-  allowed only after the key has been published for the JWKS cache TTL; it writes
-  `platform.signing_key.activated`
+- Signing keys: the instance settings page lists the `next`, `active`, and `retiring` ML-DSA-65
+  keys; classical keys are never listed. Promoting a `next` key to active (rotation step 3) is an
+  explicit action that needs a fresh step-up and is allowed only after the key has been published
+  for the JWKS cache TTL; it writes `platform.signing_key.activated`. The daily cron publishes the
+  `next` key (`platform.signing_key.published` when an Instance Manager publishes one instead); see
+  chapter 00 section 7.1
 - Instance settings also show read-only deployment state for bot protection, email sending, custom
   domains, and the billing adapter (`configured`, `not_configured`, or `misconfigured` for a partial
   pair) without exposing any secret

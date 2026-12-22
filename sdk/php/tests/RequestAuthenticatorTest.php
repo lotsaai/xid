@@ -16,25 +16,22 @@ use Xid\Tests\Support\TestHelpers;
  */
 final class RequestAuthenticatorTest extends TestCase
 {
-    private \OpenSSLAsymmetricKey $ecKey;
+    private \OpenSSLAsymmetricKey $pqKey;
     /** @var array<string, mixed> */
-    private array $ecJwks;
+    private array $pqJwks;
     private JwtVerifier $verifier;
 
     protected function setUp(): void
     {
-        $this->ecKey = openssl_pkey_new([
-            'curve_name' => 'prime256v1',
-            'private_key_type' => OPENSSL_KEYTYPE_EC,
-        ]);
-        $this->ecJwks = TestHelpers::ecKeyToJwksArray($this->ecKey, 'test-kid');
-        $cache = TestHelpers::makeMockJwksCache($this->ecJwks);
+        $this->pqKey = TestHelpers::pqKey();
+        $this->pqJwks = TestHelpers::pqKeyToJwksArray($this->pqKey, 'test-kid');
+        $cache = TestHelpers::makeMockJwksCache($this->pqJwks);
         $this->verifier = new JwtVerifier($cache, 'https://xid.dev', 'my_client_id', 60);
     }
 
     public function test_bearer_header_extracts_and_verifies(): void
     {
-        $token = TestHelpers::buildEs256Jwt($this->ecKey, TestHelpers::validPayload());
+        $token = TestHelpers::buildPqJwt($this->pqKey, TestHelpers::validPayload());
         $authenticator = new RequestAuthenticator($this->verifier);
         $request = (new ServerRequest('GET', 'https://example.com/api'))
             ->withHeader('Authorization', 'Bearer ' . $token);
@@ -47,7 +44,7 @@ final class RequestAuthenticatorTest extends TestCase
 
     public function test_cookie_fallback_extracts_and_verifies(): void
     {
-        $token = TestHelpers::buildEs256Jwt($this->ecKey, TestHelpers::validPayload());
+        $token = TestHelpers::buildPqJwt($this->pqKey, TestHelpers::validPayload());
         $authenticator = new RequestAuthenticator($this->verifier, '__xid_session');
         $request = (new ServerRequest('GET', 'https://example.com/api'))
             ->withCookieParams(['__xid_session' => $token]);
@@ -60,7 +57,7 @@ final class RequestAuthenticatorTest extends TestCase
 
     public function test_implicit_and_core_cookies_are_not_verified_locally(): void
     {
-        $token = TestHelpers::buildEs256Jwt($this->ecKey, TestHelpers::validPayload());
+        $token = TestHelpers::buildPqJwt($this->pqKey, TestHelpers::validPayload());
         $authenticator = new RequestAuthenticator($this->verifier);
         $request = (new ServerRequest('GET', 'https://example.com/api'))
             ->withCookieParams([
@@ -117,7 +114,7 @@ final class RequestAuthenticatorTest extends TestCase
             );
 
         $authenticator = new RequestAuthenticator($failingVerifier, '__xid_session', true, $logger);
-        $token = TestHelpers::buildEs256Jwt($this->ecKey, TestHelpers::validPayload());
+        $token = TestHelpers::buildPqJwt($this->pqKey, TestHelpers::validPayload());
         $request = (new ServerRequest('GET', 'https://example.com/api'))
             ->withHeader('Authorization', 'Bearer ' . $token);
 
@@ -129,7 +126,7 @@ final class RequestAuthenticatorTest extends TestCase
 
     public function test_bearer_prefix_stripped_correctly(): void
     {
-        $token = TestHelpers::buildEs256Jwt($this->ecKey, TestHelpers::validPayload());
+        $token = TestHelpers::buildPqJwt($this->pqKey, TestHelpers::validPayload());
         $authenticator = new RequestAuthenticator($this->verifier);
         $request = (new ServerRequest('GET', 'https://example.com/api'))
             ->withHeader('Authorization', 'Bearer   ' . $token);

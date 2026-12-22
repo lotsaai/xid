@@ -25,8 +25,7 @@ export type SigningKeyMaterial = {
   encryptedPrivateKey: EnvelopeEncryptedKey
 }
 
-// Optional post-quantum client_credentials signing: ML-DSA-65 instance keys (RFC 9964 AKP JWK),
-// separate from the classical kid set.
+// ML-DSA-65 instance keys (RFC 9964 AKP JWK): the only keys that sign XID issuer-signed tokens.
 export const PQ_SIGNING_ALG = 'ML-DSA-65' as const
 export type PqSigningAlg = typeof PQ_SIGNING_ALG
 

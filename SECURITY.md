@@ -91,16 +91,111 @@ There are no long-term support branches. The fix lands on `main`; consumers trac
 
 XID is identity infrastructure and uses cryptography heavily. Defaults:
 
-| Area                  | Practice                                                                                                                                                          |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Primitives            | Platform **Web Crypto** (`crypto.subtle`, `crypto.getRandomValues`) only. Application code does not implement AES, RSA, ECDSA, SHA, HKDF, or random generators.   |
-| Password hashing      | **Argon2id** via `@noble/hashes`, unique per-user salt, server-side pepper in Workers Secrets (never in D1).                                                      |
-| Token signing         | Instance **ES256** (P-256) keys; private keys envelope-encrypted with **AES-256-GCM** under a KEK in Workers Secrets. Plaintext private keys are never persisted. |
-| Hashing for integrity | SHA-256 (audit chain, digests). Not MD5/SHA-1 for security.                                                                                                       |
-| Transport             | HTTPS/TLS at the edge (Cloudflare). No http distribution of the project site or repository.                                                                       |
-| Forbidden for secrets | `Math.random`, home-grown crypto, storing password or reset secrets in plaintext.                                                                                 |
+| Area                  | Practice                                                                                                                                                        |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Primitives            | Platform **Web Crypto** (`crypto.subtle`, `crypto.getRandomValues`) only. Application code does not implement AES, RSA, ECDSA, SHA, HKDF, or random generators. |
+| Password hashing      | **Argon2id** via `@noble/hashes`, unique per-user salt, server-side pepper in Workers Secrets (never in D1).                                                    |
+| Token signing         | Instance **ML-DSA-65** keys; private keys envelope-encrypted with **AES-256-GCM** under a KEK in Workers Secrets. Plaintext private keys are never persisted.   |
+| Hashing for integrity | SHA-256 (audit chain, digests). Not MD5/SHA-1 for security.                                                                                                     |
+| Transport             | HTTPS/TLS at the edge (Cloudflare). No http distribution of the project site or repository.                                                                     |
+| Forbidden for secrets | `Math.random`, home-grown crypto, storing password or reset secrets in plaintext.                                                                               |
 
 Design detail: `docs/design/00-overview.md` (build-vs-buy and signing keys). Contributor rules: crypto boundary in project AI standards and `CONTRIBUTING.md`.
+
+### Post-quantum signing policy
+
+XID signs the JWTs it issues as the issuer with **ML-DSA-65** only, for people and machines alike.
+These include ID tokens, access JWTs from the `/token` grants (including refresh rotation and
+`client_credentials`) and from `/v1/sessions/token`, one-time link tokens, back-channel logout
+tokens and JARM responses. Not every artifact XID issues is a JWT: Core session cookies, refresh
+tokens and similar handles are opaque values, outside this policy.
+
+- **No downgrade.** There is no classical algorithm, opt-in, per-tenant or per-client switch,
+  dual signature or fallback. XID's own verifiers (`/userinfo`, `/introspect`, `/revoke`, token
+  exchange) and the migrated first-party SDKs reject classical and unsigned tokens.
+- **No token without the signing capability.** A missing signing key or a runtime without native
+  ML-DSA-65 issues no signed JWT. Error handling is endpoint-specific: OIDC and session endpoints
+  generally return 503 `temporarily_unavailable`, while public account-recovery endpoints such as
+  `/auth/forgot-password` stay deliberately opaque. Logout tokens are best-effort deliveries.
+  `@xid-kit/protocol` provides a Security Event Token signing helper, but XID does not deploy a
+  SET sender.
+- **Public-only JWKS.** `/jwks` publishes only the `next`, `active` and `retiring` ML-DSA-65 public
+  keys, as AKP JWKs. Private keys are envelope-encrypted at rest and decrypted only inside the
+  Worker to sign. They must never appear in `/jwks`, API responses or logs.
+- **Rotation.** Bootstrap provisioning and repair create the initial `active` key directly.
+  During normal rotation, a new key is published to `/jwks` as `next` before it can sign, and it
+  can be activated only after one JWKS cache lifetime. The previous key stays published as
+  `retiring` for at least the longest signed-token lifetime plus clock skew plus one JWKS cache
+  lifetime.
+- **Revocation.** Offline signature and claim checks alone cannot observe server-side revocation;
+  an otherwise valid access token can remain usable until expiry. Use introspection when current
+  status is needed.
+- **Hybrid and implicit OIDC responses are refused**, because `c_hash`/`at_hash` have no defined
+  hash for ML-DSA-65. ID tokens from `/token` omit `at_hash`.
+- **External trust scope.** The policy covers what XID signs as the issuer. Material XID receives
+  keeps its own algorithms: WebAuthn/passkey COSE keys, client assertions (`private_key_jwt`),
+  request objects, DPoP proofs, mTLS, and upstream OIDC and SAML identity providers. The ES256
+  `client_secret` that Apple requires is separate: XID signs it as an Apple client, not as the
+  issuer.
+- **Not transport protection.** ML-DSA-65 authenticates tokens. It does not encrypt them and does
+  not make TLS post-quantum.
+- **SDK coverage.** TypeScript, Java, Python, Go, Rust, .NET, PHP, Ruby, Android, Linux and
+  Windows SDKs verify ML-DSA-65 only. The **Flutter, iOS and macOS SDKs still verify ID tokens
+  with classical algorithms only, so they are incompatible with XID-issued ID tokens**; their
+  migration is deferred.
+
+Authoritative detail: [SDK verification of XID JWTs](docs/design/10-sdk-pq-verification.md),
+[native SDK verification](docs/design/11-native-pq-verification.md),
+[PQ resource server](docs/design/09-pq-resource-server.md) and the signing-key section of the
+[architecture overview](docs/design/00-overview.md).
+
+## Security summary
+
+A short orientation for reviewers. The design chapters under [`docs/design/`](docs/design/) are
+authoritative.
+
+**Entry points**
+
+- Browsers: Hosted Auth and the Console.
+- OAuth/OIDC: `/authorize`, `/par`, `/token`, `/userinfo`, `/introspect`, `/revoke`,
+  `/register`, discovery and `/jwks`.
+- APIs: Management API (`/v1`, including `/v1/sessions/token`), SCIM, and federation callbacks.
+- Operators: `/admin/bootstrap`, `/admin/bootstrap/repair`, `/v1/platform/signing-keys`, Worker
+  secrets and scheduled crons.
+- Outbound: fetches to configured URLs such as JWKS URIs, metadata and webhooks.
+
+**Trust boundaries**
+
+- Internet to Worker: requests are untrusted until authenticated. Authenticated input is still
+  untrusted and must be validated.
+- Tenant and organization: D1 has no row-level security, so isolation rests on the tenant-scoped
+  query layer and RBAC. Org Admin must not reach Instance Manager powers or another tenant's data.
+- Issuer to relying party: verifiers trust only the configured issuer and its ML-DSA-65 JWKS, with
+  exact issuer and audience checks. Instance keys and the issuer are shared by every tenant, so
+  ID and access tokens carry `tenant_id`. A relying party must also enforce the intended tenant
+  and, where appropriate, scopes.
+- External identity providers and client-supplied keys: see the external trust scope above.
+- Secrets and data: the KEK, password pepper and `BOOTSTRAP_TOKEN` are Worker secrets, never
+  stored in D1. D1 holds application data, including signing private keys only as ciphertext and
+  passwords only as hashes.
+
+**Sensitive assets and privileged actions**
+
+- Signing private keys and the KEK; password pepper and hashes; MFA secrets; sessions, refresh
+  tokens and client secrets.
+- Bootstrap and repair, signing-key publication and activation, role and manager assignment,
+  impersonation, and client registration.
+
+**Review priorities for the ML-DSA-65 change**
+
+- Any path that signs or accepts an XID-issued JWT with a classical algorithm, `alg: none`, a
+  token-supplied key, or an ambiguous `kid`.
+- Private key members reaching `/jwks`, logs or API responses.
+- Activation of a key not yet published, or removal of a `retiring` key before its overlap ends.
+- Grants that consume a code or rotate a refresh token, then fail to sign. Check what retry and
+  replay protection remain.
+- XID-signed JWTs are larger than 4,096 bytes, so no browser path may carry one in a cookie.
+- Inbound algorithm allowlists must stay limited to what each external protocol defines.
 
 ## Static and dynamic analysis
 

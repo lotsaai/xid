@@ -1,6 +1,6 @@
 // /authorize 续跑:consent 决定回到 /authorize 由唯一的 emitCode 签发;max_age 超龄重新认证不循环。
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { exportPublicJwk, signJwt } from '@xid-kit/crypto'
 import type { TenantContext } from '@xid-kit/types'
 import type { Hono } from 'hono'
@@ -18,6 +18,12 @@ import {
   type TableSet,
 } from './helpers'
 
+// Compiled catalog id of errorMessages.unsupported_response_type; the node pool has no macro
+// transform, so the real per-request catalogs render it.
+vi.mock('@xid-kit/i18n', () => ({
+  errorMessages: { unsupported_response_type: { id: '_SeoW0' } },
+}))
+
 const CLIENT_ID = 'cli_third'
 const PEPPER_RAW = 'YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXoxMjM0NTY3OA'
 const AUTHENTICATED_AT = new Date(Date.now() - 120_000)
@@ -34,7 +40,7 @@ function thirdPartyApp(overrides: Record<string, unknown> = {}): Record<string, 
     redirect_uris: JSON.stringify(['https://rp.example/cb']),
     post_logout_redirect_uris: JSON.stringify([]),
     allowed_grant_types: JSON.stringify(['authorization_code']),
-    allowed_response_types: JSON.stringify(['code', 'code id_token']),
+    allowed_response_types: JSON.stringify(['code']),
     allowed_scopes: JSON.stringify(['openid', 'profile']),
     require_pkce: 1,
     dpop_bound_access_tokens: 0,
@@ -183,18 +189,22 @@ describe('/authorize consent continuation', () => {
     expect(html).toContain('name="code"')
   })
 
-  it('hybrid response_type 批准后 fragment 同时返回 code 和 id_token', async () => {
+  it('hybrid response_type is refused before staging or consent, with no code', async () => {
     const h = await harness({ applications: [thirdPartyApp()] })
 
-    const res = await consentRoundTrip(
-      h,
-      { ...PARAMS, response_type: 'code id_token', nonce: 'n_1' },
-      true,
-    )
+    const res = await h
+      .appFor(session())
+      .request(authorizeUrl({ ...PARAMS, response_type: 'code id_token', nonce: 'n_1' }), {}, h.env)
 
-    const fragment = new URLSearchParams(new URL(res.headers.get('location') ?? '').hash.slice(1))
-    expect(fragment.get('code')).toMatch(/^ac_/)
-    expect(fragment.get('id_token')).toBeTruthy()
+    const location = new URL(res.headers.get('location') ?? '')
+    expect(`${location.origin}${location.pathname}`).toBe('https://rp.example/cb')
+    expect(location.searchParams.get('error')).toBe('unsupported_response_type')
+    expect(location.searchParams.get('error_description')).toBe(
+      'The response type is not supported.',
+    )
+    expect(location.searchParams.get('state')).toBe('st_abc')
+    expect(location.searchParams.get('code')).toBeNull()
+    expect(h.capture.inserts).toEqual([])
   })
 
   it('拒绝后按 response_mode 回跳 access_denied,不签发 code', async () => {

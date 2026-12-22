@@ -1,4 +1,4 @@
-<!-- xid-translation source=docs/design/03-oidc-oauth.md source-commit=93cfd49 source-blob=d97010eddc8992bb066142e4fa8f54de87612f50 -->
+<!-- xid-translation source=docs/design/03-oidc-oauth.md source-commit=656fb9c source-blob=53b095c1c982a22b5b2e4e73a2eeb934fac6381b -->
 
 > Translation of `docs/design/03-oidc-oauth.md` at commit `5d55b0c`. The English version is authoritative.
 > 本文是 [`docs/design/03-oidc-oauth.md`](../../design/03-oidc-oauth.md) 的中文翻译,英文版为准。两版不一致时以英文版为准。
@@ -53,7 +53,7 @@ Tenant 内另一个 Organization 的用户,但不能跨越 `tenant_id` 隔离边
 ### 1.2 discovery 能力声明
 
 - `scopes_supported` = `openid / profile / email / phone / offline_access / organization`。不含 `address`:用户模型无地址数据,advertise 也签发不出对应 claims。
-- `claims_supported` = `sub / iss / aud / exp / iat / auth_time / nonce / acr / amr / sid / azp / at_hash / c_hash / email / email_verified / name / given_name / family_name / preferred_username / picture / locale / zoneinfo / phone_number / phone_number_verified`(userinfo/ID token 实出集合)。`sid` 随授权链写入:authorization_codes/refresh_tokens 记录 hosted session id,ID token 在 code 兑换、refresh 轮换与 hybrid 直签时携带;无 session 的 grant(client_credentials/token-exchange/device)不带。
+- `claims_supported` = `sub / iss / aud / exp / iat / auth_time / nonce / acr / amr / sid / azp / email / email_verified / name / given_name / family_name / preferred_username / picture / locale / zoneinfo / phone_number / phone_number_verified`(userinfo/ID token 实出集合)。`sid` 随授权链写入:authorization_codes/refresh_tokens 记录 hosted session id,ID token 在 code 兑换与 refresh 轮换时携带;无 session 的 grant(client_credentials/token-exchange/device)不带。
 - `dpop_signing_alg_values_supported` = 实际白名单 `ES256 / RS256 / PS256`(ALLOWED_DPOP_ALGS),与 9.8 校验集合一致。
 - `request_object_signing_alg_values_supported` = SIGNING_ALGS 全集(ES256/RS256/PS256)。
 - `authorization_response_iss_parameter_supported: true`(RFC9207,成功与 redirect 错误均带 iss)。
@@ -69,7 +69,7 @@ Tenant 内另一个 Organization 的用户,但不能跨越 `tenant_id` 隔离边
 | device_code               | RFC8628           | YES            | IoT/CLI;device_code 与 user_code 分离存储                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | token exchange            | RFC8693           | YES            | impersonation + delegation;subject_token_type 限 access/id token                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | CIBA                      | OIDC CIBA         | YES(poll 模式) | 每个 auth_req_id 使用一个 `CibaStore` Durable Object,pending poll 限速原子执行;approved redemption 使用带 fencing token 的 `issuing` lease,仅在 token 签名与可选 refresh 持久化全部成功后 finalize,失败则 abort 以便重试,active lease 返回 authorization_pending,finalize 对 fencing token 幂等;/backchannel_authentication 成功响应补 Pragma: no-cache;只有 login_hint 对应的用户能查看、批准或拒绝请求,其他调用方得到与请求不存在相同的 invalid_request;不向终端用户发送通知,RP 须自行把 `/ciba-activation?auth_req_id=` 链接交给用户;ping/push 未做 |
-| implicit / hybrid         | OIDC Core         | 有条件         | 为 Hybrid OP 认证保留,标 deprecated,新应用不推荐                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| implicit / hybrid         | OIDC Core         | 不支持         | OIDC Core 要求按 ID token `alg` 的哈希计算 `c_hash`/`at_hash`,ML-DSA-65 未定义该哈希(10 章)                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | resource owner password   | RFC6749           | 不做           | OAuth 2.1 废弃                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 
 PKCE downgrade 防护:若客户端注册过 code_challenge,后续每次 authorization_code 请求都必须带 challenge,token 端点检测缺失即拒绝。
@@ -78,7 +78,7 @@ PKCE downgrade 防护:若客户端注册过 code_challenge,后续每次 authoriz
 
 ### ID Token
 
-必含 iss/sub/aud/exp/iat;条件含 auth_time(max_age 触发)/nonce/acr/amr/at_hash/c_hash。amr passkey 登录 = phr,OTP = otp。签名默认 ES256(也支持 RS256/PS256 兼容)。JWE 加密为高级可选(RSA-OAEP + A256GCM)。
+必含 iss/sub/aud/exp/iat;条件含 auth_time(max_age 触发)/nonce/acr/amr。amr passkey 登录 = phr,OTP = otp。所有 XID ID token 只用 active ML-DSA-65 密钥签名,没有 classical 算法。ML-DSA-65 未定义哈希,因此从不签发 `at_hash` 与 `c_hash`(10 章)。JWE 加密为高级可选(RSA-OAEP + A256GCM)。
 
 XID 当前只把认证映射为私有 `urn:xid:aal1` 和 `urn:xid:aal2` ACR 值。它不签发或声明 `urn:xid:aal3`:现有 WebAuthn 信号不能证明 NIST AAL3 要求的不可导出、受硬件保护的密钥。授权请求通过 `acr_values` 或 `claims.id_token.acr` 要求 `urn:xid:aal3` 时,返回 `interaction_required` 和明确的不支持 ACR 说明。历史存量 AAL3 值会在签发新的 authorization code、access token、ID token、refresh token 或 session token 前归一化为 AAL2。
 
@@ -157,7 +157,7 @@ server-side session,tenant 维度隔离,含 auth_time/acr/设备信息。SSO:同
 
 被通知的 client 包括:由 `client_id` 或 id_token_hint audience 解析出的 client,以及为被登出 session 持有 refresh token 或取得仍保留的授权码的所有 client。过期授权码由 hourly 清理删除,所以从未取得 refresh token 的 RP 只在其授权码仍保留时收到通知。没有 id_token_hint 时,sid 和 sub 取自被登出的 session。
 
-logout_token 恒含 sid(另含 sub),签名用与 ID token 相同密钥。ID token 也携带 sid:授权码与 refresh 记录经 `session_id` 列关联 hosted session(08 章 15.1/15.4),sid 随 code 兑换与 refresh 轮换写入;check_session 另用独立 session_state 机制(见 1.2)。
+logout_token 恒含 sid(另含 sub),签名用与 ID token 相同的 active ML-DSA-65 密钥。id_token_hint 只有是本 Tenant 的 ML-DSA-65 ID token 时才算数;允许过期 hint(10 章 "One-time links and logout")。ID token 也携带 sid:授权码与 refresh 记录经 `session_id` 列关联 hosted session(08 章 15.1/15.4),sid 随 code 兑换与 refresh 轮换写入;check_session 另用独立 session_state 机制(见 1.2)。
 
 ## 8. OpenID Certified 路径
 
@@ -168,7 +168,7 @@ logout_token 恒含 sid(另含 sub),签名用与 ID token 相同密钥。ID toke
 
 # 实现规格(可编码级)
 
-以下章节把第 1-8 节的架构决策落到逐步流程、字段、错误码、状态机、字节级规格。读者无需追问即可写出可上线、合规的代码。所有流程默认已通过中间件拿到 TenantContext(见 tenant-context rule),后文出现的 `ctx` 即 TenantContext,持有 `tenantId / issuer / signingKeys / rpId / policy`。
+以下章节把第 1-8 节的架构决策落到逐步流程、字段、错误码、状态机、字节级规格。读者无需追问即可写出可上线、合规的代码。所有流程默认已通过中间件拿到 TenantContext(见 tenant-context rule),后文出现的 `ctx` 即 TenantContext,持有 `tenantId / issuer / pqSigningKeys / rpId / policy`。
 
 ## 9. /token 端点实现规格
 
@@ -203,7 +203,7 @@ logout_token 恒含 sid(另含 sub),签名用与 ID token 相同密钥。ID toke
 8. **scope 派生**:授权时已固定 scope 集存在 code 记录里,token 直接继承,不接受本次请求扩大 scope。
 9. **签发**:
    - access token(见 9.4 字段);若 DPoP 在场写 `cnf.jkt`。
-   - id_token(若 scope 含 `openid`):含 `iss/sub/aud=client_id/exp/iat`,条件含 `auth_time/nonce/acr/amr/at_hash/c_hash`(c_hash 仅 hybrid)。`nonce` 从 code 记录透传。
+   - id_token(若 scope 含 `openid`):含 `iss/sub/aud=client_id/exp/iat`,条件含 `auth_time/nonce/acr/amr`。`nonce` 从 code 记录透传。
    - refresh token(若 scope 含 `offline_access` 且 client 允许):新建 family(见第 11 节),并保存本次完整认证的 `auth_time/acr/amr` 供后续 refresh 续签继承。
 10. **响应**:见 9.4 字段组合,`200`。
 
@@ -262,7 +262,7 @@ token type URI 取值(本实现支持):
 
 1. **client 必须 confidential 且 first-party**(token exchange 是受信操作),public -> `400 invalid_client`,非 first-party -> `400 invalid_grant`。
 2. **subject_token_type 限制**:仅允许 `access_token` 或 `id_token`(第 2 节决策),其他 -> `400 invalid_request`。`actor_token` 存在时 `actor_token_type` 必带,反之 `actor_token_type` 不得单独出现 -> `400 invalid_request`。
-3. **验证 subject_token**:必须由本 issuer 签发、未过期、签名有效,且 JWT claims 与声明的 `subject_token_type` 匹配;失败 -> `400 invalid_grant`(RFC8693 2.2.2 规定 token 校验失败用 `invalid_grant`)。提取 `sub`、原 scope。
+3. **验证 subject_token 与 actor_token**:二者都必须是本 issuer 为本 Tenant 签发的 ML-DSA-65 JWT,按 10 章 "Token exchange verification" 校验:精确的 header 与密钥、issuer、`tenant_id`、token 类型、claims、发送方绑定与撤销状态。永不接受 classical JWT。失败 -> `400 invalid_grant`(RFC8693 2.2.2 规定 token 校验失败用 `invalid_grant`);验证方或 denylist 故障 -> `server_error`。从 subject token 提取 `sub`、原 scope,从 actor token 提取 `sub`。
 4. **策略授权**:校验 `authenticatedClientId` 是否被允许对该 subject 做 impersonation/delegation;不允许 -> `400 invalid_target`(若是 resource/audience 不被支持)或 `403`(策略禁止,本实现用 `invalid_grant` 统一不泄露)。
 5. **delegation vs impersonation**:有 `actor_token` -> delegation,签发 token 含 `act` claim(嵌套表示委托链,`{ "act": { "sub": actorSub } }`);无 actor -> impersonation,直接以 subject `sub` 签发。
 6. **scope 收敛**:请求 scope ⊆ subject_token 原 scope;越界 `400 invalid_scope`。
@@ -342,7 +342,7 @@ token type URI 取值(本实现支持):
 
 ### 10.1 入口参数(RFC6749 4.1.1 + OIDC Core 3.1.2.1)
 
-`response_type`(必,本实现 `code`;hybrid `code id_token` 标 deprecated)、`client_id`(必)、`redirect_uri`(必)、`scope`(必含 `openid` 走 OIDC)、`state`(强烈建议)、`nonce`(OIDC 隐含流必需)、`code_challenge` + `code_challenge_method=S256`(public 必需)、`prompt`、`max_age`、`login_hint`、`response_mode`、`request_uri`(PAR)、`request`(JAR)、`resource`(RFC8707)。
+`response_type`(必,只支持 `code`;含 `id_token` 或 `token` 的值返回 `unsupported_response_type`,见 10 章)、`client_id`(必)、`redirect_uri`(必)、`scope`(必含 `openid` 走 OIDC)、`state`(强烈建议)、`nonce`(OIDC 隐含流必需)、`code_challenge` + `code_challenge_method=S256`(public 必需)、`prompt`、`max_age`、`login_hint`、`response_mode`、`request_uri`(PAR)、`request`(JAR)、`resource`(RFC8707)。
 
 ### 10.2 状态机(按序,文字状态图)
 
@@ -352,6 +352,7 @@ token type URI 取值(本实现支持):
   -> 校验 redirect_uri 精确匹配注册列表       失败: 直接渲染错误页(redirect_uri 不可信不能回跳)
   -> [PAR 替换] 若带 request_uri: 见 10.3
   -> [JAR] 若带 request(JWT): 验签后用 JWT 内参数覆盖 query 参数
+  -> 拒绝含 id_token 或 token 的 response_type  失败: redirect error=unsupported_response_type(早于任何暂存或 code)
   -> 校验 response_type 在 client 白名单      失败: redirect error=unsupported_response_type
   -> 校验 scope(含未注册 scope)              失败: redirect error=invalid_scope
   -> 校验 PKCE(public 必带 S256)            失败: redirect error=invalid_request
@@ -379,7 +380,7 @@ token type URI 取值(本实现支持):
 登录回调(`/sign-in` 完成后)与 consent 回调(`/consent` 提交后)均带 `authz_request_id` 回到 `/authorize` 续跑后续步骤,而非重新解析 query。
 
 - **重新认证**:`prompt=login` 要求重认证,或会话超过 `max_age` 时,暂存请求记录交互开始时间,`/sign-in` 收到 `reauthenticate=1`。续跑要求会话在该时间之后完成认证,否则回到 `/sign-in`。满足后从续跑请求中去掉 `prompt=login`、`prompt=select_account` 和 `max_age`,因此 `max_age=0` 不会循环。`auth_time` 始终写入 code 与 ID token。
-- **consent 决定**:consent 页只在暂存请求上记录决定,并绑定做决定的用户和 session id,然后返回 `/authorize?authz_request_id=<AID>`。批准时先持久化 consent。`/authorize` 随后重新执行选组织、RBAC 和 acr 检查,经唯一的 code 签发路径签发 code,所以组织与 ProjectGrant 上下文、step-up acr、`auth_time`、hybrid `id_token`、`form_post`、JARM 和 code 有效期在有无 consent 时一致。拒绝时按同一 response_mode 处理返回 `error=access_denied`。其他 session 记录的决定会被忽略。
+- **consent 决定**:consent 页只在暂存请求上记录决定,并绑定做决定的用户和 session id,然后返回 `/authorize?authz_request_id=<AID>`。批准时先持久化 consent。`/authorize` 随后重新执行选组织、RBAC 和 acr 检查,经唯一的 code 签发路径签发 code,所以组织与 ProjectGrant 上下文、step-up acr、`auth_time`、`form_post`、JARM 和 code 有效期在有无 consent 时一致。拒绝时按同一 response_mode 处理返回 `error=access_denied`。其他 session 记录的决定会被忽略。
 
 ### 10.3 PAR request_uri 替换流程(RFC9126)
 
@@ -412,11 +413,16 @@ token type URI 取值(本实现支持):
 
 ### 10.6 response_mode 回跳(RFC6749 + OAuth Response Mode)
 
-| response_mode         | 回跳方式                                                                  |
-| --------------------- | ------------------------------------------------------------------------- |
-| query(默认 code 流)   | `302 Location: {redirect_uri}?code=...&state=...`                         |
-| fragment(隐含/hybrid) | `302 Location: {redirect_uri}#code=...&id_token=...&state=...`            |
-| form_post             | `200` 返回自动提交的 HTML form,`POST` 到 `redirect_uri`,字段含 code/state |
+| response_mode       | 回跳方式                                                                                    |
+| ------------------- | ------------------------------------------------------------------------------------------- |
+| query(默认 code 流) | `302 Location: {redirect_uri}?code=...&state=...`                                           |
+| fragment            | `302 Location: {redirect_uri}#code=...&state=...`                                           |
+| form_post           | `200` 返回自动提交的 HTML form,`POST` 到 `redirect_uri`,字段含 code/state                   |
+| query.jwt / jwt     | `302 Location: {redirect_uri}?response=<ML-DSA-65 JWT>`(`code` 的 `jwt` 默认即 `query.jwt`) |
+| fragment.jwt        | `302 Location: {redirect_uri}#response=<ML-DSA-65 JWT>`                                     |
+| form_post.jwt       | `200` 自动提交的 HTML form,`POST` `response=<ML-DSA-65 JWT>` 到 `redirect_uri`              |
+
+JARM 响应(成功与错误)只用 active ML-DSA-65 密钥签名;没有该密钥时 `/authorize` 不写 code,渲染本地 `temporarily_unavailable` 错误页(10 章)。
 
 `state` 原样回传。所有成功/错误响应都带回 `state`(若请求带过)。
 
@@ -429,7 +435,7 @@ token type URI 取值(本实现支持):
 | invalid_request                        | 缺必需参数/参数重复/PKCE 缺失或非 S256/PAR 强制但缺 request_uri |
 | unauthorized_client                    | client 无权用该 response_type                                   |
 | access_denied                          | 用户在 consent 页拒绝/资源所有者拒绝                            |
-| unsupported_response_type              | response_type 不在 client 白名单                                |
+| unsupported_response_type              | response_type 不在 client 白名单,或含 `id_token` 或 `token`     |
 | invalid_scope                          | scope 含未注册或被拒                                            |
 | server_error / temporarily_unavailable | 服务端内部错误                                                  |
 | login_required                         | `prompt=none` 但无有效 session(或 max_age 触发重认证)           |
@@ -527,10 +533,10 @@ function revokeFamily(familyId, tenantId):
 - **family 栅栏**:successor 用 `INSERT ... SELECT ... WHERE NOT EXISTS(同 tenant 同 family 存在 family_revoked_at IS NOT NULL)` 写入。`revokeFamily` 先标记整个 family 的 `family_revoked_at`,因此旧 token CAS 成功后若另一请求发现重放,本次 successor 写入被栅栏拒绝。
 - **`revokeFamily` 连锁撤销**:`UPDATE refresh_tokens SET revoked_at = now, family_revoked_at = now WHERE tenant_id = ? AND family_id = ? AND family_revoked_at IS NULL`。必须同时标记已撤销的祖先行,否则后到的重放请求看不到 family 栅栏。
 - **撤销传播**:family 撤销同时把该 family 关联的 access token 写入 `access_token_revocations`;显式 `/revoke` access token 时把本 issuer 已验签 JWT 的 `jti` 写入 `access_token_revocations`,`/userinfo` 与 `/introspect` 按 `tenant_id + jti` 拒绝。每个写入方都把该行的 `expires_at` 存为 token 的 `exp`(毫秒),即 `access_token_issuances` 已记录的值。两条通道都按整秒比较,在 `floor(now / 1000) <= exp + 60` 时继续接受 token,一直到第 `exp + 60` 秒的最后一毫秒。因此每小时清理只在 `now >= expires_at + 61000`(60 秒容差加上最后被接受的那一整秒)时才删除该行,只要任一通道仍会接受,已撤销的 token 就不会重新读作 active。保留期从不改变哪些 token 能通过验证。每个从 `access_token_issuances` 复制行的批量撤销(family 与 code 重放、凭据变更、应用授权撤销、隐私擦除、SCIM 停用)都使用同一接受窗口 `expires_at > now - 61000` 选择,所以已过 `exp` 但仍在容差内被接受的 token 也会被撤销。没有任何按时间的清理会删除 `access_token_issuances` 行;只有隐私擦除会删除它们,而且是在先把它们复制进 denylist 的同一个 batch 中。同一 token 的所有者并发调用 `/revoke` 时以 `ON CONFLICT (tenant_id, jti) DO NOTHING` 写入:只存一行,每个调用方都得到同样的 `200`;其他存储故障仍为 `server_error`。
-- **在线校验 ML-DSA-65 access token**:`/introspect` 和 `/revoke` 也接受可选的 ML-DSA-65 `client_credentials` access token(见 00 章 7.1)。protected header 只选择通道:`alg = 'ML-DSA-65'` 选择 PQ 通道,其 header 只能携带 `alg`、`kid` 和 access token `typ`(`at+jwt` 或 `application/at+jwt`)。`kid` 必须指向 TenantContext 中状态恰为 `active` 或 `retiring` 的 PQ 密钥;`next` 密钥、已 retire 的密钥或 classical kid 都不被接受,classical header 也永远不会用到 PQ 密钥。验证只把公开的 AKP 密钥导入原生 Web Crypto ML-DSA-65;不通过网络获取密钥,也不加载私钥。签名验证通过后,PQ 通道要求已签名的 `iss` 等于 Tenant issuer,`tenant_id` 等于该 Tenant(没有旧 token 豁免),`exp`、`iat` 和 `nbf` 为有限数值且在 60 秒容差内,字符串 `client_id` 等于 `sub`(machine token),以及字符串 `jti`。任何失败都与未知 token 一样返回 `active: false`(内省)或空的 `200`(撤销),且不回落到另一条通道。验证不查询签发 opt-in,因此暂停签发(tenant、client 或 resource server)不会停止对已签发 token 的内省或撤销。classical 通道不变:`/introspect` 仍接受没有 `tenant_id` 的 classical token,并拒绝显式的外租户 `tenant_id`;`/revoke` 现在同样忽略显式的外租户 `tenant_id`。内省仍只限受信任的 first-party client,撤销只限 token `client_id` 指向的 client。PQ 验证方或 denylist 存储不可用时,`/revoke` 返回 `server_error`,而不是报告一次并未发生的撤销。
-- **内省故障不是 inactive**:`/introspect` 先认证调用方。此后任一通道的验证密钥或原生验证方失败,或 denylist 读取失败时,返回通用的 `server_error`,也不会把该 token 当作 refresh token 再试。只有格式错误、签名或 claims 校验失败、已过期、已撤销或携带无法识别 `cnf` 的 token 才是 `active: false`,也只有这些 token 会按默认 hint 顺序继续查找 refresh token。refresh token 通道、其 hint 顺序及其自身的失败处理不变。
-- **内省回显已验证的绑定**:对任一通道上 active 的 access token,`/introspect` 按验证结果原样返回已签名的 `cnf`。`cnf.jkt`(DPoP,RFC 9449)报告 `token_type: DPoP`;`cnf["x5t#S256"]`(mTLS 证书绑定,RFC 8705)报告 `token_type: Bearer` 并带上该 `cnf`。没有 `cnf` 的 token 是未绑定的 `Bearer`。`cnf` 不是恰好以非空字符串持有上述成员之一的对象时,token 为 `active: false`,因此 issuer 未写入的绑定永远不会被报告为未绑定 token。
-- **mTLS 确认值编码**:Cloudflare 以 `certFingerprintSHA256` 报告已验证客户端证书的 SHA-256 摘要(hex)。客户端认证与 `tls_client_auth_cert_thumbprints` 白名单仍比对该小写 hex 形式。只有已签名 access token 的 `cnf["x5t#S256"]`(ES256 与 ML-DSA-65 两条通道)写入 RFC 8705 3.1 的值:由 hex 解码出的 32 字节摘要做无填充 base64url,绝不再次哈希。指纹不恰为 32 字节 hex(允许冒号)时,`/token` 返回 `server_error` 且不签发 token,绝不签发未绑定 token。`/introspect` 原样回显该已签名值;已签名的 `x5t#S256` 不是 32 字节的规范 43 字符 base64url(例如 hex 文本)时,属于本 issuer 从不写入的绑定,读作 `active: false`。DPoP `cnf.jkt` 不受影响。
+- **在线校验 ML-DSA-65 access token**:`/introspect` 和 `/revoke` 只接受 `/token` 与 `POST /v1/sessions/token` 签发的 ML-DSA-65 access token,用户与 machine 一视同仁(见 10 章)。protected header 只能携带 `alg = 'ML-DSA-65'`、`kid` 和 access token `typ`(`at+jwt` 或 `application/at+jwt`)。`kid` 必须指向 TenantContext 中状态恰为 `active` 或 `retiring` 的 PQ 密钥;`next` 密钥、已 retire 的密钥或 classical kid 都不被接受。验证只把公开的 AKP 密钥导入原生 Web Crypto ML-DSA-65;不通过网络获取密钥,也不加载私钥。签名验证通过后,已签名的 `iss` 必须等于 Tenant issuer,`tenant_id` 必须等于该 Tenant(没有旧 token 豁免),`exp`、`iat` 和 `nbf` 必须为有限数值且在 60 秒容差内,`client_id` 与 `sub` 必须为非空字符串,`jti` 必须为字符串。没有 classical 通道。classical JWT 一律是未知 token,即使签它的 classical 密钥仍存于 `instance_signing_keys` 或缓存的 TenantContext 中,即使其 header 指向 PQ `kid`。任何失败都与未知 token 一样返回 `active: false`(内省)或空的 `200`(撤销)。验证不查询签名设置。内省仍只限受信任的 first-party client,撤销只限 token `client_id` 指向的 client。PQ 验证方或 denylist 存储不可用时,`/revoke` 返回 `server_error`,而不是报告一次并未发生的撤销。
+- **内省故障不是 inactive**:`/introspect` 先认证调用方。此后 ML-DSA-65 验证密钥或原生验证方失败,或 denylist 读取失败时,返回通用的 `server_error`,也不会把该 token 当作 refresh token 再试。只有格式错误、签名或 claims 校验失败、已过期、已撤销或携带无法识别 `cnf` 的 token 才是 `active: false`,也只有这些 token 会按默认 hint 顺序继续查找 refresh token。refresh token 通道、其 hint 顺序及其自身的失败处理不变。
+- **内省回显已验证的绑定**:对 active 的 access token,`/introspect` 按验证结果原样返回已签名的 `cnf`。`cnf.jkt`(DPoP,RFC 9449)报告 `token_type: DPoP`;`cnf["x5t#S256"]`(mTLS 证书绑定,RFC 8705)报告 `token_type: Bearer` 并带上该 `cnf`。没有 `cnf` 的 token 是未绑定的 `Bearer`。`cnf` 不是恰好以非空字符串持有上述成员之一的对象时,token 为 `active: false`,因此 issuer 未写入的绑定永远不会被报告为未绑定 token。
+- **mTLS 确认值编码**:Cloudflare 以 `certFingerprintSHA256` 报告已验证客户端证书的 SHA-256 摘要(hex)。客户端认证与 `tls_client_auth_cert_thumbprints` 白名单仍比对该小写 hex 形式。只有已签名 access token 的 `cnf["x5t#S256"]`写入 RFC 8705 3.1 的值:由 hex 解码出的 32 字节摘要做无填充 base64url,绝不再次哈希。指纹不恰为 32 字节 hex(允许冒号)时,`/token` 返回 `server_error` 且不签发 token,绝不签发未绑定 token。`/introspect` 原样回显该已签名值;已签名的 `x5t#S256` 不是 32 字节的规范 43 字符 base64url(例如 hex 文本)时,属于本 issuer 从不写入的绑定,读作 `active: false`。DPoP `cnf.jkt` 不受影响。
 - **`/userinfo` 强制校验证书绑定**:已签名 `cnf` 携带 `x5t#S256` 的 access token,只有在请求出示 Cloudflare 报告为已验证(`certVerified: SUCCESS`)的客户端证书,且其 `certFingerprintSHA256` 按上述方式编码后与已签名值完全相等时,才被 `/userinfo` 接受。缺少证书或证书未验证、证书不同、指纹不恰为 32 字节 hex,或已签名值不是该规范编码时,返回 401 `invalid_token`,使用通用的验证失败描述,且不返回任何 claims。该检查在签名、`typ`、租户、audience 与撤销检查之后执行。DPoP `cnf.jkt` 与未绑定的 Bearer token 不变。
 - **离线验证不等于撤销**:离线用 JWKS 验证 access token 的 resource server(classical 或 ML-DSA-65,包括独立的 PQ 验证方)永远看不到 `access_token_revocations`。被撤销的 token 在其 `exp` 之前仍能离线验证通过;只有 `/introspect` 会立即反映撤销。需要即时撤销的 resource server 必须调用内省,或者缩短 access token 生命周期。
 

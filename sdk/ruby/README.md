@@ -12,8 +12,8 @@
 XID Identity Platform 的 Ruby 服务端 SDK。
 提供：
 
-- Networkless JWT access token 验证（ES256 主，RS256 兼容）
-- HTTP 请求认证（默认 Bearer-only；可显式配置应用自有 JWT cookie）
+- ML-DSA-65 access token verification. Requires an OpenSSL 3.5+ provider with one-shot verification.
+- HTTP 请求认证（默认 Bearer-only；可显式配置应用自有 JWT cookie, non-browser callers only）
 - Core opaque browser session -> short-lived JWT 显式 exchange
 - Webhook 签名验证（svix 风格，HMAC-SHA256，5 分钟时间窗防重放）
 
@@ -60,8 +60,12 @@ Xid.configure do |c|
 end
 ```
 
-默认不读取任何 cookie。只有设置 `c.cookie_name = "__Host-myapp.xid-jwt"` 时,请求认证才会
-读取这个应用自己持有的 JWT cookie。`__Host-xid.rt.*` 是 opaque Core browser session,
+默认不读取任何 cookie。只有设置 `c.cookie_name` 时,请求认证才会
+读取这个应用自己持有的 JWT cookie。
+Browsers send the JWT as `Authorization: Bearer` or use the same-origin Core exchange. The cookie
+option is compatibility input for non-browser callers that set the `Cookie` header themselves: an
+ML-DSA-65 signature alone exceeds 4,096 bytes, so a browser cannot hold the JWT in a cookie.
+`__Host-xid.rt.*` 是 opaque Core browser session,
 SDK 不会扫描或本地验证它。
 
 ### 2. 验证 access token
@@ -148,12 +152,12 @@ claims   = client_a.verify_token(token)
 | ------------------- | ------------- | ----------------- | --------------------------------------------- |
 | `issuer`            | String        | "https://xid.dev" | OIDC issuer URL，自托管改成你的域名           |
 | `jwks_uri`          | String \| nil | nil               | 显式 JWKS URL；nil 时从 issuer + "/jwks" 推导 |
-| `audience`          | String \| nil | nil               | 期望的 aud claim；nil 跳过校验（不建议生产）  |
+| `audience`          | String \| nil | nil               | Required resource audience for token verification.  |
 | `jwks_ttl`          | Integer       | 3600              | JWKS 本地缓存秒数                             |
 | `leeway`            | Integer       | 60                | JWT clock skew 容忍秒数                       |
 | `webhook_secret`    | String \| nil | nil               | whsec\_ 前缀的 Webhook 签名密钥               |
 | `webhook_tolerance` | Integer       | 300               | Webhook 时间窗容忍秒数                        |
-| `cookie_name`       | String \| nil | nil               | 应用自有 JWT cookie 名;nil 禁用 fallback       |
+| `cookie_name`       | String \| nil | nil               | 应用自有 JWT cookie 名;nil 禁用 fallback; non-browser compatibility only |
 
 ---
 
@@ -195,6 +199,8 @@ claims   = client_a.verify_token(token)
 | `.signed_in?` | 是否已认证（Boolean）                  |
 | `.claims`     | 已认证时返回 Claims；未认证时 nil      |
 | `.reason`     | 未认证时的失败原因字符串；已认证时 nil |
+
+If the JWKS cannot be fetched or an ML-DSA-65 key cannot be imported, the request is unauthenticated with `reason` set to `"JWKS unavailable"`, without upstream error text. `Xid.verify_token` still raises `Xid::JwksError` in that case.
 
 ---
 
@@ -244,7 +250,6 @@ bundle exec rspec
 ## 后续增强(非阻塞)
 
 1. **TokenVerifier: decode_header 兼容性** -- jwt gem 小版本 API 差异,需对 2.8.x 实测确认。
-2. **RS256 / PS256 端到端测试** -- 补充 RSA 密钥对 spec。
 3. **JWKS 缓存并发压测** -- Mutex 刷新逻辑高并发验证。
 4. **Rails / Sinatra 中间件** -- 可选 `Rack::Middleware` 封装。
 5. **后台 JWKS 预热** -- 可选惰性刷新之外的定期预热。

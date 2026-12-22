@@ -1,7 +1,7 @@
 // TenantContext 与租户策略覆盖。issuer/签名密钥/rpId/配置一律从此取，禁止内核全局单例。
 
 import type { OrgBranding } from './branding'
-import type { PqSigningKeyMaterial, SigningAlg, SigningKeyMaterial } from './signing'
+import type { PqSigningKeyMaterial } from './signing'
 
 // MFA 三层继承（platform/tenant/org），null 回退上层
 export const MFA_ENFORCEMENT = ['required', 'optional', 'disabled'] as const
@@ -30,9 +30,6 @@ export type TokenPolicy = {
   sessionTokenTtlSec: number
   refreshIdleTimeoutDays: number
   refreshAbsoluteTimeoutDays: number
-  // Tenant-level opt-in: client_credentials switch to ML-DSA-65 only when the client also opts in
-  // and the resource server requires it.
-  mlDsaClientCredentials?: boolean
 }
 
 export const IDENTIFIER_MODES = [
@@ -310,10 +307,6 @@ export function normalizeTokenPolicy(input: unknown): TokenPolicy {
       DEFAULT_TOKEN_POLICY.refreshAbsoluteTimeoutDays,
       TOKEN_POLICY_BOUNDS.refreshAbsoluteTimeoutDays,
     ),
-    // Only the literal true enables the opt-in; a PQ-required request without it is rejected, not downgraded.
-    ...(policyField(source, 'mlDsaClientCredentials', 'ml_dsa_client_credentials') === true
-      ? { mlDsaClientCredentials: true }
-      : {}),
   }
 }
 
@@ -466,13 +459,6 @@ export function normalizeDeliveryChannelsPolicy(raw: unknown): DeliveryChannelsP
   return whatsapp || sms ? { whatsapp, sms } : undefined
 }
 
-// 多 kid 并存；activeKid 为当前签名 kid
-export type ActiveSigningKeySet = {
-  activeKid: string
-  defaultAlg: SigningAlg
-  keys: readonly SigningKeyMaterial[]
-}
-
 // 多租户唯一上下文；单租户=配置驱动，多租户=按 Host 从 D1 解析
 export type TenantContext = {
   tenantId: string
@@ -491,7 +477,6 @@ export type TenantContext = {
   hostedAuthOrigin?: string
   // 实例默认语言(instances.default_locale):请求语言都不受支持时的回退。
   defaultLocale?: string
-  signingKeys: ActiveSigningKeySet
   // Separate ML-DSA-65 instance keys (next/active/retiring); absent means no PQ keys, so PQ
   // issuance fails closed.
   pqSigningKeys?: readonly PqSigningKeyMaterial[]

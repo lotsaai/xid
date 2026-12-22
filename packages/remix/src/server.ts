@@ -1,4 +1,4 @@
-// Remix loader/action 服务端认证：Bearer -> 显式 JWT cookie -> 可选同源 Core exchange -> sessionStorage。
+// Remix loader/action server auth: Bearer -> deprecated non-browser jwtCookieName -> optional same-origin Core exchange -> sessionStorage.
 // Core opaque refresh cookie 永不本地验签。
 
 import { trimTrailingSlashes } from '@xid-kit/core'

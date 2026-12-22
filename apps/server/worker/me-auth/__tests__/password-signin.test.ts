@@ -148,7 +148,6 @@ function makeTenantWithUsernamePasswordCreation() {
     tenantId: 'tenant-1',
     issuer: 'https://tenant-1.xid.dev',
     rpId: 'tenant-1.xid.dev',
-    signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
     policy: {
       hostedAuth: {
         identifierMode: 'username',
@@ -330,7 +329,6 @@ describe('POST /auth/password/sign-in', () => {
       tenantId: 'tenant-resolved',
       issuer: 'https://xid.dev',
       rpId: 'app.xid.dev',
-      signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
       policy: {
         hostedAuth: {
           identifierMode: 'username',
@@ -453,7 +451,6 @@ describe('POST /auth/password/sign-in', () => {
         tenantId: 'tenant-1',
         issuer: 'https://tenant-1.xid.dev',
         rpId: 'tenant-1.xid.dev',
-        signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
         policy: {
           hostedAuth: {
             identifierMode: 'email',
@@ -751,7 +748,6 @@ describe('POST /auth/password/sign-in', () => {
       tenantId: 'tenant-1',
       issuer: 'https://tenant-1.xid.dev',
       rpId: 'tenant-1.xid.dev',
-      signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
       policy: {
         hostedAuth: {
           identifierMode: 'email',

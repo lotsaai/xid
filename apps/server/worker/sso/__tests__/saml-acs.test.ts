@@ -173,7 +173,6 @@ function tenant(hostedAuth = ENTERPRISE_SSO_ENABLED): TenantContext {
     tenantId: 't_1',
     issuer: 'https://acme.xid.dev',
     rpId: 'acme.xid.dev',
-    signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
     policy: { hostedAuth },
   }
 }
@@ -183,7 +182,6 @@ function rootTenant(): TenantContext {
     tenantId: 'tenant-entry',
     issuer: 'https://xid.dev',
     rpId: 'xid.dev',
-    signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
     policy: {},
     resolution: { kind: 'instance_entry', primaryDomain: 'xid.dev', unresolvedRoot: true },
   }
@@ -194,7 +192,6 @@ function resolvedTenant(hostedAuth = ENTERPRISE_SSO_ENABLED): TenantContext {
     tenantId: 'tenant-resolved',
     issuer: 'https://xid.dev',
     rpId: 'tenant-resolved.xid.dev',
-    signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
     policy: { hostedAuth },
     hostedAuthOrigin: 'https://xid.dev',
     resolution: { kind: 'tenant', primaryDomain: 'xid.dev' },

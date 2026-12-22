@@ -4,8 +4,8 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { Hono } from 'hono'
 import type { Context } from 'hono'
-import { signClaims } from '@xid-kit/protocol'
-import { importJwkForVerify, loadSigningKey, sha256Hex, verifyJwt } from '@xid-kit/crypto'
+import { sha256Hex } from '@xid-kit/crypto'
+import type { JwtClaims } from '@xid-kit/crypto'
 import type { TenantContext } from '@xid-kit/types'
 import { registerEndSessionRoutes } from '../end-session'
 import { rtCookieName } from '../../lib/cookies'
@@ -16,6 +16,10 @@ import {
   makeEnv,
   makeFakeD1,
   makeFakeDoNs,
+  CLASSICAL_TEST_KID,
+  signClassicalTestJwt,
+  signPqTestJwt,
+  verifyPqJwt,
   type TableSet,
 } from './helpers'
 
@@ -24,30 +28,33 @@ const POST_LOGOUT = 'https://rp.example/after-logout'
 const BACKCHANNEL_LOGOUT = 'https://rp.example/backchannel-logout'
 const LOGOUT_EVENT = 'http://schemas.openid.net/event/backchannel-logout'
 
-function decodeKek(b64: string): Uint8Array {
-  const bin = atob(b64)
-  const out = new Uint8Array(bin.length)
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
-  return out
-}
-
-async function mintIdToken(
+function idClaims(
   ctx: TenantContext,
-  kekB64: string,
-  aud: string | string[] = CLIENT_ID,
-): Promise<string> {
-  const material = ctx.signingKeys.keys[0]!
-  const key = await loadSigningKey(material.encryptedPrivateKey, decodeKek(kekB64))
+  overrides: Partial<JwtClaims> & Record<string, unknown> = {},
+): JwtClaims {
   const now = Math.floor(Date.now() / 1000)
-  return signClaims(ctx, key, {
+  return {
     iss: ctx.issuer,
     sub: 'u_1',
-    aud,
+    aud: CLIENT_ID,
+    azp: CLIENT_ID,
+    tenant_id: ctx.tenantId,
     exp: now + 3600,
     iat: now,
     jti: 'jti_1',
     sid: 's_1',
-  })
+    ...overrides,
+  }
+}
+
+// An XID ID token as /token issues it: ML-DSA-65, typ JWT, aud equal to azp, tenant_id.
+function mintIdToken(
+  ctx: TenantContext,
+  kekB64: string,
+  aud: string = CLIENT_ID,
+  overrides: Record<string, unknown> = {},
+): Promise<string> {
+  return signPqTestJwt(ctx, kekB64, idClaims(ctx, { aud, azp: aud, ...overrides }), 'JWT')
 }
 
 function appTables(
@@ -95,22 +102,9 @@ async function verifyLogoutPayload(
   ctx: TenantContext,
   token: string,
 ): Promise<{ header: Record<string, unknown>; payload: Record<string, unknown> }> {
-  const jwk = ctx.signingKeys.keys[0]!
-  const publicKey = await importJwkForVerify({
-    ...jwk.publicKeyJwk,
-    kid: jwk.kid,
-    use: 'sig',
-    alg: jwk.alg,
-  })
-  const verified = await verifyJwt(token, {
-    keys: [{ kid: jwk.kid, alg: jwk.alg, publicKey }],
-  })
-  expect(verified.ok).toBe(true)
-  if (!verified.ok) return { header: {}, payload: {} }
-  return {
-    header: verified.value.header as Record<string, unknown>,
-    payload: verified.value.payload as Record<string, unknown>,
-  }
+  const verified = await verifyPqJwt(ctx, token)
+  expect(verified).not.toBeNull()
+  return verified ?? { header: {}, payload: {} }
 }
 
 afterEach(() => {
@@ -171,7 +165,7 @@ describe('/end_session', () => {
     expect(html).not.toContain('evil.example')
   })
 
-  it('explicit client_id must match a string or array id_token_hint audience', async () => {
+  it('explicit client_id must match the id_token_hint audience', async () => {
     const { ctx, kekB64 } = await buildTestTenant()
     const mismatched = await mintIdToken(ctx, kekB64, 'different-client')
     const env = makeEnv({
@@ -190,8 +184,14 @@ describe('/end_session', () => {
     )
     expect(rejected.status).toBe(400)
 
-    const arrayAudience = await mintIdToken(ctx, kekB64, ['resource-api', CLIENT_ID])
-    const accepted = await app.request(
+    // XID never issues a multi-audience ID token, so an array aud is no hint: confirmation page.
+    const arrayAudience = await signPqTestJwt(
+      ctx,
+      kekB64,
+      idClaims(ctx, { aud: ['resource-api', CLIENT_ID] }),
+      'JWT',
+    )
+    const ignored = await app.request(
       `https://acme.xid.dev/end_session?${new URLSearchParams({
         id_token_hint: arrayAudience,
         client_id: CLIENT_ID,
@@ -199,7 +199,8 @@ describe('/end_session', () => {
       {},
       env,
     )
-    expect(accepted.status).toBe(200)
+    expect(ignored.status).toBe(200)
+    expect(await ignored.text()).toContain('name="confirm"')
   })
 
   it('legacy unsafe registered post_logout_redirect_uri is refused at runtime', async () => {
@@ -253,7 +254,11 @@ describe('/end_session', () => {
     const logoutToken = body.get('logout_token')
     expect(typeof logoutToken).toBe('string')
     const verified = await verifyLogoutPayload(ctx, logoutToken ?? '')
-    expect(verified.header['typ']).toBe('logout+jwt')
+    expect(verified.header).toEqual({
+      alg: 'ML-DSA-65',
+      kid: ctx.pqSigningKeys?.[0]?.kid,
+      typ: 'logout+jwt',
+    })
     expect(verified.payload['iss']).toBe('https://acme.xid.dev')
     expect(verified.payload['aud']).toBe(CLIENT_ID)
     expect(verified.payload['sub']).toBe('u_1')
@@ -522,26 +527,16 @@ describe('/end_session 无 id_token_hint 的确认门', () => {
 
   it('过期 id_token_hint 仍接受(allowExpired),未来 iat 拒绝', async () => {
     const { ctx, kekB64 } = await buildTestTenant()
-    const material = ctx.signingKeys.keys[0]!
-    const key = await loadSigningKey(material.encryptedPrivateKey, decodeKek(kekB64))
     const now = Math.floor(Date.now() / 1000)
-    const expired = await signClaims(ctx, key, {
-      iss: ctx.issuer,
-      sub: 'u_1',
-      aud: CLIENT_ID,
+    const expired = await mintIdToken(ctx, kekB64, CLIENT_ID, {
       exp: now - 3600,
       iat: now - 7200,
       jti: 'jti_exp',
-      sid: 's_1',
     })
-    const futureIat = await signClaims(ctx, key, {
-      iss: ctx.issuer,
-      sub: 'u_1',
-      aud: CLIENT_ID,
+    const futureIat = await mintIdToken(ctx, kekB64, CLIENT_ID, {
       exp: now + 7200,
       iat: now + 3600,
       jti: 'jti_future',
-      sid: 's_1',
     })
     const env = makeEnv({
       DB: makeFakeD1(appTables()),
@@ -566,5 +561,76 @@ describe('/end_session 无 id_token_hint 的确认门', () => {
     )
     expect(withFuture.status).toBe(200)
     expect(await withFuture.text()).toContain('name="confirm"')
+  })
+})
+
+describe('/end_session ML-DSA-65 only', () => {
+  async function setup(backchannel = true) {
+    const { ctx, kekB64 } = await buildTestTenant()
+    const fetchMock = vi.fn(async () => new Response(null, { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    const auditSend = vi.fn(async () => undefined)
+    const env = makeEnv({
+      DB: makeFakeD1(appTables(backchannel ? { backchannelLogoutUri: BACKCHANNEL_LOGOUT } : {})),
+      KEK: kekB64,
+      SESSION_REVOCATION: sessionNoop(),
+      AUDIT_QUEUE: { send: auditSend } as unknown as Queue,
+    })
+    return { ctx, kekB64, env, fetchMock, auditSend }
+  }
+
+  function endSession(ctx: TenantContext, env: Env, hint: string) {
+    return makeApp(ctx, registerEndSessionRoutes).request(
+      `https://acme.xid.dev/end_session?${new URLSearchParams({
+        id_token_hint: hint,
+        client_id: CLIENT_ID,
+      }).toString()}`,
+      {},
+      env,
+    )
+  }
+
+  it('treats a genuine ES256 hint naming the classical or the PQ kid as no hint', async () => {
+    const { ctx, env, fetchMock } = await setup()
+    for (const kid of [CLASSICAL_TEST_KID, ctx.pqSigningKeys?.[0]?.kid]) {
+      const classical = await signClassicalTestJwt(idClaims(ctx), { kid, typ: 'JWT' })
+      const res = await endSession(ctx, env, classical)
+      expect(res.status).toBe(200)
+      expect(await res.text()).toContain('name="confirm"')
+    }
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('ignores an ML-DSA-65 hint of another Tenant, type or key status', async () => {
+    const { ctx, kekB64, env, fetchMock } = await setup()
+    const hints = [
+      await mintIdToken(ctx, kekB64, CLIENT_ID, { tenant_id: 't_other' }),
+      await signPqTestJwt(ctx, kekB64, idClaims(ctx), 'at+jwt'),
+      await signPqTestJwt(ctx, kekB64, idClaims(ctx), 'xid-link+jwt'),
+    ]
+    for (const hint of hints) {
+      expect(await (await endSession(ctx, env, hint)).text()).toContain('name="confirm"')
+    }
+    const valid = await mintIdToken(ctx, kekB64)
+    const nextOnly: TenantContext = {
+      ...ctx,
+      pqSigningKeys: ctx.pqSigningKeys?.map((key) => ({ ...key, status: 'next' as const })),
+    }
+    expect(await (await endSession(nextOnly, env, valid)).text()).toContain('name="confirm"')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('without an active ML-DSA-65 key signs no logout_token and records the failed delivery', async () => {
+    const { ctx, kekB64, env, fetchMock, auditSend } = await setup()
+    const hint = await mintIdToken(ctx, kekB64)
+    const retiring: TenantContext = {
+      ...ctx,
+      pqSigningKeys: ctx.pqSigningKeys?.map((key) => ({ ...key, status: 'retiring' as const })),
+    }
+    await expectSignedOutPage(await endSession(retiring, env, hint))
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(auditSend).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'oidc.backchannel_logout_failed' }),
+    )
   })
 })

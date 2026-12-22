@@ -2,6 +2,8 @@
 
 **Status: implemented.** `sdk/macos` has a complete Swift package with source and tests; `swift test` passes. Real IdP round-trip (L4) is pending.
 
+> **Incompatible with XID-issued ID tokens (deferred).** XID signs ID tokens with ML-DSA-65 only. This SDK still verifies ID tokens with ES256/RS256/PS256 only, so sign-in with an ID token fails. ML-DSA-65 support is deferred; see [docs/design/11-native-pq-verification.md](../design/11-native-pq-verification.md).
+
 XID publishes no packages to any registry. Use this SDK from the XID repository as a Swift Package Manager local package.
 
 Uses the same implementation pattern as `sdk/ios`: `ASWebAuthenticationSession`, Keychain storage, `CryptoKit` PKCE. Platform target is macOS only.
@@ -85,7 +87,7 @@ The default scopes are `openid profile email`. The SDK does not implement DPoP y
 
 ## Known limits (pending before production use)
 
-- **ID token signature verification**: implemented via `JwksCache` + `IDTokenVerifier` on login path; `IDTokenDecoder` remains decode-only for session restore.
+- **ID token signature verification**: `JwksCache` + `IDTokenVerifier` verify ES256/RS256/PS256 only on the login path, so XID-issued ML-DSA-65 ID tokens are rejected. `IDTokenDecoder` remains decode-only for session restore.
 - **`/end_session` network call**: implemented via `EndSessionClient` when `signOut(callEndSession: true)`.
 - **`/userinfo` fallback**: implemented via `UserInfoClient` when ID token claims are insufficient.
 - **Access-token renewal**: DPoP is not implemented; an expired token requires a new Hosted Auth authorization.
@@ -107,7 +109,7 @@ sdk/macos/
     TokenStorage.swift         TokenStorageAdapter protocol + KeychainTokenStorage
     OIDCDiscovery.swift        OIDC discovery document load and cache
     TokenEndpoint.swift        /token endpoint: authorization_code + PKCE grant
-    IDTokenDecoder.swift       ID token payload decode (no signature verification -- see Known limits)
+    IDTokenDecoder.swift       ID token payload decode for session restore (verification is in IDTokenVerifier; classical only -- see Known limits)
     AuthorizationSession.swift ASWebAuthenticationSession + authorization URL builder
   Tests/XidTests/
     AuthorizationURLBuilderTests.swift

@@ -1348,8 +1348,8 @@ msgid "<0>Claims</0> embeds <1>jwt.RegisteredClaims</1> and adds <2>ClientID</2>
 msgstr "<0>Claims</0> incorpora <1>jwt.RegisteredClaims</1> e adiciona<2>ClientID</2>, <3>Scope</3>, <4>AMR</4>, <5>ACR</5>, <6>OrgID</6>,<7>OrgSlug</7>."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "<0>createXidServerMiddleware</0> returns an H3 handler that verifies a Bearer or explicit application JWT and writes <1>event.context.xidAuth</1>. Configure same-origin Core sessions through <2>sessionTokenExchange</2>; H3 v1 relative URLs also require a trusted <3>requestOrigin</3>. Place the file in <4>server/middleware/</4> for global Nitro registration."
-msgstr "<0>createXidServerMiddleware</0> retorna um handler H3 que verifica um JWT Bearer ou explícito da aplicação e grava em <1>event.context.xidAuth</1>. Configure sessões Core da mesma origem por <2>sessionTokenExchange</2>; URLs relativas do H3 v1 também exigem um <3>requestOrigin</3> confiável. Coloque o arquivo em <4>server/middleware/</4> para o Nitro registrá-lo globalmente."
+msgid "<0>createXidServerMiddleware</0> returns an H3 handler that verifies a Bearer JWT and writes <1>event.context.xidAuth</1>. Configure same-origin Core sessions through <2>sessionTokenExchange</2>; H3 v1 relative URLs also require a trusted <3>requestOrigin</3>. Place the file in <4>server/middleware/</4> for global Nitro registration."
+msgstr "<0>createXidServerMiddleware</0> retorna um handler H3 que verifica um JWT Bearer e grava em <1>event.context.xidAuth</1>. Configure sessões Core da mesma origem por <2>sessionTokenExchange</2>; URLs relativas do H3 v1 também exigem um <3>requestOrigin</3> confiável. Coloque o arquivo em <4>server/middleware/</4> para o Nitro registrá-lo globalmente."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "<0>event.context.xidAuth</0> is server-side only and is never sent to the browser."
@@ -1364,8 +1364,8 @@ msgid "<0>GET /auth/config</0> returns the public Hosted Auth configuration for 
 msgstr "<0>GET /auth/config</0> retorna a configuração pública da autenticação hospedada para a organização. Segredos de provedores e provedores desabilitados não são retornados ao navegador."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "<0>getAuth</0> verifies a Bearer token, explicit application JWT cookie, optional same-origin Core exchange, or the configured Remix session JWT, then returns an <1>AuthResult</1>. <2>requireAuth</2> throws a 302 redirect to <3>redirectPath</3> when unauthenticated."
-msgstr "<0>getAuth</0> verifica um token Bearer, cookie JWT explícito da aplicação, exchange Core opcional da mesma origem ou o JWT de sessão Remix configurado e retorna um <1>AuthResult</1>. <2>requireAuth</2> lança um redirecionamento 302 para <3>redirectPath</3> quando não autenticado."
+msgid "<0>getAuth</0> verifies a Bearer token, optional same-origin Core exchange, or the JWT held in the configured Remix server-side session, then returns an <1>AuthResult</1>. <2>requireAuth</2> throws a 302 redirect to <3>redirectPath</3> when unauthenticated."
+msgstr "<0>getAuth</0> verifica um token Bearer, exchange Core opcional da mesma origem ou o JWT mantido na sessão do lado do servidor do Remix configurada e retorna um <1>AuthResult</1>. <2>requireAuth</2> lança um redirecionamento 302 para <3>redirectPath</3> quando não autenticado."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "<0>getToken()</0> returns a short-lived JWT (60 s) cached only in memory by <1>TokenManager</1> in <2>@xid-kit/core</2>."
@@ -1436,8 +1436,8 @@ msgid "<0>XidError</0> uses <1>thiserror</1> for structured error variants inclu
 msgstr "<0>XidError</0> usa <1>thiserror</1> para variantes de errosestruturados incluindo <2>JwtValidation</2>, <3>JwksFetch</3>,<4>KeyNotFound</4>, <5>IssuerMismatch</5> e variantes específicas dewebhook."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "<0>xidMiddleware()</0> verifies a Bearer or explicit application JWT on the Edge Runtime. For a same-origin Core session, it exchanges the opaque cookie through <1>/v1/sessions/token</1>, verifies the returned JWT, and injects auth state into downstream server request headers."
-msgstr "<0>xidMiddleware()</0> verifica um JWT Bearer ou explícito da aplicação no Edge Runtime. Para uma sessão Core da mesma origem, troca o cookie opaco por <1>/v1/sessions/token</1>, verifica o JWT retornado e injeta o estado de autenticação nos cabeçalhos da requisição de servidor."
+msgid "<0>xidMiddleware()</0> verifies a Bearer JWT on the Edge Runtime. For a same-origin Core session, it exchanges the opaque cookie through <1>/v1/sessions/token</1>, verifies the returned JWT, and injects auth state into downstream server request headers."
+msgstr "<0>xidMiddleware()</0> verifica um JWT Bearer no Edge Runtime. Para uma sessão Core da mesma origem, troca o cookie opaco por <1>/v1/sessions/token</1>, verifica o JWT retornado e injeta o estado de autenticação nos cabeçalhos da requisição de servidor."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "1 hour"
@@ -1730,8 +1730,8 @@ msgid "Access token lifetime in minutes"
 msgstr "Validade do token de acesso em minutos"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Access tokens are stored in <0>HttpOnly</0> session cookies; they are never written to <1>localStorage</1>."
-msgstr "Tokens de acesso são armazenados em cookies de sessão<0>HttpOnly</0>; nunca são gravados no <1>localStorage</1>."
+msgid "Access tokens are stored in the application's server-side session strategy; the browser holds only a signed <0>HttpOnly</0> session-ID cookie, and tokens are never written to <1>localStorage</1> or <2>sessionStorage</2>."
+msgstr "Tokens de acesso são armazenados na estratégia de sessão do lado do servidor da aplicação; o navegador mantém apenas um cookie <0>HttpOnly</0> assinado com o ID da sessão, e os tokens nunca são gravados no <1>localStorage</1> nem no <2>sessionStorage</2>."
 
 #: apps/console/src/routes/org/AuthPolicySessionsSection.tsx
 msgid "Access tokens: 1 minute to 24 hours. Refresh tokens rotate on every use; reusing an old one signs out the whole chain. Leave a field empty to use the instance default."
@@ -2724,8 +2724,8 @@ msgid "Application type"
 msgstr "Tipo de aplicativo"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Application-owned JWT cookie name; disabled unless explicitly configured"
-msgstr "Nome do cookie JWT pertencente ao aplicativo; desativado salvo configuração explícita"
+msgid "Application-owned JWT cookie name for non-browser HTTP clients that set the Cookie header themselves; disabled unless explicitly configured"
+msgstr "Nome do cookie JWT pertencente ao aplicativo para clientes HTTP que não são navegadores e definem o cabeçalho Cookie por conta própria; desativado salvo configuração explícita"
 
 #: apps/console/src/components/layout/ConsoleCommandMenu.tsx
 #: apps/console/src/components/layout/nav-data.ts
@@ -3039,6 +3039,10 @@ msgstr "Código do autenticador"
 msgid "Authorization"
 msgstr "Autorização"
 
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Authorization code (the only supported response type), PKCE S256, refresh rotation, PAR, DPoP proof and <0>dpop_jkt</0> binding, dynamic client registration, ID tokens, userinfo, signed JAR request objects, signed JARM responses, RAR <1>resource_access</1> authorization details, token exchange, mTLS client authentication, front-channel and back-channel logout, Device Flow, Session Management, CIBA, Browser-Based Apps profile gates, and FAPI 2.0 profile gates."
+msgstr "Código de autorização (o único tipo de resposta compatível), PKCE S256, rotação de atualização, PAR, prova DPoP e vinculação <0>dpop_jkt</0>, registro dinâmico de cliente, tokens de ID, informações do usuário, objetos de solicitação JAR assinados, respostas JARM assinadas, detalhes de autorização RAR <1>resource_access</1>, troca de token, autenticação de cliente mTLS, logout de canal frontal e canal traseiro, fluxo de dispositivo, gerenciamento de sessão, CIBA, perfil de aplicativos baseados em navegador portas e portas de perfil FAPI 2.0."
+
 #: apps/site/src/lib/home-surface.ts
 msgid "Authorization code flow: verified locally with protocol clients. SDKs are distributed as source in the XID repository."
 msgstr "Fluxo de código de autorização: verificado localmente com clientes do protocolo. Os SDKs são distribuídos como código-fonte no repositório do XID."
@@ -3062,10 +3066,6 @@ msgstr "Código de autorização com PKCE S256."
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Authorization code with server side token exchange."
 msgstr "Código de autorização com troca de token no servidor."
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Authorization code, PKCE S256, refresh rotation, PAR, DPoP proof and <0>dpop_jkt</0> binding, dynamic client registration, ID tokens, userinfo, hybrid response types, signed JAR request objects, signed JARM responses, RAR <1>resource_access</1> authorization details, token exchange, mTLS client authentication, front-channel and back-channel logout, Device Flow, Session Management, CIBA, Browser-Based Apps profile gates, and FAPI 2.0 profile gates."
-msgstr "Código de autorização, PKCE S256, rotação de atualização, PAR, prova DPoP e vinculação <0>dpop_jkt</0>, registro dinâmico de cliente, tokens de ID, informações do usuário, tipos de resposta híbrida, objetos de solicitação JAR assinados, respostas JARM assinadas, detalhes de autorização RAR <1>resource_access</1>, troca de token, autenticação de cliente mTLS, logout de canal frontal e canal traseiro, fluxo de dispositivo, gerenciamento de sessão, CIBA, perfil de aplicativos baseados em navegador portas e portas de perfil FAPI 2.0."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Authorization code, refresh token, client credentials, device code, and token exchange."
@@ -4020,8 +4020,8 @@ msgid "Configuration options"
 msgstr "Opções de configuração"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Configure an application-owned JWT cookie name; disabled by default."
-msgstr "Configure um nome de cookie JWT pertencente ao aplicativo; desativado por padrão."
+msgid "Configure an application-owned JWT cookie name for non-browser HTTP clients that set the Cookie header themselves; disabled by default."
+msgstr "Configure um nome de cookie JWT pertencente ao aplicativo para clientes HTTP que não são navegadores e definem o cabeçalho Cookie por conta própria; desativado por padrão."
 
 #: apps/console/src/routes/console/ConsoleEntryRoutes.tsx
 msgid "Configure authentication, provider connections, enterprise identity, and organization presentation."
@@ -4234,8 +4234,8 @@ msgid "Construct one <0>XidClient</0> at startup and reuse it. The client caches
 msgstr "Construa um <0>XidClient</0> na inicialização e reutilize-o. Ocliente faz cache do JWKS internamente."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Construct the client. <0>Issuer</0> is required; other fields are optional."
-msgstr "Constrói o cliente. <0>Issuer</0> é obrigatório; os demais campos sãoopcionais."
+msgid "Construct the client. <0>Issuer</0> is required, and token verification also requires <1>Audience</1>; other fields are optional."
+msgstr "Constrói o cliente. <0>Issuer</0> é obrigatório, e a verificação de tokens também exige <1>Audience</1>; os demais campos são opcionais."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Constructor options for JwksCache: jwksUri, ttlSec, fetchFn"
@@ -5264,10 +5264,6 @@ msgid "Depends on <0>pyjwt[crypto] >=2.8</0> and <1>httpx >=0.27</1>. Python 3.1
 msgstr "Depende de <0>pyjwt[crypto] >=2.8</0> e <1>httpx >=0.27</1>. Python3.10+ obrigatório."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Depends on the <0>jwt</0> gem (ES256/RS256 support). Ruby 3.1+ required."
-msgstr "Depende da gem <0>jwt</0> (suporte ES256/RS256). Ruby 3.1+obrigatório."
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Deploy the same three Workers to your own Cloudflare account."
 msgstr "Implante os mesmos três Workers na sua própria conta da Cloudflare."
 
@@ -5932,10 +5928,6 @@ msgstr "Painel de cadastro incorporado"
 msgid "empty"
 msgstr "vazio"
 
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "empty (skip)"
-msgstr "vazio (ignorar)"
-
 #: apps/console/src/routes/org/OrgWebhooks.tsx
 #: apps/console/src/routes/org/WebhookDetail.tsx
 msgid "Enable endpoint"
@@ -6295,14 +6287,6 @@ msgstr "Respostas de erro"
 msgid "Error types"
 msgstr "Tipos de erro"
 
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "ES256 is the primary algorithm; RS256 is supported for compatibility. ES384 and ES512 are not yet implemented."
-msgstr "ES256 é o algoritmo principal; RS256 é suportado paracompatibilidade. ES384 e ES512 ainda não estão implementados."
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "ES256 is the primary algorithm; RS256 is supported. PS256 support is planned. ES384/ES512 are not yet implemented."
-msgstr "ES256 é o algoritmo principal; RS256 é suportado. Suporte a PS256está planejado. ES384/ES512 ainda não estão implementados."
-
 #: packages/web-ui/src/components/ui/CommandMenu.tsx
 msgid "Esc to close"
 msgstr "Esc para fechar"
@@ -6498,32 +6482,12 @@ msgid "Expand diagram"
 msgstr "Expandir diagrama"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected aud claim; nil skips validation"
-msgstr "Claim aud esperado; nil ignora a validação"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected aud claim; None skips validation"
-msgstr "Claim aud esperado; None ignora a validação"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected aud claim; null skips validation"
-msgstr "Claim aud esperado; null ignora a validação"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected aud; null skips validation"
-msgstr "aud esperado; null ignora a validação"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected audience; null skips validation"
-msgstr "Audiência esperada; null ignora a validação"
+msgid "Expected aud claim; required for token verification"
+msgstr "Claim aud esperado; obrigatório para a verificação de tokens"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Expected failures return Result types; unexpected errors throw AppError."
 msgstr "Falhas esperadas retornam tipos Result; erros inesperados lançam AppError."
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected JWT aud claim"
-msgstr "Claim JWT aud esperado"
 
 #: apps/console/src/routes/platform/AuditChainVerifyPanel.tsx
 msgid "Expected prev_hash"
@@ -7720,6 +7684,18 @@ msgstr "Incluir o ID da sessão (sid) no token de logout"
 msgid "Included"
 msgstr "Incluído"
 
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Incompatible with XID-issued ID tokens today. ID token verification accepts only ES256, but XID signs every ID token with ML-DSA-65 only. ML-DSA-65 verification is deferred. Nonce validation and persisted state-keyed PKCE are implemented and locally tested."
+msgstr "Atualmente incompatível com ID tokens emitidos pelo XID. A verificação de ID tokens aceita apenas ES256, mas o XID assina todos os ID tokens somente com ML-DSA-65. A verificação ML-DSA-65 foi adiada. A validação de nonce e o PKCE persistido vinculado ao state estão implementados e testados localmente."
+
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Incompatible with XID-issued ID tokens today. ID token verification accepts only ES256, RS256, and PS256, but XID signs every ID token with ML-DSA-65 only. ML-DSA-65 verification is deferred. End_session logout is implemented but not locally tested."
+msgstr "Hoje é incompatível com ID tokens emitidos pelo XID. A verificação de ID tokens aceita apenas ES256, RS256 e PS256, mas o XID assina todo ID token apenas com ML-DSA-65. A verificação ML-DSA-65 foi adiada. O logout via end_session está implementado, mas não foi testado localmente."
+
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Incompatible with XID-issued ID tokens today. ID token verification accepts only ES256, RS256, and PS256, but XID signs every ID token with ML-DSA-65 only. ML-DSA-65 verification is deferred. Nonce validation is implemented and locally tested. End_session logout is implemented but not locally tested."
+msgstr "Hoje é incompatível com ID tokens emitidos pelo XID. A verificação de ID tokens aceita apenas ES256, RS256 e PS256, mas o XID assina todo ID token apenas com ML-DSA-65. A verificação ML-DSA-65 foi adiada. A validação de nonce está implementada e testada localmente. O logout via end_session está implementado, mas não foi testado localmente."
+
 #: apps/console/src/routes/platform/PlatformAnnouncements.tsx
 msgid "Information"
 msgstr "Informação"
@@ -7805,10 +7781,6 @@ msgstr "Não foi possível carregar os gerenciadores de instância"
 #: apps/console/src/routes/platform/PlatformSettings.tsx
 msgid "Instance name"
 msgstr "Nome da instância"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Instance public signing keys with active and rotating kids."
-msgstr "Chaves públicas de assinatura da instância com identificadores kid ativos e em rotação."
 
 #: apps/console/src/routes/platform/PlatformSettings.tsx
 msgid "Instance settings"
@@ -8097,28 +8069,16 @@ msgid "JWKS URI"
 msgstr "URI JWKS"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "JWKS-backed ES256 ID token verification, nonce validation, and persisted state-keyed PKCE are implemented and locally tested. Real device and IdP validation are still required before L4 support."
-msgstr "A verificação de token de ID ES256 com suporte de JWKS, a validação de nonce e o PKCE persistido indexado por estado estão implementados e testados localmente. A validação em dispositivo real e com IdP ainda é necessária antes do suporte L4."
+msgid "JWKS-backed ID token verification accepts only ML-DSA-65 and binds the authorization nonce on login and restore. End_session sign-out is implemented. Real Windows WebView2, DPAPI, and IdP round-trip validation is still required before L4 support."
+msgstr "A verificação de ID tokens baseada em JWKS aceita apenas ML-DSA-65 e vincula o nonce de autorização no login e na restauração. O logout via end_session está implementado. Ainda é necessária validação real de ida e volta com Windows WebView2, DPAPI e um IdP antes do suporte L4."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "JWKS-backed ES256/RS256 ID token verification and end_session logout are implemented and locally tested. Real macOS Keychain and IdP round-trip validation is still required before L4 support."
-msgstr "A verificacao ES256/RS256 de ID token com JWKS e o logout end_session estao implementados e testados localmente. A validacao de macOS Keychain e IdP ainda e necessaria para L4."
+msgid "JWKS-backed ID token verification accepts only ML-DSA-65, verifies signatures with public AKP keys through the Bouncy Castle lightweight API, and validates the nonce. It is locally unit-tested. Android device or emulator and real IdP validation are still required before L4 support."
+msgstr "A verificação de ID tokens baseada em JWKS aceita apenas ML-DSA-65, verifica assinaturas com chaves públicas AKP pela API lightweight do Bouncy Castle e valida o nonce. Ela tem testes unitários locais. Ainda é necessária validação em dispositivo ou emulador Android e com um IdP real antes do suporte L4."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "JWKS-backed ES256/RS256 ID token verification, nonce validation, and end_session logout are implemented and locally tested. A real IdP round-trip on an iOS device or simulator is still required before L4 support."
-msgstr "A verificação de token de ID ES256/RS256 com suporte de JWKS, a validação de nonce e o logout por end_session estão implementados e testados localmente. Um ciclo completo com um IdP real em um dispositivo ou simulador iOS ainda é necessário antes do suporte L4."
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "JWKS-backed ID token verification and end_session sign-out are implemented and locally tested. Real Windows WebView2, DPAPI, and IdP round-trip validation is still required before L4 support."
-msgstr "A verificacao de ID token com JWKS e o sign-out end_session estao implementados e testados localmente. As validacoes de Windows WebView2, DPAPI e IdP ainda sao necessarias para L4."
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "JWKS-backed ID token verification is implemented and locally unit-tested. Android device or emulator and real IdP validation are still required before L4 support."
-msgstr "A verificacao de ID token com JWKS esta implementada e testada localmente. Testes com dispositivo ou emulador Android e IdP real ainda sao necessarios para L4."
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "JWKS-backed ID token verification, nonce validation, and JWKS cache renewal are implemented and locally tested. A desktop Secret Service and real IdP round-trip are still required before L4 support."
-msgstr "A verificação de token de ID com suporte de JWKS, a validação de nonce e a renovação do cache JWKS estão implementadas e testadas localmente. Um Secret Service de desktop e um ciclo completo com um IdP real ainda são necessários antes do suporte L4."
+msgid "JWKS-backed ML-DSA-65 ID token verification, nonce validation, and JWKS cache renewal are implemented and locally tested. A desktop Secret Service and real IdP round-trip are still required before L4 support."
+msgstr "A verificação de ID tokens ML-DSA-65 baseada em JWKS, a validação de nonce e a renovação do cache de JWKS estão implementadas e testadas localmente. Ainda são necessários um Secret Service de desktop e um teste real de ida e volta com um IdP antes do suporte L4."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "JWT bearer and SAML bearer assertion grants are not enabled. Registration rejects assertion grant metadata until a trust root exists."
@@ -10784,8 +10744,8 @@ msgid "Optional. Needs the app's signing certificate below."
 msgstr "Opcional. Requer o certificado de assinatura do app abaixo."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Options for authenticateRequest: jwtKey, issuer, audience, authorizedParties, clockToleranceSec, now, jwtCookieName, sessionTokenExchange"
-msgstr "Opções de authenticateRequest: jwtKey, issuer, audience, authorizedParties, clockToleranceSec, now, jwtCookieName, sessionTokenExchange"
+msgid "Options for authenticateRequest: jwtKey, issuer, audience, authorizedParties, clockToleranceSec, now, sessionTokenExchange"
+msgstr "Opções de authenticateRequest: jwtKey, issuer, audience, authorizedParties, clockToleranceSec, now, sessionTokenExchange"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Options for getToken: skipCache, leewaySeconds, signal"
@@ -10804,8 +10764,8 @@ msgid "Options for xidClient"
 msgstr "Opções para xidClient"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Options for xidMiddleware: jwtKey, issuer, jwtCookieName, sessionTokenExchange, protectedRoutes, publicRoutes"
-msgstr "Opções para xidMiddleware: jwtKey, issuer, jwtCookieName, sessionTokenExchange, protectedRoutes, publicRoutes"
+msgid "Options for xidMiddleware: jwtKey, issuer, audience, sessionTokenExchange, protectedRoutes, publicRoutes"
+msgstr "Opções para xidMiddleware: jwtKey, issuer, audience, sessionTokenExchange, protectedRoutes, publicRoutes"
 
 #: apps/console/src/routes/org/BrandPreview.tsx
 #: apps/server/src/routes/sign-in/IdentifierStep.tsx
@@ -11072,8 +11032,8 @@ msgid "Package status is <0>Current package</0>. Main process app, contextBridge
 msgstr "O status do pacote é <0>Pacote atual</0>. App do processo principal,preload via contextBridge e bridge do lado do renderer estãoimplementados. Uma ida e volta real com o IdP em infraestrutura deprodução ainda está pendente de verificação manual."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Package status is <0>Current package</0>. Remix loader/action auth helpers, cookie session integration, and OAuth callback handler are implemented. A real IdP round-trip on production infrastructure is still pending manual verification."
-msgstr "O status do pacote é <0>Pacote atual</0>. Auxiliares de autenticaçãopara loader/action do Remix, integração de sessão em cookie emanipulador de callback OAuth estão implementados. Uma ida e voltareal com o IdP em infraestrutura de produção ainda está pendente deverificação manual."
+msgid "Package status is <0>Current package</0>. Remix loader/action auth helpers, server-side session integration, and OAuth callback handler are implemented. A real IdP round-trip on production infrastructure is still pending manual verification."
+msgstr "O status do pacote é <0>Pacote atual</0>. Auxiliares de autenticação para loader/action do Remix, integração de sessão do lado do servidor e manipulador de callback OAuth estão implementados. Uma ida e volta real com o IdP em infraestrutura de produção ainda está pendente de verificação manual."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Package status is <0>Current package</0>. SolidJS context provider, signal-based primitives, and headless components are implemented. A real IdP round-trip on production infrastructure is still pending manual verification."
@@ -12079,6 +12039,10 @@ msgstr "Clientes públicos nunca armazenam segredos do cliente."
 msgid "Public clients use Authorization Code with PKCE S256. No client secret is stored."
 msgstr "Clientes públicos usam Authorization Code com PKCE S256. Nenhumsegredo de cliente é armazenado."
 
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Public keys for the instance's next, active, and retiring ML-DSA-65 signing keys, published as AKP JWKs with their key IDs."
+msgstr "Chaves públicas das chaves de assinatura ML-DSA-65 next, active e retiring da instância, publicadas como JWKs AKP com seus IDs de chave."
+
 #: apps/console/src/routes/users/tabs/ProfileTab.tsx
 msgid "public metadata"
 msgstr "metadados públicos"
@@ -12515,12 +12479,12 @@ msgid "Remix"
 msgstr "Remix"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Remix cookie session storage for XID tokens"
-msgstr "Armazenamento de sessão em cookie do Remix para tokens XID"
+msgid "Remix loader and action server helpers, server-side session storage, and OAuth callback handler with React SDK re-exports."
+msgstr "Auxiliares de servidor para loader e action do Remix, armazenamento de sessão do lado do servidor e manipulador de callback OAuth com re-exports do React SDK."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Remix loader and action server helpers, cookie session storage, and OAuth callback handler with React SDK re-exports."
-msgstr "Auxiliares de servidor para loader e action do Remix, armazenamentode sessão em cookie e manipulador de callback OAuth com re-exports doReact SDK."
+msgid "Remix server-side session storage for XID tokens"
+msgstr "Armazenamento de sessão do lado do servidor do Remix para tokens XID"
 
 #: apps/console/src/routes/org/OrgRoles.tsx
 #: apps/console/src/routes/org/OrgSocialProviders.tsx
@@ -14283,10 +14247,6 @@ msgid "Set by your instance operator as {0}"
 msgstr "Definido pelo operador da sua instância como {0}"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Set expected audience claim."
-msgstr "Define o claim de audiência esperado."
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Set issuer, clientId, redirectUri, and scopes. Call before all other methods."
 msgstr "Define issuer, clientId, redirectUri e escopos. Chame antes de todosos outros métodos."
 
@@ -15943,6 +15903,10 @@ msgid "The authorization request is still pending."
 msgstr "A solicitação de autorização ainda está pendente."
 
 #: packages/i18n/src/messages.ts
+msgid "The authorization response signing algorithm is not supported. Use ML-DSA-65."
+msgstr "O algoritmo de assinatura da resposta de autorização não é compatível. Use ML-DSA-65."
+
+#: packages/i18n/src/messages.ts
 msgid "The authorization server does not support this grant type."
 msgstr "O servidor de autorização não oferece suporte a este tipo de concessão."
 
@@ -15977,6 +15941,10 @@ msgstr "O código expira em {minutes} minutos."
 #: apps/console/src/routes/org/OrgRoles.tsx
 msgid "The condition must be a JSON object."
 msgstr "A condição deve ser um objeto JSON."
+
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "The configured JWT cookie is a compatibility reader only for non-browser HTTP clients that set the Cookie header themselves. An ML-DSA-65 signature alone exceeds the 4,096-byte browser cookie limit, so a browser cannot store this JWT in a cookie; browser sessions use the opaque Core cookie exchange above."
+msgstr "O cookie JWT configurado é apenas um leitor de compatibilidade para clientes HTTP que não são navegadores e definem o cabeçalho Cookie por conta própria. Só a assinatura ML-DSA-65 já excede o limite de 4.096 bytes de cookies do navegador, portanto um navegador não pode armazenar esse JWT em um cookie; sessões de navegador usam a troca do cookie Core opaco descrita acima."
 
 #: packages/i18n/src/messages.ts
 msgid "The cryptographic signature could not be verified."
@@ -17809,18 +17777,6 @@ msgid "Users, settings and audit history are kept. Resume restores sign-in right
 msgstr "Usuários, configurações e histórico de auditoria são mantidos. Retomar restaura o login na hora."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Uses <0>firebase/php-jwt</0> for ES256/RS256 verification. HS256 and <1>none</1> alg are rejected."
-msgstr "Usa <0>firebase/php-jwt</0> para verificação ES256/RS256. Osalgoritmos HS256 e <1>none</1> são rejeitados."
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Uses <0>Microsoft.IdentityModel.Tokens</0> and <1>System.IdentityModel.Tokens.Jwt</1> 8.x. ES256 is primary; RS256 and PS256 are supported."
-msgstr "Usa <0>Microsoft.IdentityModel.Tokens</0> e<1>System.IdentityModel.Tokens.Jwt</1> 8.x. ES256 é primário; RS256 ePS256 são suportados."
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Uses <0>nimbus-jose-jwt</0> for JWT/JWKS parsing. ES256 is primary; RS256 and PS256 are supported."
-msgstr "Usa <0>nimbus-jose-jwt</0> para parsing de JWT/JWKS. ES256 éprimário; RS256 e PS256 são suportados."
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Uses public JWKS only. Never loads instance signing private keys."
 msgstr "Usa apenas JWKS público. Nunca carrega as chaves privadas de assinatura da instância."
 
@@ -17992,6 +17948,30 @@ msgstr "Verifica tokens antigos."
 msgid "Verifies older tokens. Leaves JWKS on {leaves}."
 msgstr "Verifica tokens antigos. Sai do JWKS em {leaves}."
 
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Verifies only ML-DSA-65 access tokens, using public AKP keys and <0>BouncyCastle.Cryptography</0> 2.7.0. Classical algorithms are rejected."
+msgstr "Verifica apenas tokens de acesso ML-DSA-65, usando chaves públicas AKP e <0>BouncyCastle.Cryptography</0> 2.7.0. Algoritmos clássicos são rejeitados."
+
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Verifies only ML-DSA-65 access tokens, using public AKP keys and <0>cloudflare/circl</0>. ES256, RS256, and every other classical algorithm are rejected."
+msgstr "Verifica apenas tokens de acesso ML-DSA-65, usando chaves públicas AKP e <0>cloudflare/circl</0>. ES256, RS256 e qualquer outro algoritmo clássico são rejeitados."
+
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Verifies only ML-DSA-65 access tokens, using public AKP keys and the RustCrypto <0>ml-dsa</0> crate. ES256, RS256, PS256, and every other classical algorithm are rejected."
+msgstr "Verifica apenas tokens de acesso ML-DSA-65, usando chaves públicas AKP e o crate <0>ml-dsa</0> do RustCrypto. ES256, RS256, PS256 e qualquer outro algoritmo clássico são rejeitados."
+
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Verifies only ML-DSA-65 access tokens, using public AKP keys. Verification requires <0>ext-openssl</0> linked to OpenSSL 3.5 or later with no-digest ML-DSA-65 support. Classical algorithms, HS256, and <1>none</1> are rejected."
+msgstr "Verifica apenas tokens de acesso ML-DSA-65, usando chaves públicas AKP. A verificação exige <0>ext-openssl</0> vinculado ao OpenSSL 3.5 ou posterior com suporte a ML-DSA-65 sem digest. Algoritmos clássicos, HS256 e <1>none</1> são rejeitados."
+
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Verifies only ML-DSA-65 access tokens, using public AKP keys. Verification requires an installed JCA provider with <0>ML-DSA-65</0> <1>KeyFactory</1> and <2>Signature</2> support. If no installed provider supports ML-DSA-65, verification fails. Classical algorithms are rejected."
+msgstr "Verifica apenas tokens de acesso ML-DSA-65, usando chaves públicas AKP. A verificação exige um provedor JCA instalado com suporte a <0>ML-DSA-65</0> <1>KeyFactory</1> e <2>Signature</2>. Se nenhum provedor instalado oferecer suporte a ML-DSA-65, a verificação falha. Algoritmos clássicos são rejeitados."
+
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Verifies only ML-DSA-65 access tokens, using public AKP keys. Verification requires Ruby OpenSSL linked to OpenSSL 3.5 or later with one-shot ML-DSA-65 support. Classical algorithms are rejected."
+msgstr "Verifica apenas tokens de acesso ML-DSA-65, usando chaves públicas AKP. A verificação exige Ruby OpenSSL vinculado ao OpenSSL 3.5 ou posterior com suporte one-shot a ML-DSA-65. Algoritmos clássicos são rejeitados."
+
 #: apps/server/src/routes/mfa/CodeChallenges.tsx
 msgid "Verify"
 msgstr "Verificar"
@@ -18011,8 +17991,8 @@ msgid "Verify {domain}"
 msgstr "Verificar {domain}"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Verify a Bearer or explicit application JWT from an incoming <0>Request</0>. A same-origin Core browser session is first exchanged through <1>/v1/sessions/token</1>; its opaque refresh cookie is never verified locally."
-msgstr "Verifica um JWT Bearer ou explícito da aplicação em uma <0>Request</0> recebida. Uma sessão de navegador Core da mesma origem é primeiro trocada por <1>/v1/sessions/token</1>; o cookie de refresh opaco nunca é verificado localmente."
+msgid "Verify a Bearer JWT from an incoming <0>Request</0>. A same-origin Core browser session is first exchanged through <1>/v1/sessions/token</1>; its opaque refresh cookie is never verified locally."
+msgstr "Verifica um JWT Bearer em uma <0>Request</0> recebida. Uma sessão de navegador Core da mesma origem é primeiro trocada por <1>/v1/sessions/token</1>; o cookie de refresh opaco nunca é verificado localmente."
 
 #: apps/console/src/routes/platform/AuditChainVerifyPanel.tsx
 msgid "Verify a chain"
@@ -18028,8 +18008,8 @@ msgid "Verify and continue"
 msgstr "Verificar e continuar"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Verify Bearer or explicit app JWT credentials, with optional same-origin Core session exchange"
-msgstr "Verifica credenciais JWT Bearer ou explícitas da aplicação, com exchange opcional de sessão Core da mesma origem"
+msgid "Verify Bearer JWT credentials, with optional same-origin Core session exchange"
+msgstr "Verifica credenciais JWT Bearer, com exchange opcional de sessão Core da mesma origem"
 
 #: apps/console/src/routes/platform/AuditChainVerifyPanel.tsx
 msgid "Verify chain"

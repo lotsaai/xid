@@ -3,13 +3,14 @@
 
 import { Hono } from 'hono'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { sha256Hex, signJwt, verifyJwt } from '@xid-kit/crypto'
+import { sha256Hex } from '@xid-kit/crypto'
 import { createTenantDb } from '@xid-kit/db'
 import type { TenantVar, XidHonoEnv } from '../../lib/types'
 import { handleMagicLinkVerify, handleMagicLinkVerifyRedirect, sendMagicLink } from '../magic-link'
 import { execCtx, makeEnv, makeTenant, testErrorHandler } from '../../me-auth/__tests__/helpers'
 import { resolveTokenTenant } from '../../me-auth/token-tenant'
-import { loadActiveSigner } from '../../oidc/shared'
+import { signPqJwt } from '../../oidc/shared'
+import { verifyMlDsaLinkJwt } from '../../oauth/lib/pq-access-token-verify'
 import {
   attachPasswordlessEmail,
   createPasswordlessEmailUser,
@@ -17,6 +18,13 @@ import {
 } from '../../me-auth/passwordless-users'
 import { convertGuestUserById, loadGuestConversionContext } from '../../me-auth/guest-conversion'
 import { issueSession } from '../../lib/session'
+import { AppError } from '../../lib/errors'
+import {
+  buildTestTenant,
+  CLASSICAL_TEST_KID,
+  signClassicalTestJwt,
+  signPqTestJwt,
+} from '../../oidc/__tests__/helpers'
 
 const LOGIN_FLOW_CONTEXT = JSON.stringify({
   version: 1,
@@ -31,19 +39,19 @@ vi.mock('@xid-kit/db', async (importOriginal) => {
   return { ...actual, createTenantDb: vi.fn() }
 })
 
-vi.mock('@xid-kit/crypto', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@xid-kit/crypto')>()
-  return {
-    ...actual,
-    signJwt: vi.fn().mockResolvedValue('header.payload.signature'),
-    verifyJwt: vi.fn(),
-  }
-})
-
 vi.mock('../../oidc/shared', () => ({
-  buildVerifyKeySet: vi.fn().mockResolvedValue({ keys: [] }),
-  loadActiveSigner: vi.fn().mockResolvedValue({ kid: 'k1', alg: 'ES256', privateKey: {} }),
+  signPqJwt: vi.fn().mockResolvedValue({ token: 'header.payload.signature', kid: 'pq_k1' }),
 }))
+
+vi.mock('../../oauth/lib/pq-access-token-verify', () => ({
+  LINK_TOKEN_TYP: 'xid-link+jwt',
+  verifyMlDsaLinkJwt: vi.fn(),
+}))
+
+type SignCall = { typ: string; payload: Record<string, string> }
+function signCall(index = 0): SignCall {
+  return vi.mocked(signPqJwt).mock.calls[index]?.[2] as SignCall
+}
 
 vi.mock('../../me-auth/guest-conversion', () => ({
   loadGuestConversionContext: vi.fn().mockResolvedValue(null),
@@ -126,6 +134,21 @@ describe('sendMagicLink', () => {
     vi.mocked(createTenantDb).mockReturnValue(magicLinkDb())
   })
 
+  it('without an active ML-DSA-65 key returns 503 and stores, audits and queues nothing', async () => {
+    vi.mocked(signPqJwt).mockRejectedValueOnce(new AppError('temporarily_unavailable'))
+    const emailSend = vi.fn()
+    const auditSend = vi.fn()
+    const env = makeEnv({ emailSend })
+    env.AUDIT_QUEUE = { send: auditSend } as unknown as Queue
+    const res = await postSend(sendContext(makeTenant() as unknown as TenantVar), env)
+    expect(res.status).toBe(503)
+    const db = vi.mocked(createTenantDb).mock.results[0]?.value as ReturnType<typeof magicLinkDb>
+    expect(db.magicLinkTokens.insert).not.toHaveBeenCalled()
+    expect(db.magicLinkTokens.hardDelete).not.toHaveBeenCalled()
+    expect(auditSend).not.toHaveBeenCalled()
+    expect(emailSend).not.toHaveBeenCalled()
+  })
+
   it('stores jti SHA-256 hash and queues email for existing user login', async () => {
     const emailSend = vi.fn()
     const env = makeEnv({ emailSend })
@@ -134,10 +157,9 @@ describe('sendMagicLink', () => {
 
     const res = await postSend(app, env)
     expect(res.status).toBe(200)
-    expect(loadActiveSigner).toHaveBeenCalledWith(tenant, env.KEK)
-
-    const signCall = vi.mocked(signJwt).mock.calls[0]?.[0] as { payload: { jti: string } }
-    const jti = signCall.payload.jti
+    expect(signPqJwt).toHaveBeenCalledWith(tenant, env.KEK, expect.anything())
+    expect(signCall().typ).toBe('xid-link+jwt')
+    const jti = signCall().payload.jti
     expect(jti).toBeTruthy()
 
     const db = vi.mocked(createTenantDb).mock.results[0]?.value as ReturnType<typeof magicLinkDb>
@@ -310,10 +332,7 @@ describe('sendMagicLink', () => {
     const res = await postSend(app, makeEnv({ emailSend }))
 
     expect(res.status).toBe(200)
-    const signCall = vi.mocked(signJwt).mock.calls[0]?.[0] as {
-      payload: { flow_context: string }
-    }
-    expect(JSON.parse(signCall.payload.flow_context)).toMatchObject({
+    expect(JSON.parse(signCall().payload.flow_context ?? '')).toMatchObject({
       continuePath: '/authorize?authz_request_id=authz-1&client_id=app-1',
       applicationClientId: 'app-1',
     })
@@ -371,17 +390,14 @@ describe('handleMagicLinkVerify', () => {
         },
       }),
     )
-    vi.mocked(verifyJwt).mockResolvedValue({
+    vi.mocked(verifyMlDsaLinkJwt).mockResolvedValue({
       ok: true,
-      value: {
-        header: {},
-        payload: {
-          sub: 'user-1',
-          jti: verifyJti,
-          purpose: 'magic_link',
-          action: 'login',
-          flow_context: LOGIN_FLOW_CONTEXT,
-        },
+      payload: {
+        sub: 'user-1',
+        jti: verifyJti,
+        purpose: 'magic_link',
+        action: 'login',
+        flow_context: LOGIN_FLOW_CONTEXT,
       },
     } as never)
   })
@@ -410,6 +426,60 @@ describe('handleMagicLinkVerify', () => {
       execCtx,
     )
   }
+
+  it('accepts a genuine ML-DSA-65 link and rejects a genuine ES256 one without consuming it', async () => {
+    const real = await vi.importActual<typeof import('../../oauth/lib/pq-access-token-verify')>(
+      '../../oauth/lib/pq-access-token-verify',
+    )
+    vi.mocked(verifyMlDsaLinkJwt).mockImplementation(real.verifyMlDsaLinkJwt)
+    const { ctx, kekB64 } = await buildTestTenant()
+    const tenant = {
+      ...makeTenant('tenant-1', 'https://tenant-1.xid.dev'),
+      pqSigningKeys: ctx.pqSigningKeys,
+    } as unknown as TenantVar
+    vi.mocked(resolveTokenTenant).mockResolvedValue(tenant)
+    const now = Math.floor(Date.now() / 1000)
+    const claims = {
+      iss: tenant.issuer,
+      tenant_id: tenant.tenantId,
+      sub: 'user-1',
+      jti: verifyJti,
+      iat: now,
+      exp: now + 900,
+      purpose: 'magic_link',
+      action: 'login',
+      flow_context: LOGIN_FLOW_CONTEXT,
+    }
+    const app = verifyApp(tenant)
+    const verify = (token: string) =>
+      app.request(
+        'https://tenant-1.xid.dev/auth/magic-link/verify',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ token }),
+        },
+        makeEnv(),
+        execCtx,
+      )
+
+    for (const kid of [CLASSICAL_TEST_KID, ctx.pqSigningKeys?.[0]?.kid]) {
+      const classical = await signClassicalTestJwt(claims, {
+        kid,
+        typ: 'xid-link+jwt',
+      })
+      const rejected = await verify(classical)
+      expect(((await rejected.json()) as { code: string }).code).toBe('magic_link_invalid')
+    }
+    // Rejected before any ledger read or consumption.
+    expect(createTenantDb).not.toHaveBeenCalled()
+    expect(issueSession).not.toHaveBeenCalled()
+
+    const genuine = await signPqTestJwt(tenant, kekB64, claims, 'xid-link+jwt')
+    const accepted = await verify(genuine)
+    expect(accepted.status).toBe(200)
+    expect(issueSession).toHaveBeenCalledOnce()
+  })
 
   it('legacy GET redirects to a fragment confirmation without consuming the token', async () => {
     const tenant = makeTenant('tenant-1', 'https://tenant-1.xid.dev') as unknown as TenantVar
@@ -506,12 +576,9 @@ describe('handleMagicLinkVerify', () => {
   })
 
   it('rejects JWT with non-magic_link purpose', async () => {
-    vi.mocked(verifyJwt).mockResolvedValue({
+    vi.mocked(verifyMlDsaLinkJwt).mockResolvedValue({
       ok: true,
-      value: {
-        header: {},
-        payload: { sub: 'user-1', jti: 'jti-1', purpose: 'email_verify', action: 'login' },
-      },
+      payload: { sub: 'user-1', jti: 'jti-1', purpose: 'email_verify', action: 'login' },
     } as never)
     const tenant = makeTenant('tenant-1', 'https://tenant-1.xid.dev') as unknown as TenantVar
     const app = verifyApp(tenant)

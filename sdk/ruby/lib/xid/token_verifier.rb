@@ -1,151 +1,79 @@
 # frozen_string_literal: true
 
-require "openssl"
-require "base64"
-require "json"
+require_relative "pq_jose"
 
 module Xid
-  # JWT access token 验证器（纯 stdlib 实现，不依赖 jwt gem）。
-  #
-  # 支持算法：ES256（主），RS256（兼容）。
-  # 验证项：签名、iss、aud、exp、nbf、leeway。
-  # 密钥来源：JwksCache，公钥为 OpenSSL::PKey::EC 或 OpenSSL::PKey::RSA 实例。
+  # Verify XID access tokens using ML-DSA-65 and a trusted JWKS.
   class TokenVerifier
-    # 允许的算法白名单，禁止 none/HS256 等对称/无签名算法
-    ALLOWED_ALGORITHMS = %w[ES256 RS256].freeze
-
-    # @param jwks_cache [Xid::JwksCache]
-    # @param issuer     [String]   期望的 iss 值，例如 "https://xid.dev"
-    # @param audience   [String, Array<String>, nil]
-    #   期望的 aud；nil 跳过 aud 校验
-    # @param leeway     [Integer]  clock skew 容忍秒数，默认 60
-    def initialize(jwks_cache:, issuer:, audience: nil, leeway: 60)
+    def initialize(jwks_cache:, issuer:, audience: nil, leeway: 60, tenant_id: nil)
       @jwks_cache = jwks_cache
-      @issuer     = issuer
-      @audience   = audience
-      @leeway     = leeway
+      @issuer = issuer
+      @audience = Array(audience)
+      @leeway = leeway
+      @tenant_id = tenant_id
     end
 
-    # 验证 JWT 字符串，返回 Claims 对象。
-    # 验证失败抛出 Xid::TokenVerificationError。
-    #
-    # @param token [String]
-    # @return [Xid::Claims]
     def verify!(token)
-      parts = token.to_s.split(".")
-      raise TokenVerificationError, "Malformed JWT: expected 3 segments" unless parts.length == 3
-
-      header  = parse_segment(parts[0], "header")
-      payload = parse_segment(parts[1], "payload")
-      alg     = header["alg"].to_s
-      kid     = header["kid"]
-
-      validate_algorithm!(alg)
-
-      public_keys = @jwks_cache.keys(kid: kid)
-      raise TokenVerificationError, "No matching JWKS key found for kid=#{kid.inspect}" if public_keys.empty?
-
-      signing_input = "#{parts[0]}.#{parts[1]}"
-      raw_sig       = b64url_decode(parts[2])
-
-      verified = public_keys.any? do |pkey|
-        verify_signature(alg, pkey, signing_input, raw_sig)
+      unless !@audience.empty? && @audience.all? { |aud| nonblank?(aud) }
+        raise TokenVerificationError, "A resource audience is required"
       end
 
-      raise TokenVerificationError, "JWT signature verification failed" unless verified
+      parts = token.to_s.split(".", -1)
+      raise TokenVerificationError, "Malformed JWT: expected 3 segments" unless parts.length == 3
 
+      header = PqJose.object(PqJose.decode(parts[0]))
+      raise TokenVerificationError, "Unsupported algorithm; expected ML-DSA-65" unless header["alg"] == PqJose::ALGORITHM
+      kid = header["kid"]
+      unless header.size == 3 && nonblank?(kid) && %w[at+jwt application/at+jwt].include?(header["typ"])
+        raise TokenVerificationError, "Invalid access token header"
+      end
+
+      raw_payload = PqJose.decode(parts[1])
+      signature = PqJose.decode(parts[2])
+      raise TokenVerificationError, "Invalid ML-DSA-65 signature size" unless signature.bytesize == 3309
+
+      keys = @jwks_cache.keys(kid: kid)
+      raise TokenVerificationError, "No matching JWKS key found" unless keys.size == 1
+      unless keys.first.verify(nil, signature, "#{parts[0]}.#{parts[1]}")
+        raise TokenVerificationError, "JWT signature verification failed"
+      end
+
+      payload = PqJose.object(raw_payload)
       validate_claims!(payload)
       Claims.new(payload)
-    rescue TokenVerificationError
-      raise
-    rescue => e
-      raise TokenVerificationError, "Unexpected error during JWT verification: #{e.message}"
+    rescue ArgumentError, JSON::ParserError
+      raise TokenVerificationError, "Malformed JWT encoding"
+    rescue OpenSSL::PKey::PKeyError
+      raise TokenVerificationError, "ML-DSA-65 key or signature verification failed"
     end
 
     private
 
-    def b64url_decode(str)
-      padded = str + "=" * ((4 - str.length % 4) % 4)
-      Base64.strict_decode64(padded.tr("-_", "+/"))
-    rescue ArgumentError => e
-      raise TokenVerificationError, "Invalid base64url encoding: #{e.message}"
-    end
-
-    def parse_segment(segment, name)
-      JSON.parse(b64url_decode(segment))
-    rescue JSON::ParserError => e
-      raise TokenVerificationError, "Malformed JWT #{name}: #{e.message}"
-    end
-
-    def validate_algorithm!(alg)
-      return if ALLOWED_ALGORITHMS.include?(alg)
-
-      raise TokenVerificationError,
-            "Unsupported algorithm #{alg.inspect}. Allowed: #{ALLOWED_ALGORITHMS.join(", ")}"
-    end
-
-    # 根据 alg 选择 OpenSSL digest 并执行验签。
-    # raw_sig 为 JWT 规范的 R||S 格式（ES256:64 bytes）或 PKCS1 格式（RS256）。
-    def verify_signature(alg, pkey, signing_input, raw_sig)
-      digest = OpenSSL::Digest::SHA256.new
-
-      case alg
-      when "ES256"
-        # JWT ES256 签名为 raw R||S（各 32 bytes），需转成 ASN.1 DER 再给 OpenSSL 验签
-        der_sig = p1363_to_der(raw_sig)
-        pkey.verify(digest, der_sig, signing_input)
-      when "RS256"
-        pkey.verify(digest, raw_sig, signing_input)
-      else
-        false
-      end
-    rescue OpenSSL::PKey::PKeyError
-      false
-    end
-
-    # IEEE P1363 格式（R||S 各 32 bytes）转 ASN.1 DER Sequence
-    def p1363_to_der(raw)
-      raise TokenVerificationError, "ES256 signature must be 64 bytes" unless raw.bytesize == 64
-
-      r_bytes = raw.byteslice(0, 32)
-      s_bytes = raw.byteslice(32, 32)
-
-      asn1_seq = OpenSSL::ASN1::Sequence([
-        OpenSSL::ASN1::Integer(OpenSSL::BN.new(r_bytes, 2)),
-        OpenSSL::ASN1::Integer(OpenSSL::BN.new(s_bytes, 2))
-      ])
-      asn1_seq.to_der
+    def nonblank?(value)
+      value.is_a?(String) && !value.strip.empty?
     end
 
     def validate_claims!(payload)
-      now = Time.now.to_i
-
-      iss = payload["iss"]
-      raise TokenVerificationError, "Token missing iss claim" if iss.nil?
-      if iss != @issuer
-        raise TokenVerificationError, "Token issuer #{iss.inspect} does not match expected #{@issuer.inspect}"
+      unless nonblank?(payload["iss"]) && payload["iss"] == @issuer
+        raise TokenVerificationError, "Invalid token issuer"
       end
-
-      exp = payload["exp"]
-      raise TokenVerificationError, "Token missing exp claim" if exp.nil?
-      if now > exp + @leeway
-        raise TokenVerificationError, "Token has expired (exp=#{exp}, now=#{now})"
+      audiences = Array(payload["aud"])
+      unless audiences.all? { |aud| nonblank?(aud) } && (@audience & audiences).any?
+        raise TokenVerificationError, "Invalid token audience"
       end
-
-      nbf = payload["nbf"]
-      if nbf && now < nbf - @leeway
-        raise TokenVerificationError, "Token not yet valid (nbf=#{nbf}, now=#{now})"
+      unless nonblank?(payload["sub"]) && nonblank?(payload["tenant_id"]) &&
+          (@tenant_id.nil? || payload["tenant_id"] == @tenant_id)
+        raise TokenVerificationError, "Invalid subject or tenant"
       end
+      raise TokenVerificationError, "Sender-constrained tokens require proof of possession" if payload.key?("cnf")
 
-      return if @audience.nil?
-
-      aud = payload["aud"]
-      audiences = Array(aud)
-      expected  = Array(@audience)
-      return if (expected & audiences).any?
-
-      raise TokenVerificationError,
-            "Token audience #{aud.inspect} does not match expected #{@audience.inspect}"
+      exp, iat, nbf = payload.values_at("exp", "iat", "nbf")
+      unless [exp, iat, nbf].all? { |t| t.is_a?(Numeric) && t.finite? && t.abs <= (2**53 - 1) } && exp > [iat, nbf].max
+        raise TokenVerificationError, "Invalid token lifetime"
+      end
+      now = Time.now.to_f
+      raise TokenVerificationError, "Token has expired" if exp <= now - @leeway
+      raise TokenVerificationError, "Token not yet valid" if [iat, nbf].max > now + @leeway
     end
   end
 end

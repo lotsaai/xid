@@ -6,12 +6,18 @@
 package xid
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"github.com/golang-jwt/jwt/v5"
 )
 
@@ -30,8 +36,9 @@ type Claims struct {
 	AuthorizedParty string `json:"azp,omitempty"`
 
 	// XID extension claims
-	OrgID   string `json:"org_id,omitempty"`
-	OrgSlug string `json:"org_slug,omitempty"`
+	OrgID    string `json:"org_id,omitempty"`
+	OrgSlug  string `json:"org_slug,omitempty"`
+	TenantID string `json:"tenant_id"`
 }
 
 // IsGuest reports whether this token belongs to an anonymous guest user.
@@ -75,63 +82,88 @@ func (c *Client) VerifyAccessToken(ctx context.Context, tokenStr string) (*Claim
 		return nil, &SDKError{Code: ErrCodeTokenMissing, Message: "token is empty"}
 	}
 
-	keyFunc := func(token *jwt.Token) (any, error) {
-		kid, _ := token.Header["kid"].(string)
-		alg, _ := token.Header["alg"].(string)
-
-		if !isSupportedAlg(alg) {
-			return nil, &SDKError{
-				Code:    ErrCodeTokenInvalid,
-				Message: fmt.Sprintf("unsupported algorithm %q", alg),
-			}
-		}
-
-		keys, err := c.getKeys(ctx)
-		if err != nil {
-			return nil, &SDKError{Code: ErrCodeJWKSFetchFailed, Message: "failed to fetch JWKS", Cause: err}
-		}
-
-		pk, ok := keys[kid]
-		if !ok {
-			// kid not in cache: force one refresh (key rotation scenario).
-			fresh, fetchErr := c.fetchJWKS(ctx)
-			if fetchErr != nil {
-				return nil, &SDKError{Code: ErrCodeJWKSFetchFailed, Message: "failed to re-fetch JWKS after kid miss", Cause: fetchErr}
-			}
-			c.jwksCache.mu.Lock()
-			c.jwksCache.keys = fresh
-			c.jwksCache.fetchedAt = time.Now()
-			c.jwksCache.mu.Unlock()
-
-			pk, ok = fresh[kid]
-			if !ok {
-				return nil, &SDKError{Code: ErrCodeTokenInvalid, Message: fmt.Sprintf("unknown kid %q", kid)}
-			}
-		}
-
-		return pk.Key, nil
+	invalid := func(message string) (*Claims, error) {
+		return nil, &SDKError{Code: ErrCodeTokenInvalid, Message: message}
 	}
-
-	leeway := time.Duration(c.opts.ClockToleranceSec) * time.Second
-
-	parserOpts := []jwt.ParserOption{
-		jwt.WithExpirationRequired(),
-		jwt.WithIssuedAt(),
-		jwt.WithLeeway(leeway),
-		jwt.WithValidMethods([]string{
-			"ES256", "ES384", "ES512",
-			"RS256", "RS384", "RS512",
-			"PS256", "PS384", "PS512",
-		}),
-		jwt.WithIssuer(c.opts.Issuer),
+	if strings.TrimSpace(c.opts.Audience) == "" {
+		return invalid("resource audience is required")
 	}
-	if c.opts.Audience != "" {
-		parserOpts = append(parserOpts, jwt.WithAudience(c.opts.Audience))
+	parts := strings.SplitN(tokenStr, ".", 4)
+	if len(parts) != 3 {
+		return invalid("invalid compact JWT")
 	}
-
-	claims := &Claims{}
-	_, err := jwt.ParseWithClaims(tokenStr, claims, keyFunc, parserOpts...)
+	rawHeader, err := decodeSegment(parts[0])
 	if err != nil {
+		return invalid("invalid JWT header encoding")
+	}
+	header, err := uniqueObject(rawHeader)
+	if err != nil || len(header) != 3 {
+		return invalid("invalid access token header")
+	}
+	var alg, kid, typ string
+	if json.Unmarshal(header["alg"], &alg) != nil || alg != mlDSA65 {
+		return invalid("unsupported JWT algorithm; expected ML-DSA-65")
+	}
+	if json.Unmarshal(header["kid"], &kid) != nil || strings.TrimSpace(kid) == "" ||
+		json.Unmarshal(header["typ"], &typ) != nil || (typ != "at+jwt" && typ != "application/at+jwt") {
+		return invalid("invalid access token header")
+	}
+	payload, payloadErr := decodeSegment(parts[1])
+	signature, sigErr := decodeSegment(parts[2])
+	if payloadErr != nil || sigErr != nil || len(signature) != mldsa65.SignatureSize {
+		return invalid("invalid JWT payload or signature encoding")
+	}
+
+	key, err := c.verificationKey(ctx, kid)
+	if err != nil {
+		return nil, &SDKError{Code: ErrCodeJWKSFetchFailed, Message: "failed to fetch JWKS", Cause: err}
+	}
+	if key == nil || !mldsa65.Verify(key, []byte(parts[0]+"."+parts[1]), nil, signature) {
+		return invalid("JWT signature verification failed")
+	}
+
+	fields, err := uniqueObject(payload)
+	if err != nil {
+		return invalid("invalid JWT claims object")
+	}
+	for name := range fields {
+		lower := strings.ToLower(name)
+		switch lower {
+		case "iss", "sub", "aud", "exp", "iat", "nbf", "jti", "client_id", "scope", "amr", "acr", "azp", "org_id", "org_slug", "tenant_id", "cnf":
+			if lower != name {
+				return invalid("noncanonical JWT claim name")
+			}
+		}
+	}
+	for _, name := range []string{"exp", "iat", "nbf"} {
+		var number *float64
+		if json.Unmarshal(fields[name], &number) != nil || number == nil || math.Abs(*number) > 1<<53-1 {
+			return invalid("invalid JWT numeric date")
+		}
+	}
+	if _, hasConfirmation := fields["cnf"]; hasConfirmation {
+		return invalid("sender-constrained tokens require proof of possession")
+	}
+	claims := &Claims{}
+	if json.Unmarshal(payload, claims) != nil || strings.TrimSpace(claims.Subject) == "" ||
+		strings.TrimSpace(claims.TenantID) == "" || (c.opts.TenantID != "" && claims.TenantID != c.opts.TenantID) {
+		return invalid("invalid JWT subject, tenant or claims")
+	}
+	if claims.ExpiresAt == nil || claims.IssuedAt == nil || claims.NotBefore == nil ||
+		!claims.ExpiresAt.After(claims.IssuedAt.Time) || !claims.ExpiresAt.After(claims.NotBefore.Time) {
+		return invalid("invalid JWT lifetime")
+	}
+	for _, audience := range claims.Audience {
+		if strings.TrimSpace(audience) == "" {
+			return invalid("invalid JWT audience")
+		}
+	}
+	validator := jwt.NewValidator(
+		jwt.WithExpirationRequired(), jwt.WithIssuedAt(),
+		jwt.WithLeeway(time.Duration(c.opts.ClockToleranceSec)*time.Second),
+		jwt.WithIssuer(c.opts.Issuer), jwt.WithAudience(c.opts.Audience),
+	)
+	if err := validator.Validate(claims); err != nil {
 		return nil, &SDKError{Code: ErrCodeTokenInvalid, Message: "token validation failed", Cause: err}
 	}
 
@@ -158,22 +190,41 @@ func (c *Client) checkAuthorizedParty(claims *Claims) error {
 	}
 }
 
-// isSupportedAlg is the algorithm whitelist.
-// Only asymmetric algorithms are accepted; "none" and HS* are always rejected.
-func isSupportedAlg(alg string) bool {
-	switch alg {
-	case "ES256", "ES384", "ES512", "RS256", "RS384", "RS512", "PS256", "PS384", "PS512":
-		return true
-	default:
-		return false
+func uniqueObject(data []byte) (map[string]json.RawMessage, error) {
+	if !utf8.Valid(data) || !json.Valid(data) {
+		return nil, errors.New("invalid JSON")
 	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	if start, err := decoder.Token(); err != nil || start != json.Delim('{') {
+		return nil, errors.New("expected a JSON object")
+	}
+	fields := make(map[string]json.RawMessage)
+	for decoder.More() {
+		name, err := decoder.Token()
+		if err != nil {
+			return nil, err
+		}
+		key, ok := name.(string)
+		if !ok {
+			return nil, errors.New("invalid JSON member name")
+		}
+		if _, duplicate := fields[key]; duplicate {
+			return nil, errors.New("duplicate JSON member")
+		}
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return nil, err
+		}
+		fields[key] = value
+	}
+	return fields, nil
 }
 
 // AuthenticateRequest extracts and verifies a JWT from an HTTP request.
 //
 // Token lookup order:
 //  1. Authorization: Bearer <token>
-//  2. Application-owned JWT cookie named by an explicit CookieName
+//  2. The cookie named by CookieName, if set (non-browser Cookie header compatibility only)
 //
 // Always returns AuthState; authentication failures are captured in Reason rather than
 // returned as an error, so the caller can serve a 401 without a second error check.

@@ -48,7 +48,7 @@ por configuração e não por flag de build.
 
 - O servidor de autorização OIDC e OAuth 2.x oferece discovery, JWKS, protected-resource metadata,
   `/authorize`, `/token`, `/userinfo`, `/introspect`, `/revoke`, `/end_session`, PAR, Device Flow,
-  Dynamic Client Registration, CIBA, respostas hybrid e caminhos de logout front-channel,
+  Dynamic Client Registration, CIBA e caminhos de logout front-channel,
   back-channel e session management.
 - Authorization code exige PKCE S256 e suporta client credentials, rotação de refresh tokens com
   revogação da family em caso de replay e token exchange RFC 8693. Resource Indicators, DPoP,
@@ -150,7 +150,8 @@ import { verifyToken } from '@xid-kit/backend'
 const result = await verifyToken(accessToken, {
   jwtKey: jwks, // a JWK, a JWKS, or an imported CryptoKey
   issuer: 'https://auth.example.com',
-  authorizedParties: ['app_123'],
+  audience: 'client_abc123', // the requested resource, or the client ID when none was requested
+  authorizedParties: ['client_abc123'],
 })
 
 if (!result.ok) {
@@ -223,7 +224,7 @@ curl -X POST https://<your-domain>/admin/bootstrap \
   --data '{"primaryDomain":"<your-domain>","mode":"multi_tenant","adminEmail":"<you@example.com>"}'
 ```
 
-O bootstrap cria a instância, a organização padrão, a chave de assinatura ES256 da instância e o
+O bootstrap cria a instância, a organização padrão, a chave de assinatura ML-DSA-65 da instância e o
 primeiro usuário `instance_manager`; ele se recusa a rodar duas vezes. As instruções completas,
 incluindo migração e seed do D1 local, ordem de release dos três Workers e rollback, estão em
 [`docs/deployment.md`](docs/deployment.md). Um release self-hosted precisa implantar Core, Console e
@@ -285,7 +286,7 @@ Cada linha está mapeada a arquivos e testes em
 | Área                                                                       | Suporte      | Evidência mais alta               | Observações                                                                      |
 | -------------------------------------------------------------------------- | ------------ | --------------------------------- | -------------------------------------------------------------------------------- |
 | Núcleo OAuth 2.x (code, PKCE S256, client credentials, rotação de refresh) | implementado | cliente de protocolo local        | Os grants implicit e password são rejeitados, com testes negativos               |
-| Núcleo OIDC (ID token, userinfo, logout, session management, hybrid)       | implementado | cliente de protocolo local        | Inclui os perfis de logout front-channel e back-channel                          |
+| Núcleo OIDC (ID token, userinfo, logout, session management)               | implementado | cliente de protocolo local        | Inclui os perfis de logout front-channel e back-channel                          |
 | PAR, DPoP, Device Flow                                                     | implementado | cliente de protocolo local        | O nonce challenge do DPoP não está implementado                                  |
 | Perfis de enforcement Browser-Based Apps e FAPI 2.0                        | implementado | integração no runtime dos Workers | Apenas evidência local de policy; sem reivindicar conformance em produção        |
 | JAR, JARM, RAR, mTLS, token exchange, DCR, CIBA                            | implementado | integração no runtime dos Workers | JWE, remote request-object fetch e `form_post.jwt` não são reivindicados         |

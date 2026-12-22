@@ -1,6 +1,6 @@
 // TenantContext reads only instance_signing_keys: visible alg=ML-DSA-65 rows (next/active/retiring)
-// go only into pqSigningKeys; the classical signingKeys set and activeKid are unaffected. With no
-// PQ rows, pqSigningKeys is absent.
+// go into pqSigningKeys. Classical rows are never loaded, so signingKeys is always empty. With no PQ
+// rows, pqSigningKeys is absent.
 
 import { resolveTenantContext } from '@xid-kit/db'
 import { describe, expect, it } from 'vitest'
@@ -65,7 +65,7 @@ describe('TenantContext pqSigningKeys', () => {
     expect(ctx.pqSigningKeys).toBeUndefined()
   })
 
-  it('partitions visible rows by alg and keeps the classical signer on the classical key', async () => {
+  it('loads only visible ML-DSA-65 rows and never a classical key', async () => {
     const db = new SqliteD1()
     seed(db)
     seedPq(db, 'pq_next', 'next')
@@ -80,22 +80,6 @@ describe('TenantContext pqSigningKeys', () => {
       ['pq_active', 'active'],
       ['pq_next', 'next'],
     ])
-    expect(ctx.signingKeys.keys.map((k) => [k.kid, k.alg]).sort()).toEqual([
-      ['k_active', 'ES256'],
-      ['k_retiring', 'ES256'],
-    ])
-    expect(ctx.signingKeys.activeKid).toBe('k_active')
-    expect(ctx.signingKeys.defaultAlg).toBe('ES256')
-  })
-
-  it('never lets a PQ row become the classical activeKid fallback', async () => {
-    const db = new SqliteD1()
-    seed(db)
-    seedPq(db, 'pq_active', 'active')
-
-    const ctx = await resolve(db)
-
-    expect(ctx.signingKeys).toEqual({ activeKid: '', defaultAlg: 'ES256', keys: [] })
-    expect(ctx.pqSigningKeys?.map((k) => k.kid)).toEqual(['pq_active'])
+    expect(ctx).not.toHaveProperty('signingKeys')
   })
 })

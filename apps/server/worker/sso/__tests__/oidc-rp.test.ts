@@ -93,7 +93,6 @@ function buildApp(tenantId = 'tenant-1', hostedAuth = ENTERPRISE_SSO_ENABLED) {
       tenantId,
       issuer: `https://${tenantId}.xid.dev`,
       rpId: `${tenantId}.xid.dev`,
-      signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
       policy: { hostedAuth },
     })
     await next()
@@ -110,7 +109,6 @@ function rootApp() {
       tenantId: 'tenant-entry',
       issuer: 'https://xid.dev',
       rpId: 'xid.dev',
-      signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
       policy: {},
       resolution: { kind: 'instance_entry', primaryDomain: 'xid.dev', unresolvedRoot: true },
     })
@@ -128,7 +126,6 @@ function resolvedTenant(
     tenantId,
     issuer: 'https://xid.dev',
     rpId: `${tenantId}.xid.dev`,
-    signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
     policy: { hostedAuth },
     hostedAuthOrigin: 'https://xid.dev',
     resolution: { kind: 'tenant', primaryDomain: 'xid.dev' },

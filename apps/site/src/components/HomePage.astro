@@ -54,6 +54,7 @@ const serverExample = [
   "const state = await authenticateRequest(request, {",
   "  jwtKey: env.XID_JWKS_PUBLIC_KEY,",
   "  issuer: 'https://xid.dev',",
+  "  audience: 'examplenorthwindweb0000001', // the requested resource, or the client ID when none was requested",
   "})",
   "if (!state.isSignedIn) return new Response('Unauthorized', { status: 401 })",
 ].join("\n");

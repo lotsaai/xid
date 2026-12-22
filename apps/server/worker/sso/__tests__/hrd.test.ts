@@ -55,7 +55,6 @@ function makeTenant(overrides: Partial<Record<string, unknown>> = {}): TenantVar
     tenantId: 'tenant-1',
     issuer: 'https://tenant-1.xid.dev',
     rpId: 'tenant-1.xid.dev',
-    signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
     policy: {
       hostedAuth: {
         identifierMode: 'email',

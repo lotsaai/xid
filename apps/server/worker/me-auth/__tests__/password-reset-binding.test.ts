@@ -13,21 +13,24 @@ import { readSessionById } from '../../lib/session'
 import type { SessionData, TenantVar, XidHonoEnv } from '../../lib/types'
 import { issuePasswordResetToken, queuePasswordResetEmail } from '../password-reset-token'
 import { redeemResetToken, resolveBoundResetEmail } from '../password-reset-redeem'
+import { buildTestTenant } from '../../oidc/__tests__/helpers'
 
 const ISSUER = 'https://acme.xid.dev'
-const keys = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, [
-  'sign',
-  'verify',
-])
+const PQ = await buildTestTenant()
 
-vi.mock('../../oidc/shared', () => ({
-  loadActiveSigner: async () => ({ kid: 'kid-1', alg: 'ES256', privateKey: keys.privateKey }),
-}))
+// Every issuance signs with this test tenant's real active ML-DSA-65 key.
+vi.mock('../../oidc/shared', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../oidc/shared')>()
+  return { ...actual, loadPqSigner: () => actual.loadPqSigner(PQ.ctx, PQ.kekB64) }
+})
 
 type SqliteD1 = ReturnType<typeof makeDb>
 
-const TENANT = { tenantId: 'org_a', issuer: ISSUER } as TenantVar
-const VERIFY_KEYS = { keys: [{ kid: 'kid-1', alg: 'ES256' as const, publicKey: keys.publicKey }] }
+const TENANT = {
+  tenantId: 'org_a',
+  issuer: ISSUER,
+  pqSigningKeys: PQ.ctx.pqSigningKeys,
+} as TenantVar
 
 function seed(d1: SqliteD1) {
   const db = d1.database
@@ -109,10 +112,7 @@ describe('reset link email row binding', () => {
       userId: 'user-1',
       email,
     })
-    const verified = await verifyResetToken(token, VERIFY_KEYS, {
-      expectedIssuer: ISSUER,
-      expectedTenantId: 'org_a',
-    })
+    const verified = await verifyResetToken(token, TENANT)
     if (!verified.ok) throw new Error('reset token did not verify')
     return { db, token, context: verified.context }
   }
@@ -397,6 +397,20 @@ describe('reset token persistence guard', () => {
     expect(tokenRows(d1)[0]?.token_hash).not.toBe('old-hash')
     expect(auditSend).toHaveBeenCalledOnce()
     expect(emailSend).toHaveBeenCalledOnce()
+
+    // The queued link round-trips the way the Hosted UI reads it: fragment, then POST body.
+    const message = emailSend.mock.calls[0]?.[0] as { payload: { link: string; token: string } }
+    const link = new URL(message.payload.link)
+    const token = new URLSearchParams(link.hash.slice(1)).get('token') ?? ''
+    expect(link.pathname).toBe('/reset-password')
+    expect(link.search).toBe('')
+    expect(token).toBe(message.payload.token)
+    expect(token.length).toBeGreaterThan(4412)
+    await expect(verifyResetToken(token, TENANT)).resolves.toMatchObject({
+      ok: true,
+      userId: 'user-1',
+    })
+    expect(tokenRows(d1)[0]?.token_hash).toBe(await sha256Hex(token))
   })
 
   const changes: [string, (d: SqliteD1) => void, (d: SqliteD1) => void][] = [

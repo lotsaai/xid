@@ -42,11 +42,13 @@
     "test": "vp test"
   },
   "dependencies": {
+    "@xid-kit/core": "workspace:^",
     "@xid-kit/crypto": "workspace:^",
     "@xid-kit/types": "workspace:^"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "catalog:",
+    "@types/node": "^26.1.2",
     "vitest": "catalog:"
   }
 }

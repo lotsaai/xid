@@ -1,29 +1,24 @@
 // /revoke 单元测试:RFC7009 refresh token 撤销 family / access token 200 / 认证失败 401。
 import { describe, it, expect } from 'vitest'
 import { Hono } from 'hono'
-import { base64UrlDecodeToString, loadSigningKey, sha256Hex } from '@xid-kit/crypto'
-import { buildAccessTokenClaims, hashRefreshToken, signAccessTokenClaims } from '@xid-kit/protocol'
+import { base64UrlDecodeToString, sha256Hex } from '@xid-kit/crypto'
+import type { JwtClaims } from '@xid-kit/crypto'
+import { buildAccessTokenClaims, hashRefreshToken } from '@xid-kit/protocol'
 import type { TenantContext } from '@xid-kit/types'
 import type { XidHonoEnv } from '../../lib/types'
 import { registerRevoke } from '../revoke'
 import { makeFakeD1, makeAppRow, makeRefreshRow, makeTenant, makeEnv } from './mock-helpers'
 import { testErrorHandler } from './mock-helpers'
-import { buildTestTenant } from '../../oidc/__tests__/helpers'
+import { buildTestTenant, signClassicalTestJwt, signPqTestJwt } from '../../oidc/__tests__/helpers'
 
-function decodeKek(b64: string): Uint8Array {
-  const bin = atob(b64)
-  const out = new Uint8Array(bin.length)
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
-  return out
-}
+const signClassical: typeof signPqTestJwt = (_ctx, _kekB64, claims) => signClassicalTestJwt(claims)
 
 async function mintAccessToken(
   ctx: TenantContext,
   kekB64: string,
   edit: (claims: Record<string, unknown>) => void = () => undefined,
+  sign: typeof signPqTestJwt = signPqTestJwt,
 ): Promise<string> {
-  const material = ctx.signingKeys.keys[0]!
-  const key = await loadSigningKey(material.encryptedPrivateKey, decodeKek(kekB64))
   const claims: Record<string, unknown> = buildAccessTokenClaims({
     ctx,
     subject: { userId: 'u_1' },
@@ -34,7 +29,7 @@ async function mintAccessToken(
     ttlSec: 3600,
   })
   edit(claims)
-  return signAccessTokenClaims(ctx, key, claims as Parameters<typeof signAccessTokenClaims>[2])
+  return sign(ctx, kekB64, claims as JwtClaims)
 }
 
 function makeApp(_env: Env, tenant: TenantContext = makeTenant()): Hono<XidHonoEnv> {
@@ -161,14 +156,21 @@ describe('/revoke: refresh token', () => {
   })
 
   it.each([
-    ['ignores an explicit foreign tenant_id', 't_2', 0],
-    ['still revokes a legacy token without tenant_id', undefined, 1],
-  ])('%s', async (_label, tenantId, expected) => {
+    ['ignores an explicit foreign tenant_id', 't_2', signPqTestJwt],
+    ['ignores a token without tenant_id', undefined, signPqTestJwt],
+    ['ignores a genuine ES256 token from a classical key', 't_1', signClassical],
+    ['ignores a genuine ES256 token without tenant_id', undefined, signClassical],
+  ] as const)('%s', async (_label, tenantId, sign) => {
     const { ctx, kekB64 } = await buildTestTenant()
-    const token = await mintAccessToken(ctx, kekB64, (claims) => {
-      if (tenantId === undefined) delete claims['tenant_id']
-      else claims['tenant_id'] = tenantId
-    })
+    const token = await mintAccessToken(
+      ctx,
+      kekB64,
+      (claims) => {
+        if (tenantId === undefined) delete claims['tenant_id']
+        else claims['tenant_id'] = tenantId
+      },
+      sign,
+    )
     const inserts: Record<string, unknown>[] = []
     const row = makeAppRow({ tenant_id: ctx.tenantId, client_secret_hash: await sha256Hex('sec') })
     const db = makeFakeD1({
@@ -187,7 +189,7 @@ describe('/revoke: refresh token', () => {
     )
 
     expect(res.status).toBe(200)
-    expect(inserts).toHaveLength(expected)
+    expect(inserts).toHaveLength(0)
   })
 
   it('denylist 写入失败返回 500 而不是静默 200', async () => {

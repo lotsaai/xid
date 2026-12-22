@@ -1,11 +1,13 @@
-// 空 D1 一次性幂等初始化:instance + default org + ES256 签名密钥 + super admin + instance_manager。
+// 空 D1 一次性幂等初始化:instance + default org + ML-DSA-65 签名密钥 + super admin + instance_manager。
 // 须在 tenant 中间件前;已有 instance 返 409;可选 BOOTSTRAP_TOKEN 等长 constant-time 校验。
 // 全部 relational row 同一 D1 batch,显式同一 tenant_id。
 
-import { generateTenantSigningKey } from '@xid-kit/crypto'
+import { generateMlDsaSigningKey } from '@xid-kit/crypto'
 import { schema } from '@xid-kit/db'
-import { DEFAULT_HOSTED_AUTH_POLICY } from '@xid-kit/types'
+import { errorMessages } from '@xid-kit/i18n'
+import { DEFAULT_HOSTED_AUTH_POLICY, PQ_SIGNING_ALG } from '@xid-kit/types'
 import { drizzle } from 'drizzle-orm/d1'
+import type { PqSigningKeyMaterial } from '@xid-kit/types'
 import type { Context, Hono } from 'hono'
 import * as v from 'valibot'
 import type { XidHonoEnv } from '../lib/types'
@@ -133,6 +135,7 @@ async function handleBootstrap(c: Context<XidHonoEnv>): Promise<Response> {
   const adminEmail = body.adminEmail.trim().toLowerCase()
   const adminEmailId = `eml_${crypto.randomUUID()}`
   const signingKey = await prepareInstanceSigningKey(c)
+  if (!signingKey) return signingKeyUnavailable(c)
   const instanceKid = signingKey.material.kid
   const now = Date.now()
 
@@ -212,7 +215,8 @@ async function handleBootstrapRepair(c: Context<XidHonoEnv>): Promise<Response> 
            SELECT 1 FROM instance_signing_keys signing_key
            WHERE signing_key.instance_id = inst.id
              AND signing_key.status IN ('active', 'next', 'retiring')
-             AND signing_key.alg <> 'ML-DSA-65'
+             AND signing_key.alg = 'ML-DSA-65'
+             AND signing_key.status = 'active'
          )
        ORDER BY inst.id
        LIMIT 20`,
@@ -220,8 +224,10 @@ async function handleBootstrapRepair(c: Context<XidHonoEnv>): Promise<Response> 
 
   const repaired: BootstrapRepairResult['repaired'] = []
   for (const row of rows.results) {
-    const kid = await createInstanceSigningKey(c, row.instance_id)
-    repaired.push({ instanceId: row.instance_id, kid })
+    const signingKey = await prepareInstanceSigningKey(c)
+    if (!signingKey) return signingKeyUnavailable(c)
+    await instanceSigningKeyStatement(c.env.DB, row.instance_id, signingKey).run()
+    repaired.push({ instanceId: row.instance_id, kid: signingKey.material.kid })
   }
   const repairedPrimaryEmailUsers = await repairMissingPrimaryEmailIds(c)
 
@@ -335,27 +341,36 @@ function topOrgStatement(
 
 type PreparedInstanceSigningKey = {
   rowId: string
-  material: Awaited<ReturnType<typeof generateTenantSigningKey>>['material']
+  material: PqSigningKeyMaterial
   now: number
 }
 
+// The only issuer key bootstrap provisions is ML-DSA-65; undefined means the runtime lacks it and
+// the caller fails closed before writing anything.
 async function prepareInstanceSigningKey(
   c: Context<XidHonoEnv>,
-): Promise<PreparedInstanceSigningKey> {
-  const kid = `key_${crypto.randomUUID()}`
+): Promise<PreparedInstanceSigningKey | undefined> {
+  const kid = `pq_${crypto.randomUUID()}`
   const kekRaw = decodeKek(c.env.KEK)
-  try {
-    const { material } = await generateTenantSigningKey({
-      kid,
-      kekRaw,
-      kekVersion: KEK_VERSION,
-      alg: 'ES256',
-      status: 'active',
-    })
-    return { rowId: createPersistedId('signingKey'), material, now: Date.now() }
-  } finally {
-    kekRaw.fill(0)
+  const generated = await generateMlDsaSigningKey({
+    kid,
+    kekRaw,
+    kekVersion: KEK_VERSION,
+  }).finally(() => kekRaw.fill(0))
+  if (!generated.ok) return undefined
+  return {
+    rowId: createPersistedId('signingKey'),
+    material: { ...generated.value, status: 'active' },
+    now: Date.now(),
   }
+}
+
+function signingKeyUnavailable(c: Context<XidHonoEnv>): Response {
+  const body: ErrorBody = {
+    code: 'temporarily_unavailable',
+    message: c.get('i18n')._(errorMessages.temporarily_unavailable),
+  }
+  return json(c, body, 503)
 }
 
 function instanceSigningKeyStatement(
@@ -375,7 +390,7 @@ function instanceSigningKeyStatement(
       input.rowId,
       instanceId,
       input.material.kid,
-      input.material.alg,
+      PQ_SIGNING_ALG,
       JSON.stringify(input.material.publicKeyJwk),
       toBuffer(enc.iv),
       toBuffer(enc.ciphertext),
@@ -386,15 +401,6 @@ function instanceSigningKeyStatement(
       input.now,
       input.now,
     )
-}
-
-async function createInstanceSigningKey(
-  c: Context<XidHonoEnv>,
-  instanceId: string,
-): Promise<string> {
-  const signingKey = await prepareInstanceSigningKey(c)
-  await instanceSigningKeyStatement(c.env.DB, instanceId, signingKey).run()
-  return signingKey.material.kid
 }
 
 // Uint8Array -> Buffer(drizzle blob buffer mode 落库;envelope 三 blob,见 08 章 16.3)。

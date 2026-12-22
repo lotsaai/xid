@@ -1,12 +1,22 @@
 // Discovery:openid-configuration 与 oauth-authorization-server 合并输出,避免两份元数据漂移;字段均从 TenantContext 派生。
 
-import { SIGNING_ALGS } from '@xid-kit/types'
-import type { SigningAlg, TenantContext } from '@xid-kit/types'
+import { PQ_SIGNING_ALG, SIGNING_ALGS } from '@xid-kit/types'
+import type { PqSigningAlg, SigningAlg, TenantContext } from '@xid-kit/types'
 import { ALLOWED_DPOP_ALGS } from './dpop'
 import { STANDARD_OIDC_SCOPES } from './scopes'
 
-const RESPONSE_TYPES = ['code', 'code id_token'] as const
-const RESPONSE_MODES = ['query', 'fragment', 'form_post', 'query.jwt', 'fragment.jwt'] as const
+// Only code: hybrid and implicit need c_hash/at_hash, which ML-DSA-65 has no hash for.
+const RESPONSE_TYPES = ['code'] as const
+// JARM 2.3: every signed mode, including the default-encoding jwt.
+const RESPONSE_MODES = [
+  'query',
+  'fragment',
+  'form_post',
+  'query.jwt',
+  'fragment.jwt',
+  'form_post.jwt',
+  'jwt',
+] as const
 const GRANT_TYPES = [
   'authorization_code',
   'client_credentials',
@@ -40,8 +50,6 @@ const CLAIMS = [
   'amr',
   'sid',
   'azp',
-  'at_hash',
-  'c_hash',
   'email',
   'email_verified',
   'name',
@@ -76,7 +84,8 @@ export type DiscoveryMetadata = {
   scopes_supported: readonly string[]
   token_endpoint_auth_methods_supported: readonly string[]
   tls_client_certificate_bound_access_tokens: boolean
-  id_token_signing_alg_values_supported: readonly SigningAlg[]
+  id_token_signing_alg_values_supported: readonly PqSigningAlg[]
+  authorization_signing_alg_values_supported: readonly PqSigningAlg[]
   code_challenge_methods_supported: readonly string[]
   claims_supported: readonly string[]
   dpop_signing_alg_values_supported: readonly SigningAlg[]
@@ -115,7 +124,6 @@ export function buildDiscoveryMetadata(input: {
 }): DiscoveryMetadata {
   const issuer = input.ctx.issuer
   const at = (path: string): string => `${issuer}${path}`
-  const algs = signingAlgsOf(input.ctx)
   return {
     issuer,
     authorization_endpoint: at('/authorize'),
@@ -141,7 +149,8 @@ export function buildDiscoveryMetadata(input: {
           )
         : TOKEN_AUTH_METHODS,
     tls_client_certificate_bound_access_tokens: input.mtlsSupported !== false,
-    id_token_signing_alg_values_supported: algs,
+    id_token_signing_alg_values_supported: issuerSigningAlgsOf(input.ctx),
+    authorization_signing_alg_values_supported: issuerSigningAlgsOf(input.ctx),
     code_challenge_methods_supported: CODE_CHALLENGE_METHODS,
     claims_supported: CLAIMS,
     // DPoP 验签白名单与服务器签发密钥集无关。
@@ -180,8 +189,7 @@ export function buildProtectedResourceMetadata(input: {
   }
 }
 
-function signingAlgsOf(ctx: TenantContext): readonly SigningAlg[] {
-  const seen = new Set<SigningAlg>([ctx.signingKeys.defaultAlg])
-  for (const k of ctx.signingKeys.keys) seen.add(k.alg)
-  return [...seen]
+// XID signs only with ML-DSA-65; advertise it only when an active key exists to sign with.
+function issuerSigningAlgsOf(ctx: TenantContext): readonly PqSigningAlg[] {
+  return ctx.pqSigningKeys?.some((k) => k.status === 'active') ? [PQ_SIGNING_ALG] : []
 }

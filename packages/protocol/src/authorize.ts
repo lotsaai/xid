@@ -7,7 +7,18 @@ const AUTH_CODE_PREFIX = 'ac_'
 const CODE_RANDOM_BYTES = 32
 const DEFAULT_CODE_TTL_SEC = 60 // OIDC 建议 <=60s
 
-export type ResponseType = 'code' | 'code id_token'
+// Only code: OIDC Core requires c_hash/at_hash, hashed with the ID token alg's hash, whenever
+// /authorize returns an ID token or access token, and RFC 9964 defines no hash for ML-DSA-65.
+export type ResponseType = 'code'
+
+export const ML_DSA_HASHLESS_RESPONSE_TYPE =
+  'response_type requires c_hash or at_hash, which have no defined hash for ML-DSA-65'
+
+// True when the response type would return an ID token or access token from /authorize.
+export function requiresAuthorizationEndpointHash(responseType: string): boolean {
+  const parts = responseType.split(' ')
+  return parts.includes('id_token') || parts.includes('token')
+}
 export type Prompt = 'none' | 'login' | 'consent' | 'select_account'
 
 export type AuthorizeRequest = {
@@ -82,6 +93,9 @@ function validateRequestParams(
   req: AuthorizeRequest,
   client: ClientRegistration,
 ): RedirectError | null {
+  if (requiresAuthorizationEndpointHash(req.responseType)) {
+    return redirectError('unsupported_response_type', ML_DSA_HASHLESS_RESPONSE_TYPE, req.state)
+  }
   if (!client.allowedResponseTypes.includes(req.responseType as ResponseType)) {
     return redirectError(
       'unsupported_response_type',
@@ -115,21 +129,7 @@ function validateRequestParams(
     // confidential 带了 challenge 也必须 S256(拒 plain)。
     return redirectError('invalid_request', 'code_challenge_method must be S256', req.state)
   }
-  const nonceErr = validateImplicitNonce(req)
-  if (nonceErr) return nonceErr
   return validateClaimsParam(req)
-}
-
-// hybrid/implicit(response_type 含 id_token)必须带 nonce。
-function validateImplicitNonce(req: AuthorizeRequest): RedirectError | null {
-  if (req.responseType.split(' ').includes('id_token') && !req.nonce) {
-    return redirectError(
-      'invalid_request',
-      'nonce required for implicit/hybrid response_type',
-      req.state,
-    )
-  }
-  return null
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

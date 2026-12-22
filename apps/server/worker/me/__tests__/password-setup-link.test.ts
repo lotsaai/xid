@@ -3,21 +3,21 @@
 // is_primary flag or another Email. Issuance re-checks the same rule for the row the handler
 // selected, and the token insert re-asserts it once more after asynchronous signing.
 
+import type { TenantContext } from '@xid-kit/types'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { verifyResetToken } from '../../auth/password'
+import { buildTestTenant } from '../../oidc/__tests__/helpers'
 import { registerPasswordRoutes } from '../password'
 import { asUnknown, buildApp, makeSession } from './harness'
 import { seedEmail, seedOrganization, seedUser, SqliteD1 } from './sqlite-d1'
 
-const keys = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, [
-  'sign',
-  'verify',
-])
+const PQ = await buildTestTenant()
 
-vi.mock('../../oidc/shared', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../oidc/shared')>()),
-  loadActiveSigner: async () => ({ kid: 'kid-1', alg: 'ES256', privateKey: keys.privateKey }),
-}))
+// Every issuance signs with this test tenant's real active ML-DSA-65 key.
+vi.mock('../../oidc/shared', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../oidc/shared')>()
+  return { ...actual, loadPqSigner: () => actual.loadPqSigner(PQ.ctx, PQ.kekB64) }
+})
 
 const URL_SETUP = 'https://acme.xid.dev/v1/me/password/setup-link'
 
@@ -112,11 +112,11 @@ describe('POST /v1/me/password/setup-link recipient', () => {
       payload: { token: string }
     }
     expect(message.recipient).toBe('ada@example.com')
-    const verified = await verifyResetToken(
-      message.payload.token,
-      { keys: [{ kid: 'kid-1', alg: 'ES256', publicKey: keys.publicKey }] },
-      { expectedIssuer: 'https://acme.xid.dev', expectedTenantId: 't_1' },
-    )
+    const verified = await verifyResetToken(message.payload.token, {
+      tenantId: 't_1',
+      issuer: 'https://acme.xid.dev',
+      pqSigningKeys: PQ.ctx.pqSigningKeys,
+    } as TenantContext)
     expect(verified.ok && verified.context.emailId).toBe('em_u_1')
     expect(tokenCount(db)).toBe(1)
   })

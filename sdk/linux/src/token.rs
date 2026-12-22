@@ -1,4 +1,3 @@
-use jsonwebtoken::{decode, decode_header, Validation};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
@@ -26,6 +25,9 @@ pub struct StoredTokens {
     pub id_token: Option<String>,
     /// 最后一次成功换取 token 的 Unix timestamp
     pub obtained_at: i64,
+    /// Nonce bound to the successful authorization attempt.
+    #[serde(default)]
+    pub nonce: Option<String>,
 }
 
 impl StoredTokens {
@@ -39,6 +41,7 @@ impl StoredTokens {
             refresh_token: None,
             id_token: resp.id_token.clone(),
             obtained_at: now,
+            nonce: None,
         }
     }
 
@@ -99,6 +102,7 @@ mod tests {
             refresh_token: None,
             id_token: None,
             obtained_at: 1,
+            nonce: None,
         };
         assert!(tokens.access_token_expired());
     }
@@ -111,6 +115,7 @@ mod tests {
             refresh_token: None,
             id_token: None,
             obtained_at: 1,
+            nonce: None,
         };
         assert!(!tokens.access_token_expired());
     }
@@ -134,6 +139,9 @@ pub struct IdTokenClaims {
     pub sub: String,
     pub iss: String,
     pub aud: serde_json::Value,
+    pub tenant_id: String,
+    pub nonce: Option<String>,
+    pub azp: Option<String>,
     pub exp: i64,
     pub iat: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -154,8 +162,13 @@ impl IdTokenClaims {
             serde_json::Value::String(s) => vec![s.clone()],
             serde_json::Value::Array(arr) => arr
                 .iter()
-                .filter_map(|v| v.as_str().map(str::to_owned))
-                .collect(),
+                .map(|v| {
+                    v.as_str()
+                        .filter(|s| !s.trim().is_empty())
+                        .map(str::to_owned)
+                })
+                .collect::<Option<Vec<_>>>()
+                .unwrap_or_default(),
             _ => vec![],
         }
     }
@@ -167,6 +180,8 @@ pub struct IdTokenVerifyOptions {
     pub issuer: String,
     pub client_id: String,
     pub leeway_seconds: u64,
+    pub tenant_id: Option<String>,
+    pub nonce: Option<String>,
 }
 
 impl IdTokenVerifyOptions {
@@ -175,6 +190,8 @@ impl IdTokenVerifyOptions {
             issuer: issuer.into(),
             client_id: client_id.into(),
             leeway_seconds: 60,
+            tenant_id: None,
+            nonce: None,
         }
     }
 }
@@ -185,20 +202,11 @@ pub async fn verify_id_token(
     opts: &IdTokenVerifyOptions,
     cache: &JwksCache,
 ) -> Result<IdTokenClaims> {
-    let header = decode_header(token).map_err(|e| XidError::JwtError(e.to_string()))?;
-    let kid = header.kid.ok_or(XidError::MissingKid)?;
-    let parsed_key = cache.get_key(&kid).await?;
-
-    let mut validation = Validation::new(parsed_key.algorithm);
-    validation.set_issuer(&[&opts.issuer]);
-    validation.validate_aud = false;
-    validation.leeway = opts.leeway_seconds;
-    validation.validate_exp = true;
-    validation.validate_nbf = true;
-
-    let token_data = decode::<IdTokenClaims>(token, &parsed_key.decoding_key, &validation)
-        .map_err(|e| XidError::JwtError(e.to_string()))?;
-    let claims = token_data.claims;
+    let payload = cache
+        .verify(token, &["JWT"])
+        .await
+        .map_err(XidError::JwtError)?;
+    let claims: IdTokenClaims = serde_json::from_slice(&payload)?;
 
     if claims.iss != opts.issuer {
         return Err(XidError::IssuerMismatch {
@@ -207,105 +215,91 @@ pub async fn verify_id_token(
         });
     }
 
-    if !claims.audiences().contains(&opts.client_id) {
+    let audiences = claims.audiences();
+    if opts.issuer.is_empty()
+        || opts.client_id.trim().is_empty()
+        || !audiences.contains(&opts.client_id)
+        || (audiences.len() > 1 && claims.azp.is_none())
+        || claims
+            .azp
+            .as_ref()
+            .is_some_and(|azp| azp != &opts.client_id)
+    {
         return Err(XidError::AudienceMismatch);
     }
-
+    if claims.sub.trim().is_empty()
+        || claims.tenant_id.trim().is_empty()
+        || opts
+            .tenant_id
+            .as_ref()
+            .is_some_and(|tenant| tenant != &claims.tenant_id)
+        || opts
+            .nonce
+            .as_ref()
+            .is_some_and(|nonce| nonce.is_empty() || claims.nonce.as_ref() != Some(nonce))
+    {
+        return Err(XidError::JwtError(
+            "Invalid subject, tenant or nonce".into(),
+        ));
+    }
+    let now = OffsetDateTime::now_utc().unix_timestamp();
+    let leeway = i64::try_from(opts.leeway_seconds)
+        .map_err(|_| XidError::JwtError("Invalid clock tolerance".into()))?;
+    let starts = claims.iat.max(claims.nbf.unwrap_or(claims.iat));
+    if claims.exp <= starts
+        || claims.exp <= now.saturating_sub(leeway)
+        || starts > now.saturating_add(leeway)
+    {
+        return Err(XidError::JwtError("Invalid ID token lifetime".into()));
+    }
     Ok(claims)
 }
 
 #[cfg(test)]
 mod id_token_tests {
     use super::*;
-    use jsonwebtoken::{encode, Algorithm, Header};
-    use mockito::{Mock, Server};
-    use serde_json::json;
 
-    fn sample_claims(iss: &str, aud: &str) -> IdTokenClaims {
-        IdTokenClaims {
-            sub: "user_001".into(),
-            iss: iss.into(),
-            aud: json!(aud),
-            exp: 9_999_999_999,
-            iat: 1_700_000_000,
-            nbf: None,
-            name: Some("Test User".into()),
-            email: Some("test@example.com".into()),
-            picture: None,
-            org_id: None,
-            org_name: None,
+    #[tokio::test]
+    async fn verifies_shared_id_vector_and_rejects_wrong_profiles_and_claims() {
+        let vectors: serde_json::Value =
+            serde_json::from_str(include_str!("../../testdata/pq/vectors.json")).unwrap();
+        let mut server = mockito::Server::new_async().await;
+        let keys = server
+            .mock("GET", "/jwks")
+            .with_body(vectors["jwks"].to_string())
+            .expect(1)
+            .create_async()
+            .await;
+        let cache = JwksCache::new(&format!("{}/jwks", server.url()), reqwest::Client::new());
+        let mut opts = IdTokenVerifyOptions::new(
+            vectors["issuer"].as_str().unwrap(),
+            vectors["client"].as_str().unwrap(),
+        );
+        opts.tenant_id = Some(vectors["tenant"].as_str().unwrap().into());
+        opts.nonce = Some(vectors["nonce"].as_str().unwrap().into());
+        let token = |name: &str| vectors["tokens"][name].as_str().unwrap();
+        for name in ["ES256-id", "ES384-id", "ML-DSA-65-access"] {
+            assert!(
+                verify_id_token(token(name), &opts, &cache).await.is_err(),
+                "{name}"
+            );
         }
-    }
-
-    #[test]
-    fn audiences_from_string_and_array() {
-        let string_aud = sample_claims("https://xid.dev", "client_a");
-        assert_eq!(string_aud.audiences(), vec!["client_a"]);
-
-        let mut array_aud = sample_claims("https://xid.dev", "ignored");
-        array_aud.aud = json!(["client_a", "client_b"]);
-        assert_eq!(array_aud.audiences(), vec!["client_a", "client_b"]);
-    }
-
-    #[tokio::test]
-    async fn verify_id_token_with_mock_jwks() {
-        let mut server = Server::new_async().await;
-        let key = crate::test_key::generate_es256_test_key();
-        let jwk = json!({ "keys": [key.jwk] });
-
-        let _jwks_mock: Mock = server
-            .mock("GET", "/jwks")
-            .with_status(200)
-            .with_header("content-type", "application/json")
-            .with_body(jwk.to_string())
-            .create_async()
-            .await;
-
-        let mut header = Header::new(Algorithm::ES256);
-        header.kid = Some("test-kid".into());
-        let token = encode(
-            &header,
-            &sample_claims(&server.url(), "client_test"),
-            &key.encoding_key,
-        )
-        .unwrap();
-
-        let http = reqwest::Client::new();
-        let cache = JwksCache::new(&format!("{}/jwks", server.url()), http);
-        let opts = IdTokenVerifyOptions::new(&server.url(), "client_test");
-
-        let claims = verify_id_token(&token, &opts, &cache).await.unwrap();
-        assert_eq!(claims.sub, "user_001");
-    }
-
-    #[tokio::test]
-    async fn verify_id_token_rejects_wrong_audience() {
-        let mut server = Server::new_async().await;
-        let key = crate::test_key::generate_es256_test_key();
-        let jwk = json!({ "keys": [key.jwk] });
-
-        let _jwks_mock = server
-            .mock("GET", "/jwks")
-            .with_status(200)
-            .with_header("content-type", "application/json")
-            .with_body(jwk.to_string())
-            .create_async()
-            .await;
-
-        let mut header = Header::new(Algorithm::ES256);
-        header.kid = Some("test-kid".into());
-        let token = encode(
-            &header,
-            &sample_claims(&server.url(), "other_client"),
-            &key.encoding_key,
-        )
-        .unwrap();
-
-        let http = reqwest::Client::new();
-        let cache = JwksCache::new(&format!("{}/jwks", server.url()), http);
-        let opts = IdTokenVerifyOptions::new(&server.url(), "expected_client");
-
-        let err = verify_id_token(&token, &opts, &cache).await.unwrap_err();
-        assert!(matches!(err, XidError::AudienceMismatch));
+        let valid = token("ML-DSA-65-id");
+        assert_eq!(
+            verify_id_token(valid, &opts, &cache).await.unwrap().sub,
+            "user-vector"
+        );
+        let mut wrong = opts.clone();
+        wrong.client_id = "wrong-client".into();
+        assert!(matches!(
+            verify_id_token(valid, &wrong, &cache).await,
+            Err(XidError::AudienceMismatch)
+        ));
+        let mut wrong = opts.clone();
+        wrong.tenant_id = "wrong-tenant".to_owned().into();
+        assert!(verify_id_token(valid, &wrong, &cache).await.is_err());
+        opts.nonce = Some("wrong-nonce".into());
+        assert!(verify_id_token(valid, &opts, &cache).await.is_err());
+        keys.assert_async().await;
     }
 }

@@ -19,7 +19,6 @@ const ADMIN_TENANT: TenantContext = {
   tenantId: 'org_admin',
   issuer: 'https://xid.dev',
   rpId: 'xid.dev',
-  signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
   policy: {},
 }
 
@@ -1593,7 +1592,7 @@ describe('platform-console happy path:instance_manager 放行 + 契约响应形�
     })
   })
 
-  it('keeps the ML-DSA-65 opt-in when PATCH /v1/platform/settings changes token lifetimes', async () => {
+  it('drops the retired ML-DSA-65 opt-in key when PATCH /v1/platform/settings changes token lifetimes', async () => {
     const instanceRow = makeSettingsInstanceRow({
       token_policy: '{"access_token_ttl_sec":600,"ml_dsa_client_credentials":true}',
     })
@@ -1610,14 +1609,11 @@ describe('platform-console happy path:instance_manager 放行 + 契约响应形�
 
     expect(res.status).toBe(200)
     const body = (await res.json()) as Record<string, unknown>
-    expect(body['tokenPolicy']).toMatchObject({
-      accessTokenTtlSec: 300,
-      mlDsaClientCredentials: true,
-    })
-    expect(JSON.parse(String(instanceRow['token_policy']))).toMatchObject({
-      access_token_ttl_sec: 300,
-      ml_dsa_client_credentials: true,
-    })
+    expect(body['tokenPolicy']).toMatchObject({ accessTokenTtlSec: 300 })
+    expect(body['tokenPolicy']).not.toHaveProperty('mlDsaClientCredentials')
+    const stored = JSON.parse(String(instanceRow['token_policy'])) as Record<string, unknown>
+    expect(stored['access_token_ttl_sec']).toBe(300)
+    expect(stored).not.toHaveProperty('ml_dsa_client_credentials')
   })
 
   it('PATCH /v1/platform/settings tokenPolicy 越界 -> 422', async () => {

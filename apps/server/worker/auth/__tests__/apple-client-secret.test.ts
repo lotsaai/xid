@@ -41,7 +41,6 @@ function appleTenant(): TenantContext {
     tenantId: 'tenant-1',
     issuer: 'https://test.xid.dev',
     rpId: 'test.xid.dev',
-    signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
     policy: { socialProviders: { apple: applePolicy } },
   } as unknown as TenantContext
 }

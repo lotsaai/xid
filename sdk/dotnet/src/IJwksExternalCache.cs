@@ -6,7 +6,9 @@ namespace Xid;
 /// </summary>
 public interface IJwksExternalCache
 {
-    /// <summary>读取缓存的 JWKS JSON 字符串;未命中返回 null。</summary>
+    /// <summary>读取缓存的 JWKS JSON 字符串;未命中返回 null。
+    /// Must return null once the TTL given to <see cref="SetAsync"/> has expired: a hit is
+    /// trusted for one lookup and is not copied into the in-memory cache.</summary>
     Task<string?> GetAsync(string key, CancellationToken ct = default);
 
     /// <summary>写入 JWKS JSON,TTL 与 <see cref="JwksCache"/> 配置对齐。</summary>

@@ -1,5 +1,5 @@
-import { renderHook, waitFor } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { act, renderHook, waitFor } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
 
 import type { BrowserInterface } from '../browser-interface'
@@ -8,6 +8,7 @@ import { saveTokenSet } from '../token-exchange'
 import { useAuth, useSession, useUser } from '../native-auth'
 import { XidProvider } from '../xid-provider'
 import { useXidRnContext } from '../xid-rn-context'
+import { makeMlDsaKey, mintToken } from '../../../core/src/__tests__/xid-jwt-fixture'
 
 function makeCache(): TokenCache & { store: Map<string, string> } {
   const store = new Map<string, string>()
@@ -23,7 +24,10 @@ function makeCache(): TokenCache & { store: Map<string, string> } {
   }
 }
 
-function makeWrapper(cache: TokenCache): ({ children }: { children: ReactNode }) => ReactNode {
+function makeWrapper(
+  cache: TokenCache,
+  fetcher?: typeof fetch,
+): ({ children }: { children: ReactNode }) => ReactNode {
   const browser: BrowserInterface = { openAuthSession: async () => ({ type: 'cancel' }) }
   return ({ children }) => (
     <XidProvider
@@ -32,6 +36,7 @@ function makeWrapper(cache: TokenCache): ({ children }: { children: ReactNode })
       issuer="https://xid.dev"
       clientId="client_test"
       redirectUri="myapp://auth/callback"
+      fetcher={fetcher}
     >
       {children}
     </XidProvider>
@@ -41,20 +46,27 @@ function makeWrapper(cache: TokenCache): ({ children }: { children: ReactNode })
 describe('XidProvider cold start recovery', () => {
   it('restores persisted session after provider remount', async () => {
     const cache = makeCache()
+    const key = await makeMlDsaKey('provider')
+    const claims = {
+      iss: 'https://xid.dev',
+      sub: 'user_persisted',
+      aud: 'client_test',
+      exp: Math.floor(Date.now() / 1000) + 3600,
+      iat: Math.floor(Date.now() / 1000),
+      sid: 'session_persisted',
+      email: 'persisted@example.com',
+    }
     await saveTokenSet(cache, {
       accessToken: 'at.persisted',
-      idToken: 'id.persisted',
+      idToken: await mintToken(key, claims, 'JWT'),
       expiresIn: 3600,
-      claims: {
-        iss: 'https://xid.dev',
-        sub: 'user_persisted',
-        aud: 'client_test',
-        exp: Math.floor(Date.now() / 1000) + 3600,
-        iat: Math.floor(Date.now() / 1000),
-        sid: 'session_persisted',
-        email: 'persisted@example.com',
-      },
+      claims,
     })
+    const fetcher: typeof fetch = async (input) =>
+      String(input).endsWith('/jwks')
+        ? Response.json({ keys: [key.publicJwk] })
+        : Response.json({ issuer: claims.iss, jwks_uri: `${claims.iss}/jwks` })
+    const wrapper = makeWrapper(cache, fetcher)
 
     const first = renderHook(
       () => ({
@@ -62,7 +74,7 @@ describe('XidProvider cold start recovery', () => {
         auth: useAuth(),
         user: useUser(),
       }),
-      { wrapper: makeWrapper(cache) },
+      { wrapper },
     )
     await waitFor(() => expect(first.result.current.context.isLoaded).toBe(true))
     expect(first.result.current.context.session?.accessToken).toBe('at.persisted')
@@ -77,9 +89,7 @@ describe('XidProvider cold start recovery', () => {
     })
     first.unmount()
 
-    const second = renderHook(() => ({ context: useXidRnContext(), auth: useAuth() }), {
-      wrapper: makeWrapper(cache),
-    })
+    const second = renderHook(() => ({ context: useXidRnContext(), auth: useAuth() }), { wrapper })
     await waitFor(() => expect(second.result.current.context.isLoaded).toBe(true))
     expect(second.result.current.context.session?.accessToken).toBe('at.persisted')
     expect(second.result.current.auth.isSignedIn).toBe(true)
@@ -108,5 +118,64 @@ describe('XidProvider cold start recovery', () => {
     await expect(rendered.result.current.auth.getToken()).resolves.toBeNull()
     expect(rendered.result.current.user.isSignedIn).toBe(false)
     expect(rendered.result.current.session.isSignedIn).toBe(false)
+  })
+
+  it('drops the in-memory session and releases no token while verification is unavailable', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const cache = makeCache()
+      const key = await makeMlDsaKey('provider-offline')
+      const iat = Math.floor(Date.now() / 1000)
+      const claims = {
+        iss: 'https://xid.dev',
+        sub: 'user_offline',
+        aud: 'client_test',
+        exp: iat + 7200,
+        iat,
+        sid: 'session_offline',
+      }
+      await saveTokenSet(cache, {
+        accessToken: 'at.offline',
+        idToken: await mintToken(key, claims, 'JWT'),
+        expiresIn: 7200,
+        claims,
+      })
+      const stored = new Map(cache.store)
+      let online = true
+      const fetcher: typeof fetch = async (input) => {
+        if (!online) throw new TypeError('Network request failed')
+        return String(input).endsWith('/jwks')
+          ? Response.json({ keys: [key.publicJwk] })
+          : Response.json({ issuer: claims.iss, jwks_uri: `${claims.iss}/jwks` })
+      }
+      const rendered = renderHook(() => ({ context: useXidRnContext(), auth: useAuth() }), {
+        wrapper: makeWrapper(cache, fetcher),
+      })
+      await waitFor(() => expect(rendered.result.current.auth.isSignedIn).toBe(true))
+
+      // Past the JWKS cache TTL, so the next restore needs the network.
+      online = false
+      vi.advanceTimersByTime(3_700_000)
+      await act(async () => {
+        await expect(rendered.result.current.auth.getToken()).rejects.toMatchObject({
+          kind: 'unavailable',
+        })
+      })
+      expect(rendered.result.current.context.session).toBeNull()
+      expect(rendered.result.current.auth.isSignedIn).toBe(false)
+      await expect(rendered.result.current.auth.getToken()).resolves.toBeNull()
+      expect(cache.store).toEqual(stored)
+
+      online = true
+      vi.advanceTimersByTime(6_000)
+      await act(async () => {
+        await expect(rendered.result.current.context.restoreSession()).resolves.toMatchObject({
+          accessToken: 'at.offline',
+        })
+      })
+      expect(rendered.result.current.auth.isSignedIn).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

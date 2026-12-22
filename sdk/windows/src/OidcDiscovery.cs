@@ -40,6 +40,7 @@ internal sealed class OidcDiscovery
 
     private readonly HttpClient _http;
     private readonly Uri _discoveryUrl;
+    private readonly string _expectedIssuer;
 
     private OidcDiscoveryDocument? _cached;
     private DateTimeOffset _cachedAt = DateTimeOffset.MinValue;
@@ -47,6 +48,7 @@ internal sealed class OidcDiscovery
     internal OidcDiscovery(HttpClient http, Uri issuer)
     {
         _http = http;
+        _expectedIssuer = issuer.OriginalString;
         // issuer 末尾不带斜线
         string baseUrl = issuer.ToString().TrimEnd('/');
         _discoveryUrl = new Uri(baseUrl + "/.well-known/openid-configuration");
@@ -95,8 +97,8 @@ internal sealed class OidcDiscovery
             throw new DiscoveryException("OIDC Discovery 文档 JSON 解析失败。", ex);
         }
 
-        if (doc is null)
-            throw new DiscoveryException("OIDC Discovery 文档为空。");
+        if (doc is null || !string.Equals(doc.Issuer, _expectedIssuer, StringComparison.Ordinal))
+            throw new DiscoveryException("Discovery issuer does not match the configured issuer.");
 
         return doc;
     }

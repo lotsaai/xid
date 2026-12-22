@@ -33,7 +33,6 @@ function tenantWithSsoDisabled(): TenantVar {
     tenantId: 'tenant_1',
     issuer: 'https://tenant_1.xid.dev',
     rpId: 'tenant_1.xid.dev',
-    signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
     policy: {
       hostedAuth: {
         ...DEFAULT_HOSTED_AUTH_POLICY,

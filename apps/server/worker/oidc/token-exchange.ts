@@ -1,13 +1,20 @@
 // /token grant 实现 B 组(03 章 9.4-9.5):device_code(RFC8628)/ token-exchange(RFC8693)。
-// device 状态走 DeviceFlowStore DO;token-exchange 验 subject_token(本 issuer 签发)+ delegation/impersonation。
+// device 状态走 DeviceFlowStore DO;token-exchange 验 subject_token / actor_token(本 issuer 为本 Tenant
+// 签发的 ML-DSA-65,classical 永不接受)+ delegation/impersonation。
 // 铁律:token-exchange 仅 confidential;subject_token 类型限 access/id token;scope 只能收敛。
 
-import { buildAccessTokenClaims, narrowScope, signAccessTokenClaims } from '@xid-kit/protocol'
-import { verifyJwt } from '@xid-kit/crypto'
+import { signMlDsaJwt } from '@xid-kit/crypto'
+import { buildAccessTokenClaims, narrowScope } from '@xid-kit/protocol'
 import { createTenantDb, schema } from '@xid-kit/db'
 import { eq } from 'drizzle-orm'
 import type { Result, XidError } from '@xid-kit/types'
-import { buildVerifyKeySet, refreshTtlSecOf } from './shared'
+import { refreshTtlSecOf } from './shared'
+import { x5tS256FromThumbprint } from './mtls'
+import {
+  confirmationOf,
+  verifyMlDsaAccessJwt,
+  verifyMlDsaIdJwt,
+} from '../oauth/lib/pq-access-token-verify'
 import { TOKEN_EXCHANGE_ID_TOKEN_TTL_SEC } from '../lib/ttl'
 import {
   accessOptions,
@@ -125,7 +132,6 @@ async function issueDeviceTokens(
         scope,
         nonce: null,
         authTime: tc.now,
-        accessToken,
       })
     : null
   const refreshToken = await issueRefreshIfAllowed(tc, {
@@ -189,54 +195,64 @@ function parseExchangeInput(tc: TokenContext): Result<ExchangeInput, XidError> {
   return { ok: true, value: { subjectToken, subjectType, actorToken, actorType } }
 }
 
-type SubjectVerified = {
-  subjectSub: string
-  originalScope: string
-  keySet: Awaited<ReturnType<typeof buildVerifyKeySet>>
+type SubjectVerified = { subjectSub: string; originalScope: string }
+
+// A cnf binds the token to a key: the exchange request must prove that key with its DPoP proof
+// (jkt) or with the client certificate /token reads for token binding (x5t#S256).
+function bindingHolds(tc: TokenContext, claims: Record<string, unknown>): boolean {
+  const cnf = confirmationOf(claims)
+  if (cnf === undefined) return true
+  if (cnf === null) return false
+  if ('jkt' in cnf) return tc.dpopJkt === cnf.jkt
+  const presented = tc.mtlsCertThumbprint ? x5tS256FromThumbprint(tc.mtlsCertThumbprint) : null
+  return presented !== null && presented === cnf['x5t#S256']
 }
 
-// 验证 subject_token(本 issuer 签发,未过期,签名有效)+ 提取 sub/scope(9.5 第 3 步)。
+// Subject and actor tokens: ML-DSA-65 from a TenantContext active/retiring PQ key only (classical
+// keys are never read), exact issuer, tenant_id, type, claims, binding and, for access tokens,
+// the jti denylist. null: not acceptable. Verifier and denylist failures throw server_error.
+async function verifyExchangeToken(
+  tc: TokenContext,
+  token: string,
+  tokenTypeValue: string,
+): Promise<(Record<string, unknown> & { sub: string; jti: string }) | null> {
+  const ctx = tc.c.get('tenant')
+  const claims =
+    tokenTypeValue === SUBJECT_ACCESS
+      ? await verifyMlDsaAccessJwt(ctx, token, tc.now)
+      : await verifyMlDsaIdJwt(ctx, token, tc.now)
+  if (!claims) return null
+  const record = claims as Record<string, unknown>
+  if (!matchesTokenType(record, tokenTypeValue) || !bindingHolds(tc, record)) return null
+  if (tokenTypeValue === SUBJECT_ACCESS) {
+    const db = createTenantDb(tc.c.env.DB, ctx)
+    const revoked = await db.accessTokenRevocations.findOne(
+      eq(schema.accessTokenRevocations.jti, claims.jti),
+    )
+    if (revoked) return null
+  }
+  return claims
+}
+
+// 验证 subject_token + 提取 sub/scope(9.5 第 3 步)。
 async function verifySubjectToken(
   tc: TokenContext,
   subjectToken: string,
   subjectType: string,
 ): Promise<Result<SubjectVerified, XidError>> {
-  const ctx = tc.c.get('tenant')
-  const keySet = await buildVerifyKeySet(ctx)
-  const verified = await verifyJwt(subjectToken, keySet, {
-    now: tc.now,
-    expectedIssuer: ctx.issuer,
-  })
-  if (!verified.ok) return fail('invalid_grant', 'subject_token verification failed')
-  const subjectSub = verified.value.payload.sub
-  if (typeof subjectSub !== 'string') return fail('invalid_grant', 'subject_token missing sub')
-  if (!matchesTokenType(verified.value.payload as Record<string, unknown>, subjectType)) {
-    return fail('invalid_grant', 'subject_token_type mismatch')
-  }
-  // subject access token 必须查 jti 撤销 denylist(同 introspect):已撤销的 token 不得再换发。
-  if (subjectType === SUBJECT_ACCESS) {
-    const jti = verified.value.payload.jti
-    if (typeof jti === 'string') {
-      const db = createTenantDb(tc.c.env.DB, ctx)
-      const revoked = await db.accessTokenRevocations.findOne(
-        eq(schema.accessTokenRevocations.jti, jti),
-      )
-      if (revoked) return fail('invalid_grant', 'subject_token has been revoked')
-    }
-  }
-  const originalScope =
-    typeof verified.value.payload.scope === 'string' ? verified.value.payload.scope : ''
-  return { ok: true, value: { subjectSub, originalScope, keySet } }
+  const claims = await verifyExchangeToken(tc, subjectToken, subjectType)
+  if (!claims) return fail('invalid_grant', 'subject_token verification failed')
+  const originalScope = typeof claims['scope'] === 'string' ? claims['scope'] : ''
+  return { ok: true, value: { subjectSub: claims.sub, originalScope } }
 }
 
+// Access: scope plus client_id, with azp naming the same client. ID: one client as aud and azp,
+// no client_id (verifyMlDsaIdJwt checks aud and client_id).
 function matchesTokenType(payload: Record<string, unknown>, tokenTypeValue: string): boolean {
   if (tokenTypeValue === SUBJECT_ACCESS) {
-    return typeof payload['scope'] === 'string' && typeof payload['client_id'] === 'string'
+    return typeof payload['scope'] === 'string' && payload['azp'] === payload['client_id']
   }
-  if (tokenTypeValue === SUBJECT_ID) {
-    return typeof payload['azp'] === 'string' && typeof payload['client_id'] !== 'string'
-  }
-  return false
+  return tokenTypeValue === SUBJECT_ID
 }
 
 // ---- grant=token-exchange(9.5)----
@@ -266,7 +282,6 @@ export async function grantTokenExchange(tc: TokenContext): Promise<GrantResult>
     actorToken: parsed.value.actorToken,
     actorType: parsed.value.actorType,
     audience: resource.value ?? tc.clientId,
-    keySet: subject.value.keySet,
     requestedType,
     subjectType: parsed.value.subjectType,
     subjectToken: parsed.value.subjectToken,
@@ -285,13 +300,12 @@ async function issueExchanged(
     actorToken: string | null
     actorType: string | null
     audience: string
-    keySet: Awaited<ReturnType<typeof buildVerifyKeySet>>
   },
 ): Promise<GrantResult> {
   const ctx = tc.c.get('tenant')
   const activeUser = await assertActiveTokenUser(tc, input.subjectSub)
   if (!activeUser.ok) return activeUser
-  const actSub = await resolveActor(tc, input.actorToken, input.actorType, input.keySet)
+  const actSub = await resolveActor(tc, input.actorToken, input.actorType)
   if (actSub && !actSub.ok) return actSub.error
   const options = accessOptions({ tc })
   if (actSub && actSub.ok) options.act = { sub: actSub.sub }
@@ -305,7 +319,10 @@ async function issueExchanged(
     ttlSec: accessTtl(tc),
     options,
   })
-  const accessToken = await signAccessTokenClaims(ctx, tc.signer.privateKey, claims)
+  const accessToken = await signMlDsaJwt(
+    { kid: tc.signer.kid, typ: 'at+jwt', payload: claims },
+    tc.signer.privateKey,
+  )
   return {
     ok: true,
     value: {
@@ -320,26 +337,18 @@ async function issueExchanged(
 
 type ActorResult = { ok: true; sub: string } | { ok: false; error: GrantResult }
 
-// actor_token 验签 -> act.sub(delegation);无 actor 返回 null(impersonation)。
+// actor_token 验证(与 subject 同一套校验)-> act.sub(delegation);无 actor 返回 null(impersonation)。
 async function resolveActor(
   tc: TokenContext,
   actorToken: string | null,
   actorType: string | null,
-  keySet: Awaited<ReturnType<typeof buildVerifyKeySet>>,
 ): Promise<ActorResult | null> {
   if (actorToken === null) return null
   if (actorType === null)
     return { ok: false, error: fail('invalid_request', 'actor_token_type required') }
-  const ctx = tc.c.get('tenant')
-  const actor = await verifyJwt(actorToken, keySet, { now: tc.now, expectedIssuer: ctx.issuer })
-  if (
-    !actor.ok ||
-    typeof actor.value.payload.sub !== 'string' ||
-    !matchesTokenType(actor.value.payload as Record<string, unknown>, actorType)
-  ) {
-    return { ok: false, error: fail('invalid_grant', 'actor_token verification failed') }
-  }
-  return { ok: true, sub: actor.value.payload.sub }
+  const actor = await verifyExchangeToken(tc, actorToken, actorType)
+  if (!actor) return { ok: false, error: fail('invalid_grant', 'actor_token verification failed') }
+  return { ok: true, sub: actor.sub }
 }
 
 async function issueExchangedRefresh(
@@ -350,7 +359,6 @@ async function issueExchangedRefresh(
     actorToken: string | null
     actorType: string | null
     audience: string
-    keySet: Awaited<ReturnType<typeof buildVerifyKeySet>>
     subjectType: string
     subjectToken: string
   },
@@ -360,7 +368,7 @@ async function issueExchangedRefresh(
   }
   const activeUser = await assertActiveTokenUser(tc, input.subjectSub)
   if (!activeUser.ok) return activeUser
-  const actSub = await resolveActor(tc, input.actorToken, input.actorType, input.keySet)
+  const actSub = await resolveActor(tc, input.actorToken, input.actorType)
   if (actSub && !actSub.ok) return actSub.error
   if (!input.scope.split(' ').includes('offline_access')) {
     return fail('invalid_scope', 'refresh_token exchange requires offline_access scope')
@@ -391,7 +399,6 @@ async function issueExchangedIdToken(
     actorToken: string | null
     actorType: string | null
     audience: string
-    keySet: Awaited<ReturnType<typeof buildVerifyKeySet>>
     subjectType: string
   },
 ): Promise<GrantResult> {
@@ -400,19 +407,13 @@ async function issueExchangedIdToken(
   }
   const activeUser = await assertActiveTokenUser(tc, input.subjectSub)
   if (!activeUser.ok) return activeUser
-  const actSub = await resolveActor(tc, input.actorToken, input.actorType, input.keySet)
+  const actSub = await resolveActor(tc, input.actorToken, input.actorType)
   if (actSub && !actSub.ok) return actSub.error
-  const accessToken = await issueAccessToken(tc, {
-    userId: input.subjectSub,
-    scope: input.scope,
-    audience: input.audience,
-  })
   const idToken = await issueIdToken(tc, {
     userId: input.subjectSub,
     scope: input.scope,
     nonce: null,
     authTime: tc.now,
-    accessToken,
     ttlSec: TOKEN_EXCHANGE_ID_TOKEN_TTL_SEC,
     ...(actSub && actSub.ok ? { act: { sub: actSub.sub } } : {}),
   })

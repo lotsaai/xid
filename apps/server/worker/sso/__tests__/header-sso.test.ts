@@ -63,7 +63,6 @@ function buildApp(): Hono<XidHonoEnv> {
       tenantId: 'tenant-1',
       issuer: 'https://tenant-1.xid.dev',
       rpId: 'tenant-1.xid.dev',
-      signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
       policy: {
         hostedAuth: {
           ...DEFAULT_HOSTED_AUTH_POLICY,

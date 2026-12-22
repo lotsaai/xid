@@ -5,7 +5,7 @@ XidClient -- 服务端 SDK 主入口。
 设计为长寿命对象:应用启动时构造一次,在整个进程生命周期复用。
 
 框架集成示例(FastAPI):
-    client = XidClient(issuer="https://xid.dev")
+    client = XidClient(issuer="https://xid.dev", audience="https://api.yourapp.com")
 
     @app.on_event("shutdown")
     async def shutdown():
@@ -43,7 +43,8 @@ class XidClient:
 
     参数:
         issuer             -- XID issuer URL,如 "https://xid.dev" 或自托管地址
-        audience           -- 期望的 JWT aud claim;None 表示不校验 aud
+        audience           -- Expected resource audience, required for JWT verification.
+        tenant_id          -- Optional exact tenant binding for JWT verification.
         jwks_ttl           -- JWKS 内存缓存 TTL(秒),默认 3600
         http_timeout       -- JWKS 拉取 HTTP 超时(秒),默认 10
         cookie_name        -- 应用自己持有的 JWT cookie 名;None 时禁用 cookie fallback
@@ -72,9 +73,11 @@ class XidClient:
         logger: logging.Logger | None = None,
         external_cache: JwksExternalCache | None = None,
         external_cache_key: str | None = None,
+        tenant_id: str | None = None,
     ) -> None:
-        self._issuer = issuer.rstrip("/")
+        self._issuer = issuer
         self._audience = audience
+        self._tenant_id = tenant_id
         self._cookie_name = cookie_name
         self._leeway = leeway
         self._nbf_leeway_seconds = nbf_leeway_seconds
@@ -84,7 +87,7 @@ class XidClient:
         if logger is not None:
             set_jwks_logger(logger)
 
-        jwks_uri = f"{self._issuer}/jwks"
+        jwks_uri = f"{self._issuer.rstrip('/')}/jwks"
         self._jwks_cache = JwksCache(
             jwks_uri=jwks_uri,
             ttl=jwks_ttl,
@@ -124,6 +127,7 @@ class XidClient:
             leeway=self._leeway,
             nbf_leeway_seconds=self._nbf_leeway_seconds,
             jti_store=self._jti_store,
+            tenant_id=self._tenant_id,
         )
 
     async def authenticate_request(

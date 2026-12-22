@@ -14,9 +14,10 @@ import {
   applyPublicClientCors,
   findClient,
   handlePublicClientOptions,
-  loadActiveSigner,
+  loadPqSigner,
   oauthError,
   parseUniqueForm,
+  signerUnavailableDescription,
   tokenJson,
 } from './shared'
 import type { ClientRow } from './shared'
@@ -212,7 +213,18 @@ async function handleToken(c: Context<XidHonoEnv>): Promise<Response> {
 
   const mtlsBinding = clientAllowsMtlsTokenBinding(client) ? readMtlsBinding(c, client) : null
 
-  const signer = await loadActiveSigner(c.get('tenant'), c.env.KEK)
+  const signer = await loadPqSigner(c.get('tenant'), c.env.KEK)
+  if (!signer) {
+    return applyTokenCors(
+      c,
+      client,
+      oauthError(c, {
+        status: 503,
+        error: 'temporarily_unavailable',
+        description: await signerUnavailableDescription(c),
+      }),
+    )
+  }
   const tc: TokenContext = {
     c,
     signer,

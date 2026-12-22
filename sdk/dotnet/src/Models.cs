@@ -62,7 +62,7 @@ public sealed record TokenClaims
         FrozenDictionary<string, object?>.Empty;
 
     /// <summary>
-    /// 从 System.IdentityModel.Tokens.Jwt 解出的 ClaimsIdentity 字典构造 TokenClaims。
+    /// Builds TokenClaims from the claims of a verified JWT payload.
     /// 内部使用,调用方不应直接调用。
     /// </summary>
     internal static TokenClaims FromPayload(IDictionary<string, object?> payload)

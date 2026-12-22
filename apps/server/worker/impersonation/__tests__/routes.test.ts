@@ -53,7 +53,6 @@ const MANAGER_TENANT = {
   instanceId: 'inst_1',
   issuer: 'https://xid.dev',
   rpId: 'xid.dev',
-  signingKeys: { activeKid: 'kid_1', defaultAlg: 'ES256', keys: [] },
   policy: {},
 } as TenantContext
 
@@ -62,7 +61,6 @@ const TARGET_TENANT = {
   instanceId: 'inst_1',
   issuer: 'https://xid.dev',
   rpId: 'target.xid.dev',
-  signingKeys: { activeKid: 'kid_1', defaultAlg: 'ES256', keys: [] },
   policy: {},
 } as TenantContext
 

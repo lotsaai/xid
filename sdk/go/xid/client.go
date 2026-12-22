@@ -11,8 +11,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 )
 
 // ClientOptions configures a Client instance.
@@ -21,9 +25,11 @@ type ClientOptions struct {
 	// Required. Used to validate the JWT iss claim and to derive the JWKS endpoint.
 	Issuer string
 
-	// Audience is the expected JWT aud claim value (typically your client_id).
-	// When empty, aud validation is skipped.
+	// Audience is the resource audience, required for access token verification.
 	Audience string
+
+	// TenantID optionally pins verification to an exact tenant.
+	TenantID string
 
 	// WebhookSecret is the HMAC-SHA256 signing secret for webhook endpoints.
 	// Accepts the svix "whsec_<base64>" format or a raw base64 string.
@@ -37,7 +43,8 @@ type ClientOptions struct {
 	// Defaults to 60 seconds, consistent with @xid-kit/backend.
 	ClockToleranceSec int
 
-	// CookieName is an application-owned short-lived JWT cookie name.
+	// CookieName reads the JWT from a Cookie header sent by a non-browser caller.
+	// ML-DSA-65 access JWTs exceed browser per-cookie limits: never use it as a browser transport.
 	// Empty disables cookie fallback; Authorization: Bearer is the only default.
 	CookieName string
 
@@ -63,7 +70,7 @@ type Client struct {
 }
 
 // NewClient constructs a Client with the given options.
-// Issuer is required; all other fields have sensible defaults.
+// Issuer is required; token verification also requires Audience. Other fields have defaults.
 func NewClient(opts ClientOptions) (*Client, error) {
 	if opts.Issuer == "" {
 		return nil, fmt.Errorf("xid: Issuer must not be empty")
@@ -87,56 +94,56 @@ func NewClient(opts ClientOptions) (*Client, error) {
 
 // jwksCache holds the parsed public key set fetched from /jwks, with TTL.
 type jwksCache struct {
-	mu        sync.RWMutex
-	keys      map[string]parsedKey // kid -> parsed public key
-	fetchedAt time.Time
+	mu              sync.Mutex
+	keys            map[string]*mldsa65.PublicKey
+	fetchedAt       time.Time
+	lastMissRefresh time.Time
 }
 
 func newJWKSCache() *jwksCache {
-	return &jwksCache{keys: make(map[string]parsedKey)}
+	return &jwksCache{keys: make(map[string]*mldsa65.PublicKey)}
 }
 
-// getKeys returns the current valid key set, refreshing from the JWKS endpoint when stale.
-// On fetch failure, returns the stale cache if available (graceful degradation).
-func (c *Client) getKeys(ctx context.Context) (map[string]parsedKey, error) {
+func (c *Client) verificationKey(ctx context.Context, kid string) (*mldsa65.PublicKey, error) {
 	cache := c.jwksCache
-	cache.mu.RLock()
-	if !cache.fetchedAt.IsZero() && time.Since(cache.fetchedAt) < c.opts.JWKSCacheTTL {
-		keys := cache.keys
-		cache.mu.RUnlock()
-		return keys, nil
-	}
-	cache.mu.RUnlock()
-
-	// Upgrade to write lock and double-check.
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
 
-	if !cache.fetchedAt.IsZero() && time.Since(cache.fetchedAt) < c.opts.JWKSCacheTTL {
-		return cache.keys, nil
+	stale := cache.fetchedAt.IsZero() || time.Since(cache.fetchedAt) >= c.opts.JWKSCacheTTL
+	if !stale {
+		if key := cache.keys[kid]; key != nil {
+			return key, nil
+		}
+		if time.Since(cache.lastMissRefresh) < 5*time.Second {
+			return nil, nil
+		}
+		cache.lastMissRefresh = time.Now()
 	}
-
 	keys, err := c.fetchJWKS(ctx)
 	if err != nil {
-		// Degrade to stale cache rather than failing hard.
-		if len(cache.keys) > 0 {
-			return cache.keys, nil
-		}
 		return nil, err
 	}
-	cache.keys = keys
-	cache.fetchedAt = time.Now()
-	return cache.keys, nil
+	cache.keys, cache.fetchedAt = keys, time.Now()
+	if keys[kid] == nil {
+		cache.lastMissRefresh = cache.fetchedAt
+	}
+	return keys[kid], nil
 }
 
 // fetchJWKS fetches and parses the JWKS from issuer/jwks.
-func (c *Client) fetchJWKS(ctx context.Context) (map[string]parsedKey, error) {
-	url := c.opts.Issuer + "/jwks"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+func (c *Client) fetchJWKS(ctx context.Context) (map[string]*mldsa65.PublicKey, error) {
+	issuer, err := url.Parse(c.opts.Issuer)
+	if err != nil || issuer.Scheme != "https" || issuer.Hostname() == "" || issuer.User != nil || issuer.RawQuery != "" || issuer.ForceQuery || issuer.Fragment != "" {
+		return nil, fmt.Errorf("xid: issuer must be a trusted HTTPS URL")
+	}
+	endpoint := strings.TrimRight(c.opts.Issuer, "/") + "/jwks"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, fmt.Errorf("xid: build jwks request: %w", err)
 	}
-	resp, err := c.httpClient.Do(req)
+	client := *c.httpClient
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("xid: fetch jwks: %w", err)
 	}
@@ -144,18 +151,30 @@ func (c *Client) fetchJWKS(ctx context.Context) (map[string]parsedKey, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("xid: jwks endpoint returned %d", resp.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	const maxJWKS = 1 << 20
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxJWKS+1))
 	if err != nil {
 		return nil, fmt.Errorf("xid: read jwks body: %w", err)
 	}
 
+	if len(body) > maxJWKS {
+		return nil, fmt.Errorf("xid: JWKS exceeded size limit")
+	}
 	var raw jwksResponse
 	if err := json.Unmarshal(body, &raw); err != nil {
 		return nil, fmt.Errorf("xid: parse jwks: %w", err)
 	}
 
-	result := make(map[string]parsedKey, len(raw.Keys))
+	result := make(map[string]*mldsa65.PublicKey, len(raw.Keys))
+	seen := make(map[string]bool, len(raw.Keys))
 	for _, k := range raw.Keys {
+		if strings.TrimSpace(k.Kid) == "" {
+			continue
+		}
+		if seen[k.Kid] {
+			return nil, fmt.Errorf("xid: duplicate JWKS key identifier")
+		}
+		seen[k.Kid] = true
 		pk, err := parseJWK(k)
 		if err != nil {
 			// Skip unrecognised key types (forward compatibility).
@@ -175,15 +194,12 @@ type jwksResponse struct {
 }
 
 type jwk struct {
-	Kid string `json:"kid"`
-	Kty string `json:"kty"`
-	Alg string `json:"alg"`
-	Use string `json:"use"`
-	// EC fields
-	Crv string `json:"crv"`
-	X   string `json:"x"`
-	Y   string `json:"y"`
-	// RSA fields
-	N string `json:"n"`
-	E string `json:"e"`
+	Kid    string          `json:"kid"`
+	Kty    string          `json:"kty"`
+	Alg    string          `json:"alg"`
+	Pub    string          `json:"pub"`
+	Use    json.RawMessage `json:"use,omitempty"`
+	KeyOps json.RawMessage `json:"key_ops,omitempty"`
+	Priv   json.RawMessage `json:"priv,omitempty"`
+	D      json.RawMessage `json:"d,omitempty"`
 }

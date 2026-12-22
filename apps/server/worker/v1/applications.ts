@@ -7,7 +7,7 @@
 import { sha256Hex } from '@xid-kit/crypto'
 import { createTenantDb, schema } from '@xid-kit/db'
 import { normalizePublicJwks, STANDARD_OIDC_SCOPES } from '@xid-kit/protocol'
-import { TOKEN_POLICY_BOUNDS } from '@xid-kit/types'
+import { PQ_SIGNING_ALG, TOKEN_POLICY_BOUNDS } from '@xid-kit/types'
 import { and, asc, eq } from 'drizzle-orm'
 import { Hono } from 'hono'
 import type { Context } from 'hono'
@@ -415,6 +415,8 @@ app.post('/', async (c) => {
     allowedScopes,
     requirePkce,
     dpopBoundAccessTokens,
+    // Explicit: the released DDL default is 'ES256' (design chapter 10).
+    idTokenSignedAlg: PQ_SIGNING_ALG,
     customClaimsConfig: {
       ...(body.tls_client_auth_subject_dn
         ? { tlsClientAuthSubjectDn: body.tls_client_auth_subject_dn }

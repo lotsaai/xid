@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { format } from 'vite-plus/fmt'
+import viteConfig from '../../../vite.config.ts'
 import { docsMessageDescriptors } from '../src/content-source/docs/message-descriptors.ts'
 
 const SITE_ROOT = fileURLToPath(new URL('../', import.meta.url))
@@ -116,12 +118,21 @@ function normalizeCatalog(bundle, messages) {
   return catalog
 }
 
-function formatJson(value) {
-  return `${JSON.stringify(value, null, 2)}\n`
+// Generated files must already satisfy the root `vp fmt --check`.
+async function formatGenerated(file, source) {
+  const result = await format(file, source, viteConfig.fmt)
+  if (result.errors.length > 0) {
+    throw new TypeError(`cannot format ${file}: ${JSON.stringify(result.errors)}`)
+  }
+  return result.code
 }
 
-export function renderMessageDescriptors(bundle) {
-  return [
+function formatJson(value) {
+  return formatGenerated(SOURCE_AST_FILE, JSON.stringify(value, null, 2))
+}
+
+export async function renderMessageDescriptors(bundle) {
+  const source = [
     '// Generated from documents.json. Do not edit.',
     'export const docsMessageDescriptors = [',
     ...bundle.messageCatalog.map(
@@ -131,6 +142,7 @@ export function renderMessageDescriptors(bundle) {
     '] as const',
     '',
   ].join('\n')
+  return formatGenerated(MESSAGE_DESCRIPTORS_FILE, source)
 }
 
 export function normalizeDocumentSource(bundle) {
@@ -149,9 +161,12 @@ export async function syncDocumentSource({ check = false } = {}) {
   ])
   const currentBundle = JSON.parse(current)
   const bundle = normalizeDocumentSource(structuredClone(currentBundle))
-  const normalized = formatJson(bundle)
-  const descriptors = renderMessageDescriptors(bundle)
-  const sourceChanged = JSON.stringify(currentBundle) !== JSON.stringify(bundle)
+  const [normalized, descriptors] = await Promise.all([
+    formatJson(bundle),
+    renderMessageDescriptors(bundle),
+  ])
+  const sourceValuesChanged = JSON.stringify(currentBundle) !== JSON.stringify(bundle)
+  const sourceChanged = check ? sourceValuesChanged : sourceValuesChanged || current !== normalized
   const descriptorValuesChanged =
     JSON.stringify(docsMessageDescriptors) !== JSON.stringify(bundle.messageCatalog)
   const descriptorsChanged = check

@@ -1,6 +1,6 @@
-// Optional ML-DSA-65 client_credentials: issued only with three-way opt-in (tenant / client /
-// resource server). A resource server that requires PQ fails closed when the conditions are unmet
-// and never silently downgrades to ES256; JWKS publishes RFC 9964 AKP keys.
+// ML-DSA-65 client_credentials by default: tenant, client and resource-server signing settings
+// neither enable nor block it, and there is no ES256 fallback. Missing key or runtime support fails
+// closed with temporarily_unavailable; JWKS publishes RFC 9964 AKP keys.
 
 import { createHash } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -13,9 +13,13 @@ import {
 } from '@xid-kit/crypto'
 import type { PqSigningKeyMaterial, SigningKeyStatus, TenantContext } from '@xid-kit/types'
 import { jwksCacheKey, registerJwksRoutes } from '../jwks'
-import { decidePqAccessToken } from '../pq-access-token'
 import { registerTokenRoutes } from '../token'
 import { buildTestTenant, makeApp, makeEnv, makeFakeD1, makeFakeKv, type TableSet } from './helpers'
+
+// Descriptor ids stand in for compiled Lingui messages; the node pool has no macro transform.
+vi.mock('@xid-kit/i18n', () => ({
+  errorMessages: new Proxy({}, { get: (_target, code) => ({ id: String(code) }) }),
+}))
 
 const CLIENT_ID = 'cli_pq'
 const CLIENT_SECRET = 'pq_secret'
@@ -85,8 +89,9 @@ async function pqKey(kekB64: string, status: SigningKeyStatus): Promise<PqSignin
 async function setup(input: Setup) {
   const { ctx: base, kekB64 } = await buildTestTenant()
   const pq = input.pqStatus ? [await pqKey(kekB64, input.pqStatus)] : []
+  const { pqSigningKeys: _default, ...rest } = base
   const ctx: TenantContext = {
-    ...base,
+    ...rest,
     ...(pq.length > 0 ? { pqSigningKeys: pq } : {}),
     policy: input.tenantOptIn
       ? {
@@ -95,7 +100,6 @@ async function setup(input: Setup) {
             sessionTokenTtlSec: 60,
             refreshIdleTimeoutDays: 30,
             refreshAbsoluteTimeoutDays: 7,
-            mlDsaClientCredentials: true,
           },
         }
       : {},
@@ -135,98 +139,60 @@ async function errorOf(res: Response): Promise<string | undefined> {
 }
 
 const FULL_OPT_IN: Setup = { tenantOptIn: true, clientAlg: 'ML-DSA-65', pqStatus: 'active' }
+const NO_OPT_IN: Setup = { tenantOptIn: false, clientAlg: null, pqStatus: 'active' }
 
 afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('decidePqAccessToken', () => {
-  it.each([
-    [
-      { tenantOptIn: true, clientSigningAlg: 'ML-DSA-65', resourceSigningAlg: 'ES256' },
-      'classical',
-    ],
-    [{ tenantOptIn: true, clientSigningAlg: 'ML-DSA-65', resourceSigningAlg: null }, 'classical'],
-    [
-      { tenantOptIn: false, clientSigningAlg: 'ML-DSA-65', resourceSigningAlg: 'ML-DSA-65' },
-      'denied',
-    ],
-    [{ tenantOptIn: true, clientSigningAlg: null, resourceSigningAlg: 'ML-DSA-65' }, 'denied'],
-    [{ tenantOptIn: true, clientSigningAlg: 'ES256', resourceSigningAlg: 'ML-DSA-65' }, 'denied'],
-    [
-      { tenantOptIn: true, clientSigningAlg: 'ML-DSA-65', resourceSigningAlg: 'ML-DSA-65' },
-      'ml_dsa',
-    ],
-  ] as const)('maps %o to %s', (input, expected) => {
-    expect(decidePqAccessToken(input)).toBe(expected)
-  })
-})
-
 describe('/token client_credentials ML-DSA-65', () => {
-  it('issues an at+jwt ML-DSA-65 token that verifies against the published AKP JWK', async () => {
-    const { ctx, env, pq } = await setup(FULL_OPT_IN)
-
-    const res = await requestToken(ctx, env, PQ_AUDIENCE)
-    const body = (await res.json()) as { access_token: string; token_type: string }
-    const [h, p, s] = body.access_token.split('.') as [string, string, string]
-    const header = JSON.parse(base64UrlDecodeToString(h)) as Record<string, unknown>
-    const claims = JSON.parse(base64UrlDecodeToString(p)) as Record<string, unknown>
-    const jwks = (await (
-      await makeApp(ctx, registerJwksRoutes).request('https://acme.xid.dev/jwks', {}, env)
-    ).json()) as { keys: Record<string, unknown>[] }
-    const published = jwks.keys.find((k) => k['kid'] === pq[0]?.kid)
-    const publicKey = await crypto.subtle.importKey(
-      'jwk',
-      published as JsonWebKey,
-      { name: 'ML-DSA-65' },
-      false,
-      ['verify'],
-    )
-    const valid = await crypto.subtle.verify(
-      { name: 'ML-DSA-65' },
-      publicKey,
-      toBufferSource(base64UrlDecode(s)),
-      new TextEncoder().encode(`${h}.${p}`),
-    )
-
-    expect(res.status).toBe(200)
-    expect(body.token_type).toBe('Bearer')
-    expect(header).toEqual({ alg: 'ML-DSA-65', kid: pq[0]?.kid, typ: 'at+jwt' })
-    expect(claims).toMatchObject({
-      iss: 'https://acme.xid.dev',
-      sub: CLIENT_ID,
-      aud: PQ_AUDIENCE,
-      client_id: CLIENT_ID,
-      tenant_id: 't_1',
-      scope: 'api.read',
-    })
-    expect(Object.keys(claims).filter((k) => k.startsWith('org'))).toEqual([])
-    expect(valid).toBe(true)
-  })
-
-  it('keeps ES256 for a resource server that does not require ML-DSA-65', async () => {
-    const { ctx, env } = await setup(FULL_OPT_IN)
-
-    const res = await requestToken(ctx, env, ES_AUDIENCE)
-    const token = ((await res.json()) as { access_token: string }).access_token
-    const header = JSON.parse(base64UrlDecodeToString(token.split('.')[0] ?? ''))
-
-    expect(res.status).toBe(200)
-    expect(header).toMatchObject({ alg: 'ES256', kid: 'kid-test', typ: 'at+jwt' })
-  })
-
   it.each([
-    ['client not opted in', { ...FULL_OPT_IN, clientAlg: null }],
-    ['client pinned to ES256', { ...FULL_OPT_IN, clientAlg: 'ES256' }],
-    ['tenant not opted in', { ...FULL_OPT_IN, tenantOptIn: false }],
-  ])('rejects with invalid_target when %s instead of downgrading', async (_name, input) => {
-    const { ctx, env } = await setup(input)
+    ['no tenant, client or resource setting', NO_OPT_IN, PQ_AUDIENCE],
+    ['every setting naming ES256', { ...NO_OPT_IN, clientAlg: 'ES256' }, ES_AUDIENCE],
+    ['every setting naming ML-DSA-65', FULL_OPT_IN, PQ_AUDIENCE],
+  ] as const)(
+    'issues an at+jwt ML-DSA-65 token verifiable against the published AKP JWK with %s',
+    async (_name, input, audience) => {
+      const { ctx, env, pq } = await setup(input)
 
-    const res = await requestToken(ctx, env, PQ_AUDIENCE)
+      const res = await requestToken(ctx, env, audience)
+      const body = (await res.json()) as { access_token: string; token_type: string }
+      const [h, p, s] = body.access_token.split('.') as [string, string, string]
+      const header = JSON.parse(base64UrlDecodeToString(h)) as Record<string, unknown>
+      const claims = JSON.parse(base64UrlDecodeToString(p)) as Record<string, unknown>
+      const jwks = (await (
+        await makeApp(ctx, registerJwksRoutes).request('https://acme.xid.dev/jwks', {}, env)
+      ).json()) as { keys: Record<string, unknown>[] }
+      const published = jwks.keys.find((k) => k['kid'] === pq[0]?.kid)
+      const publicKey = await crypto.subtle.importKey(
+        'jwk',
+        published as JsonWebKey,
+        { name: 'ML-DSA-65' },
+        false,
+        ['verify'],
+      )
+      const valid = await crypto.subtle.verify(
+        { name: 'ML-DSA-65' },
+        publicKey,
+        toBufferSource(base64UrlDecode(s)),
+        new TextEncoder().encode(`${h}.${p}`),
+      )
 
-    expect(res.status).toBe(400)
-    expect(await errorOf(res)).toBe('invalid_target')
-  })
+      expect(res.status).toBe(200)
+      expect(body.token_type).toBe('Bearer')
+      expect(header).toEqual({ alg: 'ML-DSA-65', kid: pq[0]?.kid, typ: 'at+jwt' })
+      expect(claims).toMatchObject({
+        iss: 'https://acme.xid.dev',
+        sub: CLIENT_ID,
+        aud: audience,
+        client_id: CLIENT_ID,
+        tenant_id: 't_1',
+        scope: 'api.read',
+      })
+      expect(Object.keys(claims).filter((k) => k.startsWith('org'))).toEqual([])
+      expect(valid).toBe(true)
+    },
+  )
 
   it('rejects a PQ resource server registered under another tenant', async () => {
     const { ctx, env } = await setup(FULL_OPT_IN)
@@ -238,7 +204,7 @@ describe('/token client_credentials ML-DSA-65', () => {
   })
 
   it('fails closed with temporarily_unavailable when only a not-yet-activated key exists', async () => {
-    const { ctx, env } = await setup({ ...FULL_OPT_IN, pqStatus: 'next' })
+    const { ctx, env } = await setup({ ...NO_OPT_IN, pqStatus: 'next' })
 
     const res = await requestToken(ctx, env, PQ_AUDIENCE)
 
@@ -246,8 +212,20 @@ describe('/token client_credentials ML-DSA-65', () => {
     expect(await errorOf(res)).toBe('temporarily_unavailable')
   })
 
+  it('fails closed with temporarily_unavailable when no ML-DSA-65 key exists', async () => {
+    const { ctx, env } = await setup({ ...NO_OPT_IN, pqStatus: null })
+
+    const res = await requestToken(ctx, env, PQ_AUDIENCE)
+
+    expect(res.status).toBe(503)
+    expect(await res.json()).toEqual({
+      error: 'temporarily_unavailable',
+      error_description: 'temporarily_unavailable',
+    })
+  })
+
   it('fails closed with temporarily_unavailable when the runtime lacks ML-DSA-65', async () => {
-    const { ctx, env } = await setup(FULL_OPT_IN)
+    const { ctx, env } = await setup(NO_OPT_IN)
     const original = crypto.subtle.importKey.bind(crypto.subtle)
     vi.spyOn(crypto.subtle, 'importKey').mockImplementation(((
       ...args: Parameters<typeof original>
@@ -266,15 +244,14 @@ describe('/token client_credentials ML-DSA-65', () => {
 })
 
 describe('/jwks ML-DSA-65 publication', () => {
-  it('publishes a next key as an AKP JWK after the unchanged classical keys', async () => {
+  it('publishes a next key as an AKP JWK and never the classical keys', async () => {
     const { ctx, env, pq } = await setup({ ...FULL_OPT_IN, pqStatus: 'next' })
 
     const res = await makeApp(ctx, registerJwksRoutes).request('https://acme.xid.dev/jwks', {}, env)
     const jwks = (await res.json()) as { keys: Record<string, unknown>[] }
 
-    expect(jwks.keys.map((k) => k['kid'])).toEqual(['kid-test', pq[0]?.kid])
-    expect(jwks.keys[0]).toMatchObject({ kty: 'EC', alg: 'ES256' })
-    expect(jwks.keys[1]).toEqual({
+    expect(jwks.keys.map((k) => k['kid'])).toEqual([pq[0]?.kid])
+    expect(jwks.keys[0]).toEqual({
       kty: 'AKP',
       alg: 'ML-DSA-65',
       pub: pq[0]?.publicKeyJwk['pub' as keyof JsonWebKey],
@@ -286,69 +263,62 @@ describe('/jwks ML-DSA-65 publication', () => {
   it('never serves a JWKS cached before the PQ key was published', async () => {
     const { ctx, env, pq } = await setup({ ...FULL_OPT_IN, pqStatus: 'next' })
     const stale = { keys: [{ kid: 'kid-test', kty: 'EC' }] }
-    await env.CACHE.put(
-      await jwksCacheKey(ctx.issuer, ctx.signingKeys.activeKid),
-      JSON.stringify(stale),
-    )
+    await env.CACHE.put(await jwksCacheKey(ctx.issuer, []), JSON.stringify(stale))
 
     const res = await makeApp(ctx, registerJwksRoutes).request('https://acme.xid.dev/jwks', {}, env)
     const jwks = (await res.json()) as { keys: Record<string, unknown>[] }
     const pqKid = pq[0]?.kid ?? ''
 
-    expect(jwks.keys.map((k) => k['kid'])).toEqual(['kid-test', pqKid])
-    expect(
-      await env.CACHE.get(
-        await jwksCacheKey(ctx.issuer, ctx.signingKeys.activeKid, [pqKid]),
-        'json',
-      ),
-    ).toEqual(jwks)
+    expect(jwks.keys.map((k) => k['kid'])).toEqual([pqKid])
+    expect(await env.CACHE.get(await jwksCacheKey(ctx.issuer, [pqKid]), 'json')).toEqual(jwks)
   })
 
-  it('stores a classical-only JWKS under the versioned key for an empty PQ kid set', async () => {
+  it('stores an empty JWKS under the versioned key for an empty PQ kid set', async () => {
     const { ctx, env } = await setup({ ...FULL_OPT_IN, pqStatus: null })
 
     const res = await makeApp(ctx, registerJwksRoutes).request('https://acme.xid.dev/jwks', {}, env)
-    const key = await jwksCacheKey(ctx.issuer, ctx.signingKeys.activeKid, [])
+    const key = await jwksCacheKey(ctx.issuer, [])
 
     expect(res.status).toBe(200)
-    expect(key).toBe(`jwks:v2:${sha256('["https://acme.xid.dev","kid-test",[]]')}`)
+    expect(await res.clone().json()).toEqual({ keys: [] })
+    expect(key).toBe(`jwks:v3:${sha256('["https://acme.xid.dev",[]]')}`)
     expect(await env.CACHE.get(key, 'json')).toEqual(await res.json())
   })
 
   it('derives the key from a SHA-256 of the JSON tuple with the PQ kids sorted', async () => {
-    expect(await jwksCacheKey('https://i', 'k1', ['pq_b', 'pq_a'])).toBe(
-      `jwks:v2:${sha256('["https://i","k1",["pq_a","pq_b"]]')}`,
+    expect(await jwksCacheKey('https://i', ['pq_b', 'pq_a'])).toBe(
+      `jwks:v3:${sha256('["https://i",["pq_a","pq_b"]]')}`,
     )
-    expect(await jwksCacheKey('https://i', 'k1', ['pq_a'])).not.toBe(
-      await jwksCacheKey('https://i', 'k1', ['pq_a', 'pq_b']),
+    expect(await jwksCacheKey('https://i', ['pq_a'])).not.toBe(
+      await jwksCacheKey('https://i', ['pq_a', 'pq_b']),
     )
   })
 
   it('keeps tuples apart when separators or multibyte text appear inside a component', async () => {
     const keys = await Promise.all([
-      jwksCacheKey('https://i:k1', 'pq', []),
-      jwksCacheKey('https://i', 'k1:pq', []),
-      jwksCacheKey('https://i', 'k1', ['pq_a,pq_b']),
-      jwksCacheKey('https://i', 'k1', ['pq_a', 'pq_b']),
-      jwksCacheKey('https://i', 'k1', ['pq_a"', 'pq_b']),
-      jwksCacheKey('https://ä.example', 'k1', []),
-      jwksCacheKey('https://a\u0308.example', 'k1', []),
-      jwksCacheKey('https://i', 'k1', ['\ud800']),
-      jwksCacheKey('https://i', 'k1', ['\udc00']),
+      jwksCacheKey('https://i:pq', []),
+      jwksCacheKey('https://i', ['pq']),
+      jwksCacheKey('https://i', ['pq_a,pq_b']),
+      jwksCacheKey('https://i', ['pq_a', 'pq_b']),
+      jwksCacheKey('https://i', ['pq_a"', 'pq_b']),
+      jwksCacheKey('https://ä.example', []),
+      jwksCacheKey('https://a\u0308.example', []),
+      jwksCacheKey('https://i', ['\ud800']),
+      jwksCacheKey('https://i', ['\udc00']),
     ])
 
     expect(new Set(keys).size).toBe(keys.length)
-    expect(await jwksCacheKey('https://例え.example', 'kid-🔑', ['pq_🔑'])).toBe(
-      `jwks:v2:${sha256('["https://例え.example","kid-🔑",["pq_🔑"]]')}`,
+    expect(await jwksCacheKey('https://例え.example', ['pq_🔑'])).toBe(
+      `jwks:v3:${sha256('["https://例え.example",["pq_🔑"]]')}`,
     )
   })
 
   it('keeps the key at 72 bytes for any issuer, kid or rotation count', async () => {
     const kids = Array.from({ length: 200 }, (_, i) => `pq_${'界'.repeat(40)}_${i}`)
     const keys = await Promise.all([
-      jwksCacheKey('https://i', 'k1', kids.slice(0, 1)),
-      jwksCacheKey('https://i', 'k1', kids),
-      jwksCacheKey(`https://${'界'.repeat(600)}.example`, '🔑'.repeat(300), kids),
+      jwksCacheKey('https://i', kids.slice(0, 1)),
+      jwksCacheKey('https://i', kids),
+      jwksCacheKey(`https://${'界'.repeat(600)}.example`, kids),
     ])
 
     for (const key of keys) expect(new TextEncoder().encode(key).byteLength).toBe(72)

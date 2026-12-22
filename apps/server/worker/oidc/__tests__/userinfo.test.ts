@@ -1,36 +1,55 @@
-// /userinfo 端点测试:Bearer access token(本 issuer 签发)-> 用户 claims(scope 投影);
-// JSON 与 application/jwt Accept 协商;缺 token / 验签失败 -> 401 invalid_token。
+// /userinfo 端点测试:ML-DSA-65 Bearer access token(本 issuer 签发)-> 用户 claims(scope 投影);
+// JSON 与 application/jwt Accept 协商;缺 token / 验签失败 / 经典签名 -> 401 invalid_token。
 
-import { describe, it, expect } from 'vitest'
-import { buildAccessTokenClaims, signAccessTokenClaims, signClaims } from '@xid-kit/protocol'
-import { loadSigningKey } from '@xid-kit/crypto'
+import { describe, it, expect, vi } from 'vitest'
+import { buildAccessTokenClaims } from '@xid-kit/protocol'
+import { signMlDsaJwt } from '@xid-kit/crypto'
+import type { JwtClaims } from '@xid-kit/crypto'
 import type { TenantContext } from '@xid-kit/types'
+import { loadPqSigner } from '../shared'
 import { registerUserinfoRoutes } from '../userinfo'
-import { buildTestTenant, makeApp, makeEnv, makeFakeD1, type TableSet } from './helpers'
+import {
+  buildTestTenant,
+  makeApp,
+  makeEnv,
+  signClassicalTestJwt,
+  makeFakeD1,
+  verifyPqJwt,
+  type TableSet,
+} from './helpers'
+
+// Descriptor ids stand in for compiled Lingui messages; the node pool has no macro transform.
+vi.mock('@xid-kit/i18n', () => ({
+  errorMessages: new Proxy({}, { get: (_target, code) => ({ id: String(code) }) }),
+}))
 
 const USER_ID = 'u_1'
 
-function decodeKek(b64: string): Uint8Array {
-  const bin = atob(b64)
-  const out = new Uint8Array(bin.length)
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
-  return out
-}
-
-// 用 active 私钥签发一个 access token(本 issuer)。
-async function mintAccessToken(ctx: TenantContext, kekB64: string, scope: string): Promise<string> {
-  const material = ctx.signingKeys.keys[0]!
-  const key = await loadSigningKey(material.encryptedPrivateKey, decodeKek(kekB64))
-  const claims = buildAccessTokenClaims({
+function userClaims(ctx: TenantContext, scope: string, audience = 'cli_app') {
+  return buildAccessTokenClaims({
     ctx,
     subject: { userId: USER_ID },
     clientId: 'cli_app',
     scope,
-    audience: 'cli_app',
+    audience,
     now: Math.floor(Date.now() / 1000),
     ttlSec: 3600,
   })
-  return signAccessTokenClaims(ctx, key, claims)
+}
+
+// 用 active ML-DSA-65 私钥签发(本 issuer 唯一的 token 签名器)。
+async function signPq(
+  ctx: TenantContext,
+  kekB64: string,
+  payload: JwtClaims,
+  typ = 'at+jwt',
+): Promise<string> {
+  const signer = await loadPqSigner(ctx, kekB64)
+  return signMlDsaJwt({ kid: signer!.kid, typ, payload }, signer!.privateKey)
+}
+
+async function mintAccessToken(ctx: TenantContext, kekB64: string, scope: string): Promise<string> {
+  return signPq(ctx, kekB64, userClaims(ctx, scope))
 }
 
 async function mintAccessTokenWithJti(
@@ -39,19 +58,7 @@ async function mintAccessTokenWithJti(
   scope: string,
   jti: string,
 ): Promise<string> {
-  const material = ctx.signingKeys.keys[0]!
-  const key = await loadSigningKey(material.encryptedPrivateKey, decodeKek(kekB64))
-  const claims = buildAccessTokenClaims({
-    ctx,
-    subject: { userId: USER_ID },
-    clientId: 'cli_app',
-    scope,
-    audience: 'cli_app',
-    now: Math.floor(Date.now() / 1000),
-    ttlSec: 3600,
-  })
-  claims.jti = jti
-  return signAccessTokenClaims(ctx, key, claims)
+  return signPq(ctx, kekB64, { ...userClaims(ctx, scope), jti })
 }
 
 async function mintAccessTokenWithAudience(
@@ -59,50 +66,25 @@ async function mintAccessTokenWithAudience(
   kekB64: string,
   audience: string,
 ): Promise<string> {
-  const material = ctx.signingKeys.keys[0]!
-  const key = await loadSigningKey(material.encryptedPrivateKey, decodeKek(kekB64))
-  const claims = buildAccessTokenClaims({
-    ctx,
-    subject: { userId: USER_ID },
-    clientId: 'cli_app',
-    scope: 'openid profile',
-    audience,
-    now: Math.floor(Date.now() / 1000),
-    ttlSec: 3600,
-  })
-  return signAccessTokenClaims(ctx, key, claims)
+  return signPq(ctx, kekB64, userClaims(ctx, 'openid profile', audience))
 }
 
 async function mintJwtTypToken(ctx: TenantContext, kekB64: string): Promise<string> {
-  const material = ctx.signingKeys.keys[0]!
-  const key = await loadSigningKey(material.encryptedPrivateKey, decodeKek(kekB64))
-  const claims = buildAccessTokenClaims({
-    ctx,
-    subject: { userId: USER_ID },
-    clientId: 'cli_app',
-    scope: 'openid profile email',
-    audience: 'cli_app',
-    now: Math.floor(Date.now() / 1000),
-    ttlSec: 3600,
-  })
-  return signClaims(ctx, key, claims)
+  return signPq(ctx, kekB64, userClaims(ctx, 'openid profile email'), 'JWT')
 }
 
-// 切换前签发的存量 token:无 tenant_id claim(兼容路径用例)。
+// 无 tenant_id claim 的 token:无存量兼容,必须拒绝。
 async function mintLegacyAccessToken(ctx: TenantContext, kekB64: string): Promise<string> {
-  const material = ctx.signingKeys.keys[0]!
-  const key = await loadSigningKey(material.encryptedPrivateKey, decodeKek(kekB64))
-  const claims = buildAccessTokenClaims({
-    ctx,
-    subject: { userId: USER_ID },
-    clientId: 'cli_app',
-    scope: 'openid profile email',
-    audience: 'cli_app',
-    now: Math.floor(Date.now() / 1000),
-    ttlSec: 3600,
-  })
+  const claims: Record<string, unknown> = { ...userClaims(ctx, 'openid profile email') }
   delete claims['tenant_id']
-  return signAccessTokenClaims(ctx, key, claims)
+  return signPq(ctx, kekB64, claims as JwtClaims)
+}
+
+// Attacker input: valid claims signed with a classical ES256 key, naming the PQ kid.
+function mintClassicalAccessToken(ctx: TenantContext): Promise<string> {
+  return signClassicalTestJwt(userClaims(ctx, 'openid profile email'), {
+    kid: ctx.pqSigningKeys![0]!.kid,
+  })
 }
 
 function userRow(): Record<string, unknown> {
@@ -251,7 +233,30 @@ describe('/userinfo', () => {
     )
     expect(res.status).toBe(200)
     expect(res.headers.get('content-type')).toContain('application/jwt')
-    expect((await res.text()).split('.')).toHaveLength(3)
+    const signed = await verifyPqJwt(ctx, await res.text())
+    expect(signed?.header).toEqual({ alg: 'ML-DSA-65', kid: 'pq_test', typ: 'JWT' })
+    expect(signed?.payload).toMatchObject({ iss: ctx.issuer, sub: USER_ID })
+  })
+
+  it('Accept application/jwt without an active ML-DSA-65 key -> 503 temporarily_unavailable', async () => {
+    const { ctx, kekB64 } = await buildTestTenant()
+    const token = await mintAccessToken(ctx, kekB64, 'openid')
+    const retiring: TenantContext = {
+      ...ctx,
+      pqSigningKeys: ctx.pqSigningKeys!.map((key) => ({ ...key, status: 'retiring' as const })),
+    }
+    const env = makeEnv({ DB: makeFakeD1(tables()), KEK: kekB64 })
+    const app = makeApp(retiring, registerUserinfoRoutes)
+    const res = await app.request(
+      'https://acme.xid.dev/userinfo',
+      { headers: { authorization: `Bearer ${token}`, accept: 'application/jwt' } },
+      env,
+    )
+    expect(res.status).toBe(503)
+    expect(await res.json()).toEqual({
+      error: 'temporarily_unavailable',
+      error_description: 'temporarily_unavailable',
+    })
   })
 
   it('phone scope -> phone_number/phone_number_verified', async () => {
@@ -556,7 +561,7 @@ describe('/userinfo rejects', () => {
     expect(body['error']).toBe('invalid_token')
   })
 
-  it('无 tenant_id 的旧 token 按原路径放行(存量兼容)-> 200', async () => {
+  it('无 tenant_id 的 token -> 401 invalid_token(无存量兼容)', async () => {
     const { ctx, kekB64 } = await buildTestTenant()
     const token = await mintLegacyAccessToken(ctx, kekB64)
     const env = makeEnv({ DB: makeFakeD1(tables()), KEK: kekB64 })
@@ -567,8 +572,22 @@ describe('/userinfo rejects', () => {
       env,
     )
 
-    expect(res.status).toBe(200)
-    const body = (await res.json()) as Record<string, unknown>
-    expect(body['sub']).toBe(USER_ID)
+    expect(res.status).toBe(401)
+  })
+
+  it('经典 ES256 token(有效 claims,冒用 PQ kid)-> 401 invalid_token', async () => {
+    const { ctx, kekB64 } = await buildTestTenant()
+    const token = await mintClassicalAccessToken(ctx)
+    const env = makeEnv({ DB: makeFakeD1(tables()), KEK: kekB64 })
+    const app = makeApp(ctx, registerUserinfoRoutes)
+    const res = await app.request(
+      'https://acme.xid.dev/userinfo',
+      { headers: { authorization: `Bearer ${token}` } },
+      env,
+    )
+
+    expect(res.status).toBe(401)
+    expect(res.headers.get('www-authenticate')).toBe('Bearer error="invalid_token"')
+    expect(await res.json()).toMatchObject({ error: 'invalid_token' })
   })
 })

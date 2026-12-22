@@ -124,7 +124,6 @@ describe('isRootGuestOnboardingTenant', () => {
     tenantId: 'tenant-default',
     issuer: 'https://xid.dev',
     rpId: 'xid.dev',
-    signingKeys: { activeKid: 'kid', defaultAlg: 'ES256' as const, keys: [] },
     policy: {},
   }
 

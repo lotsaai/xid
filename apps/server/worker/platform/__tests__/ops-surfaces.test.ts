@@ -145,7 +145,17 @@ describe('platform operations surfaces', () => {
       `INSERT INTO instance_signing_keys (
          id, instance_id, kid, alg, public_key_jwk, private_key_iv, private_key_ciphertext,
          private_key_tag, kek_version, status, created_at, updated_at
-       ) VALUES ('isk_next', 'inst_1', 'kid-next', 'ES256', '{}', x'00', x'00', x'00', 1, 'next', ?, ?)`,
+       ) VALUES ('isk_next', 'inst_1', 'kid-next', 'ML-DSA-65', '{}', x'00', x'00', x'00', 1, 'next', ?, ?)`,
+      now - 2 * HOUR_MS,
+      now - 2 * HOUR_MS,
+    )
+    // A leftover classical next row is never reported: it can never be activated.
+    exec(
+      d1,
+      `INSERT INTO instance_signing_keys (
+         id, instance_id, kid, alg, public_key_jwk, private_key_iv, private_key_ciphertext,
+         private_key_tag, kek_version, status, created_at, updated_at
+       ) VALUES ('isk_es_next', 'inst_1', 'es-next', 'ES256', '{}', x'00', x'00', x'00', 1, 'next', ?, ?)`,
       now - 2 * HOUR_MS,
       now - 2 * HOUR_MS,
     )
@@ -258,7 +268,7 @@ describe('platform operations surfaces', () => {
       `INSERT INTO instance_signing_keys (
          id, instance_id, kid, alg, public_key_jwk, private_key_iv, private_key_ciphertext,
          private_key_tag, kek_version, status, created_at, updated_at
-       ) VALUES ('isk_next', 'inst_1', 'kid-next', 'ES256', '{}', x'00', x'00', x'00', 1, 'next', ?, ?)`,
+       ) VALUES ('isk_next', 'inst_1', 'kid-next', 'ML-DSA-65', '{}', x'00', x'00', x'00', 1, 'next', ?, ?)`,
       Date.now(),
       Date.now(),
     )

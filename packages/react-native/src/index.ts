@@ -48,5 +48,9 @@ export {
 } from './token-exchange'
 export type { TokenExchangeInput, TokenSet, StoredTokenSet } from './token-exchange'
 export { XidSessionManager } from './session-manager'
-export { verifyNativeIdToken } from './id-token'
-export type { NativeIdTokenClaims, VerifyNativeIdTokenInput } from './id-token'
+export { NativeIdTokenError, verifyNativeIdToken } from './id-token'
+export type {
+  NativeIdTokenClaims,
+  NativeIdTokenFailure,
+  VerifyNativeIdTokenInput,
+} from './id-token'

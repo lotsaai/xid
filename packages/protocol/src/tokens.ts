@@ -8,26 +8,10 @@ import type {
   ConfirmationClaim,
   IdTokenClaims,
   OrganizationMembershipRole,
-  SigningAlg,
   TenantContext,
 } from '@xid-kit/types'
-import { base64UrlEncode, signJwt } from '@xid-kit/crypto'
 
-const encoder = new TextEncoder()
 const DEFAULT_ACCESS_TTL_SEC = 3600
-
-function activeKey(ctx: TenantContext): { kid: string; alg: SigningAlg } {
-  const kid = ctx.signingKeys.activeKid
-  const material = ctx.signingKeys.keys.find((k) => k.kid === kid)
-  const alg = material?.alg ?? ctx.signingKeys.defaultAlg
-  return { kid, alg }
-}
-
-// at_hash / c_hash:SHA-256 左半 base64url(OIDC Core 3.1.3.6)。
-export async function leftHalfHash(token: string): Promise<string> {
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(token)))
-  return base64UrlEncode(digest.subarray(0, digest.length / 2))
-}
 
 export type AuthSubject = {
   userId: string
@@ -82,8 +66,6 @@ export function buildIdTokenClaims(input: {
   scope: string
   now: number
   ttlSec: number
-  atHash?: string
-  cHash?: string
   act?: ActClaim
 }): IdTokenClaims {
   const claims: IdTokenClaims = {
@@ -94,10 +76,9 @@ export function buildIdTokenClaims(input: {
     iat: input.now,
     jti: crypto.randomUUID(),
     azp: input.clientId,
+    tenant_id: input.ctx.tenantId,
   }
   applyAuthClaims(claims, input.authContext)
-  if (input.atHash !== undefined) claims.at_hash = input.atHash
-  if (input.cHash !== undefined) claims.c_hash = input.cHash
   if (input.act !== undefined) claims.act = input.act
   applyScopeClaims(claims, input.scope, input.subject)
   return claims
@@ -168,25 +149,6 @@ export function buildAccessTokenClaims(input: {
   }
   if (input.options) applyAccessOptions(claims, input.options)
   return claims
-}
-
-export async function signClaims(
-  ctx: TenantContext,
-  signingKey: CryptoKey,
-  payload: IdTokenClaims | AccessTokenClaims,
-): Promise<string> {
-  const { kid, alg } = activeKey(ctx)
-  return signJwt({ header: { alg, kid }, payload }, signingKey)
-}
-
-// RFC9068:access token 使用 typ=at+jwt,避免与 ID Token 混用。
-export async function signAccessTokenClaims(
-  ctx: TenantContext,
-  signingKey: CryptoKey,
-  payload: AccessTokenClaims,
-): Promise<string> {
-  const { kid, alg } = activeKey(ctx)
-  return signJwt({ header: { alg, kid, typ: 'at+jwt' }, payload }, signingKey)
 }
 
 export { DEFAULT_ACCESS_TTL_SEC }

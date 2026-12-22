@@ -42,6 +42,7 @@
     "test": "vp test --passWithNoTests"
   },
   "dependencies": {
+    "@xid-kit/core": "workspace:^",
     "@xid-kit/crypto": "workspace:^",
     "@xid-kit/protocol": "workspace:^"
   },

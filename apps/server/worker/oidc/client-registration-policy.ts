@@ -17,7 +17,8 @@ export const VALID_GRANT_TYPES = [
   'urn:ietf:params:oauth:grant-type:token-exchange',
   'urn:openid:params:grant-type:ciba',
 ] as const
-export const VALID_RESPONSE_TYPES = ['code', 'code id_token'] as const
+// Only code: hybrid needs c_hash, which has no defined hash for ML-DSA-65 ID tokens.
+export const VALID_RESPONSE_TYPES = ['code'] as const
 
 export type ClientType = (typeof VALID_CLIENT_TYPES)[number]
 export type ClientAuthMethod = (typeof VALID_AUTH_METHODS)[number]

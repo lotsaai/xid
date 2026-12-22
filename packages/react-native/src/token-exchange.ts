@@ -1,5 +1,6 @@
 // 授权码换票后须先完成 ID token 验签与 nonce 校验，再写入 tokenCache。
 
+import { xidIssuerOrigin } from '@xid-kit/core'
 import type { TokenCache } from './token-cache'
 import { verifyNativeIdToken, type NativeIdTokenClaims } from './id-token'
 
@@ -49,7 +50,7 @@ type TokenEndpointResponse = {
 }
 
 export async function exchangeCodeForTokens(input: TokenExchangeInput): Promise<TokenSet> {
-  const url = new URL('/token', input.issuer)
+  const url = new URL('/token', xidIssuerOrigin(input.issuer))
   const body = new URLSearchParams({
     grant_type: 'authorization_code',
     client_id: input.clientId,
@@ -60,11 +61,15 @@ export async function exchangeCodeForTokens(input: TokenExchangeInput): Promise<
 
   const response = await (input.fetcher ?? fetch)(url.toString(), {
     method: 'POST',
+    redirect: 'error',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: body.toString(),
     ...(input.signal ? { signal: input.signal } : {}),
   })
 
+  if (response.redirected || (response.url && response.url !== url.href)) {
+    throw new Error('[xid-kit/react-native] Untrusted token endpoint response.')
+  }
   if (!response.ok) {
     const text = await response.text()
     throw new Error(`[xid-kit/react-native] Token exchange failed (${response.status}): ${text}`)

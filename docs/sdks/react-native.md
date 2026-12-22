@@ -148,6 +148,11 @@ Management API with the verified access token when an application needs those fl
 - The active session is one fail-closed envelope. A pending marker prevents restart from observing
   a partially replaced token set.
 - Authorization session commits, clear and sign-out share a per-namespace mutation queue.
+- Restore keeps the stored session when verification is temporarily unavailable (offline, JWKS
+  fetch failure, timeout, refresh cooldown, unknown `kid` or no native verifier) and throws
+  `NativeIdTokenError` with `kind: 'unavailable'`; no access token is returned and the provider
+  shows no session until a later restore verifies it. A definitively invalid or expired session
+  is cleared.
 - XID requires DPoP sender binding before a public client can receive a refresh token. This SDK has
   no DPoP proof implementation, rejects `offline_access`, and never advertises automatic refresh.
 - Sign-out clears local state and any legacy credential storage without making a revoke request.

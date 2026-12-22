@@ -199,7 +199,7 @@ async function signingKeyAttention(db: Db, now: Date): Promise<PlatformAttention
     .where(
       and(
         eq(schema.instanceSigningKeys.status, 'next'),
-        ne(schema.instanceSigningKeys.alg, PQ_SIGNING_ALG),
+        eq(schema.instanceSigningKeys.alg, PQ_SIGNING_ALG),
         lte(schema.instanceSigningKeys.createdAt, readyBefore),
       ),
     )

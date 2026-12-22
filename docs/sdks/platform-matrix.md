@@ -75,8 +75,12 @@ The framework layer sits on top of `@xid-kit/core` (the browser core) and suppli
 
 The Remix callback exchanges authorization codes at the Core root `POST /token` endpoint. Its
 hosted default is `https://xid.dev/token`; self-hosted instances override `tokenEndpoint` with their
-issuer's `/token` URL. Unit tests cover both URL branches, PKCE, state, session persistence, error
-handling, and redirect safety. A real-IdP L4 round trip remains unverified.
+issuer's `/token` URL. Session storage keeps tokens in an application-supplied server-side strategy
+behind a signed session-ID cookie, because ML-DSA-65 access tokens exceed the cookie limit (see
+[../design/10-sdk-pq-verification.md](../design/10-sdk-pq-verification.md)). Unit tests cover both
+URL branches, PKCE, state, session persistence, error handling, and redirect safety. Tests on the
+installed Remix runtime cover sign-in with a locally signed ML-DSA-65 access token over 4 KB,
+session rotation, update, logout, replay and storage failure. A real-IdP L4 round trip remains unverified.
 
 ## Client matrix: mobile
 
@@ -87,6 +91,12 @@ handling, and redirect safety. A real-IdP L4 round trip remains unverified.
 | Flutter          | `sdk/flutter`           | implemented | `flutter test`                                                    | Hosted redirect, state + nonce PKCE, secure storage adapter, native-backend ES256 verify        |
 | iOS (Swift)      | `sdk/ios`               | implemented | `swift test` (compiled on macOS; the Keychain runner needs Xcode) | ASWebAuthenticationSession, Keychain, state + nonce PKCE, JWKS verify and refresh single-flight |
 | Android (Kotlin) | `sdk/android`           | implemented | `gradle testDebugUnitTest` (JVM unit tests)                       | Custom Tabs, state + nonce PKCE, JWKS verify, RP-initiated logout and Keystore storage          |
+
+**ML-DSA-65 compatibility:** XID signs every ID token with ML-DSA-65 only. The Flutter, iOS and
+macOS SDKs still verify ID tokens with classical algorithms only (ES256, and RS256/PS256 on Apple),
+so they reject XID-issued ID tokens and are incompatible with XID today. Their migration is deferred
+(see [../design/11-native-pq-verification.md](../design/11-native-pq-verification.md)). Android
+verifies ML-DSA-65 only.
 
 `@xid-kit/react-native` and `@xid-kit/expo` require React 19 but do not reuse the web-cookie
 runtime from `@xid-kit/react` or `@xid-kit/core`. Native-only consumers do not install

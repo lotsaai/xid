@@ -35,7 +35,6 @@ function makeCtx(tenantId: string): TenantContext {
     tenantId,
     issuer: 'https://xid.test',
     rpId: `${tenantId}.xid.test`,
-    signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
     policy: {},
   }
 }

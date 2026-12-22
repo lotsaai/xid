@@ -4,13 +4,11 @@ import { xidIntegration } from '../integration'
 import type { XidIntegrationOptions } from '../types'
 
 const JWT_KEY = {
-  kty: 'EC',
-  crv: 'P-256',
-  x: 'mock-x',
-  y: 'mock-y',
+  kty: 'AKP',
+  pub: 'mock-pub',
   kid: 'kid_test',
   use: 'sig',
-  alg: 'ES256',
+  alg: 'ML-DSA-65',
 } as const
 
 function setupIntegration(options: XidIntegrationOptions, output: 'static' | 'server' | 'hybrid') {
@@ -41,6 +39,7 @@ describe('xidIntegration', () => {
           redirectUri: 'https://app.example/callback',
         },
         jwtKey: JWT_KEY,
+        audience: 'client_test',
         issuer: 'https://server-only.example',
       },
       'server',
@@ -60,6 +59,7 @@ describe('xidIntegration', () => {
     const hooks = setupIntegration(
       {
         jwtKey: JWT_KEY,
+        audience: 'client_test',
         issuer: 'https://xid.dev',
         sessionTokenExchange: { endpoint: '/v1/sessions/token' },
         protectedRoutes: ['/dashboard'],
@@ -112,6 +112,7 @@ describe('xidIntegration', () => {
       setupIntegration(
         {
           jwtKey: JWT_KEY,
+          audience: 'client_test',
         },
         'static',
       ),
@@ -131,7 +132,7 @@ describe('xidIntegration', () => {
 
   it('rejects imported CryptoKey values at the build boundary', () => {
     const importedKey = {
-      alg: 'ES256',
+      alg: 'ML-DSA-65',
       publicKey: {} as CryptoKey,
     }
 
@@ -146,6 +147,7 @@ describe('xidIntegration', () => {
     expect(() =>
       xidIntegration({
         jwtKey: JWT_KEY,
+        audience: 'client_test',
         sessionTokenExchange: {
           endpoint: '/v1/sessions/token',
           fetcher: vi.fn(),

@@ -1348,8 +1348,8 @@ msgid "<0>Claims</0> embeds <1>jwt.RegisteredClaims</1> and adds <2>ClientID</2>
 msgstr "<0>Claims</0>는 <1>jwt.RegisteredClaims</1>를 임베드하며 <2>ClientID</2>, <3>Scope</3>, <4>AMR</4>, <5>ACR</5>, <6>OrgID</6>, <7>OrgSlug</7>를 추가합니다."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "<0>createXidServerMiddleware</0> returns an H3 handler that verifies a Bearer or explicit application JWT and writes <1>event.context.xidAuth</1>. Configure same-origin Core sessions through <2>sessionTokenExchange</2>; H3 v1 relative URLs also require a trusted <3>requestOrigin</3>. Place the file in <4>server/middleware/</4> for global Nitro registration."
-msgstr "<0>createXidServerMiddleware</0>는 Bearer 또는 명시적인 애플리케이션 JWT를 검증하고 <1>event.context.xidAuth</1>에 기록하는 H3 핸들러를 반환합니다. 동일 출처 Core 세션은 <2>sessionTokenExchange</2>로 설정하며 H3 v1 상대 URL에는 신뢰할 수 있는 <3>requestOrigin</3>도 필요합니다. Nitro가 전역 미들웨어로 등록하도록 파일을 <4>server/middleware/</4>에 배치하세요."
+msgid "<0>createXidServerMiddleware</0> returns an H3 handler that verifies a Bearer JWT and writes <1>event.context.xidAuth</1>. Configure same-origin Core sessions through <2>sessionTokenExchange</2>; H3 v1 relative URLs also require a trusted <3>requestOrigin</3>. Place the file in <4>server/middleware/</4> for global Nitro registration."
+msgstr "<0>createXidServerMiddleware</0>는 Bearer JWT를 검증하고 <1>event.context.xidAuth</1>에 기록하는 H3 핸들러를 반환합니다. 동일 출처 Core 세션은 <2>sessionTokenExchange</2>로 설정하며 H3 v1 상대 URL에는 신뢰할 수 있는 <3>requestOrigin</3>도 필요합니다. Nitro가 전역 미들웨어로 등록하도록 파일을 <4>server/middleware/</4>에 배치하세요."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "<0>event.context.xidAuth</0> is server-side only and is never sent to the browser."
@@ -1364,8 +1364,8 @@ msgid "<0>GET /auth/config</0> returns the public Hosted Auth configuration for 
 msgstr "<0>GET /auth/config</0>는 조직의 공개 Hosted Auth 설정을 반환합니다. 공급자 비밀값과 비활성 공급자는 브라우저에 반환되지 않습니다."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "<0>getAuth</0> verifies a Bearer token, explicit application JWT cookie, optional same-origin Core exchange, or the configured Remix session JWT, then returns an <1>AuthResult</1>. <2>requireAuth</2> throws a 302 redirect to <3>redirectPath</3> when unauthenticated."
-msgstr "<0>getAuth</0>는 Bearer 토큰, 명시적인 애플리케이션 JWT cookie, 선택적 동일 출처 Core exchange 또는 설정된 Remix 세션 JWT를 검증한 뒤 <1>AuthResult</1>를 반환합니다. <2>requireAuth</2>는 미인증 시 <3>redirectPath</3>로 302 리디렉션을 발생시킵니다."
+msgid "<0>getAuth</0> verifies a Bearer token, optional same-origin Core exchange, or the JWT held in the configured Remix server-side session, then returns an <1>AuthResult</1>. <2>requireAuth</2> throws a 302 redirect to <3>redirectPath</3> when unauthenticated."
+msgstr "<0>getAuth</0>는 Bearer 토큰, 선택적 동일 출처 Core exchange 또는 설정된 Remix 서버 측 세션에 보관된 JWT를 검증한 뒤 <1>AuthResult</1>를 반환합니다. <2>requireAuth</2>는 미인증 시 <3>redirectPath</3>로 302 리디렉션을 발생시킵니다."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "<0>getToken()</0> returns a short-lived JWT (60 s) cached only in memory by <1>TokenManager</1> in <2>@xid-kit/core</2>."
@@ -1436,8 +1436,8 @@ msgid "<0>XidError</0> uses <1>thiserror</1> for structured error variants inclu
 msgstr "<0>XidError</0>는 <1>thiserror</1>를 사용하며 <2>JwtValidation</2>, <3>JwksFetch</3>, <4>KeyNotFound</4>, <5>IssuerMismatch</5> 및 webhook 전용 변형을 포함한 구조적 오류 변형을 제공합니다."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "<0>xidMiddleware()</0> verifies a Bearer or explicit application JWT on the Edge Runtime. For a same-origin Core session, it exchanges the opaque cookie through <1>/v1/sessions/token</1>, verifies the returned JWT, and injects auth state into downstream server request headers."
-msgstr "<0>xidMiddleware()</0>는 Edge Runtime에서 Bearer 또는 명시적인 애플리케이션 JWT를 검증합니다. 동일 출처 Core 세션에서는 opaque cookie를 <1>/v1/sessions/token</1>에서 교환하고 반환된 JWT를 검증한 뒤 인증 상태를 다운스트림 서버 요청 헤더에 주입합니다."
+msgid "<0>xidMiddleware()</0> verifies a Bearer JWT on the Edge Runtime. For a same-origin Core session, it exchanges the opaque cookie through <1>/v1/sessions/token</1>, verifies the returned JWT, and injects auth state into downstream server request headers."
+msgstr "<0>xidMiddleware()</0>는 Edge Runtime에서 Bearer JWT를 검증합니다. 동일 출처 Core 세션에서는 opaque cookie를 <1>/v1/sessions/token</1>에서 교환하고 반환된 JWT를 검증한 뒤 인증 상태를 다운스트림 서버 요청 헤더에 주입합니다."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "1 hour"
@@ -1730,8 +1730,8 @@ msgid "Access token lifetime in minutes"
 msgstr "액세스 토큰 유효 시간(분)"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Access tokens are stored in <0>HttpOnly</0> session cookies; they are never written to <1>localStorage</1>."
-msgstr "액세스 토큰은 <0>HttpOnly</0> 세션 cookie에 저장되며 <1>localStorage</1>에는 기록되지 않습니다."
+msgid "Access tokens are stored in the application's server-side session strategy; the browser holds only a signed <0>HttpOnly</0> session-ID cookie, and tokens are never written to <1>localStorage</1> or <2>sessionStorage</2>."
+msgstr "액세스 토큰은 애플리케이션의 서버 측 세션 전략에 저장됩니다. 브라우저는 서명된 <0>HttpOnly</0> 세션 ID cookie만 보관하며 토큰은 <1>localStorage</1>나 <2>sessionStorage</2>에 기록되지 않습니다."
 
 #: apps/console/src/routes/org/AuthPolicySessionsSection.tsx
 msgid "Access tokens: 1 minute to 24 hours. Refresh tokens rotate on every use; reusing an old one signs out the whole chain. Leave a field empty to use the instance default."
@@ -2724,8 +2724,8 @@ msgid "Application type"
 msgstr "애플리케이션 유형"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Application-owned JWT cookie name; disabled unless explicitly configured"
-msgstr "애플리케이션 소유 JWT cookie 이름이며 명시적으로 설정한 경우에만 활성화됩니다"
+msgid "Application-owned JWT cookie name for non-browser HTTP clients that set the Cookie header themselves; disabled unless explicitly configured"
+msgstr "Cookie 헤더를 직접 설정하는 비브라우저 HTTP 클라이언트용 애플리케이션 소유 JWT cookie 이름이며 명시적으로 설정한 경우에만 활성화됩니다"
 
 #: apps/console/src/components/layout/ConsoleCommandMenu.tsx
 #: apps/console/src/components/layout/nav-data.ts
@@ -3039,6 +3039,10 @@ msgstr "인증 앱 코드"
 msgid "Authorization"
 msgstr "인가"
 
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Authorization code (the only supported response type), PKCE S256, refresh rotation, PAR, DPoP proof and <0>dpop_jkt</0> binding, dynamic client registration, ID tokens, userinfo, signed JAR request objects, signed JARM responses, RAR <1>resource_access</1> authorization details, token exchange, mTLS client authentication, front-channel and back-channel logout, Device Flow, Session Management, CIBA, Browser-Based Apps profile gates, and FAPI 2.0 profile gates."
+msgstr "인증 코드(유일하게 지원되는 응답 유형), PKCE S256, 새로 고침 회전, PAR, DPoP 증명 및 <0>dpop_jkt</0> 바인딩, 동적 클라이언트 등록, ID 토큰, 사용자 정보, 서명된 JAR 요청 개체, 서명된 JARM 응답, RAR <1>resource_access</1> 인증 세부정보, 토큰 교환, mTLS 클라이언트 인증, 전면 채널 및 후면 채널 로그아웃, 장치 흐름, 세션 관리, CIBA, 브라우저 기반 앱 프로필 게이트 및 FAPI 2.0 프로필 게이트."
+
 #: apps/site/src/lib/home-surface.ts
 msgid "Authorization code flow: verified locally with protocol clients. SDKs are distributed as source in the XID repository."
 msgstr "인가 코드 흐름: 프로토콜 클라이언트로 로컬에서 검증했습니다. SDK는 XID 저장소에서 소스로 배포됩니다."
@@ -3062,10 +3066,6 @@ msgstr "PKCE S256을 사용하는 인가 코드입니다."
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Authorization code with server side token exchange."
 msgstr "서버 측 토큰 교환을 사용하는 인가 코드입니다."
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Authorization code, PKCE S256, refresh rotation, PAR, DPoP proof and <0>dpop_jkt</0> binding, dynamic client registration, ID tokens, userinfo, hybrid response types, signed JAR request objects, signed JARM responses, RAR <1>resource_access</1> authorization details, token exchange, mTLS client authentication, front-channel and back-channel logout, Device Flow, Session Management, CIBA, Browser-Based Apps profile gates, and FAPI 2.0 profile gates."
-msgstr "인증 코드, PKCE S256, 새로 고침 회전, PAR, DPoP 증명 및 <0>dpop_jkt</0> 바인딩, 동적 클라이언트 등록, ID 토큰, 사용자 정보, 하이브리드 응답 유형, 서명된 JAR 요청 개체, 서명된 JARM 응답, RAR <1>resource_access</1> 인증 세부정보, 토큰 교환, mTLS 클라이언트 인증, 전면 채널 및 후면 채널 로그아웃, 장치 흐름, 세션 관리, CIBA, 브라우저 기반 앱 프로필 게이트 및 FAPI 2.0 프로필 게이트."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Authorization code, refresh token, client credentials, device code, and token exchange."
@@ -4020,8 +4020,8 @@ msgid "Configuration options"
 msgstr "설정 옵션"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Configure an application-owned JWT cookie name; disabled by default."
-msgstr "애플리케이션 소유 JWT cookie 이름을 설정합니다. 기본값은 비활성화입니다."
+msgid "Configure an application-owned JWT cookie name for non-browser HTTP clients that set the Cookie header themselves; disabled by default."
+msgstr "Cookie 헤더를 직접 설정하는 비브라우저 HTTP 클라이언트용 애플리케이션 소유 JWT cookie 이름을 설정합니다. 기본값은 비활성화입니다."
 
 #: apps/console/src/routes/console/ConsoleEntryRoutes.tsx
 msgid "Configure authentication, provider connections, enterprise identity, and organization presentation."
@@ -4234,8 +4234,8 @@ msgid "Construct one <0>XidClient</0> at startup and reuse it. The client caches
 msgstr "시작 시 <0>XidClient</0>를 하나 생성하여 재사용하세요. 클라이언트는 JWKS를 내부적으로 캐시합니다."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Construct the client. <0>Issuer</0> is required; other fields are optional."
-msgstr "클라이언트를 생성합니다. <0>Issuer</0>는 필수이며 다른 필드는 선택 사항입니다."
+msgid "Construct the client. <0>Issuer</0> is required, and token verification also requires <1>Audience</1>; other fields are optional."
+msgstr "클라이언트를 생성합니다. <0>Issuer</0>는 필수이며, 토큰 검증에는 <1>Audience</1>도 필요합니다. 다른 필드는 선택 사항입니다."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Constructor options for JwksCache: jwksUri, ttlSec, fetchFn"
@@ -5264,10 +5264,6 @@ msgid "Depends on <0>pyjwt[crypto] >=2.8</0> and <1>httpx >=0.27</1>. Python 3.1
 msgstr "<0>pyjwt[crypto] >=2.8</0>과 <1>httpx >=0.27</1>에 의존합니다. Python 3.10 이상이 필요합니다."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Depends on the <0>jwt</0> gem (ES256/RS256 support). Ruby 3.1+ required."
-msgstr "<0>jwt</0> gem(ES256/RS256 지원)에 의존합니다. Ruby 3.1 이상이 필요합니다."
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Deploy the same three Workers to your own Cloudflare account."
 msgstr "같은 세 개의 Worker를 내 Cloudflare 계정에 배포합니다."
 
@@ -5932,10 +5928,6 @@ msgstr "임베디드 가입 패널"
 msgid "empty"
 msgstr "비어 있음"
 
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "empty (skip)"
-msgstr "비어 있음(건너뜀)"
-
 #: apps/console/src/routes/org/OrgWebhooks.tsx
 #: apps/console/src/routes/org/WebhookDetail.tsx
 msgid "Enable endpoint"
@@ -6295,14 +6287,6 @@ msgstr "오류 응답"
 msgid "Error types"
 msgstr "오류 타입"
 
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "ES256 is the primary algorithm; RS256 is supported for compatibility. ES384 and ES512 are not yet implemented."
-msgstr "ES256이 기본 알고리즘입니다. RS256은 호환성을 위해 지원됩니다. ES384와 ES512는 아직 구현되지 않았습니다."
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "ES256 is the primary algorithm; RS256 is supported. PS256 support is planned. ES384/ES512 are not yet implemented."
-msgstr "ES256이 기본 알고리즘입니다. RS256이 지원됩니다. PS256 지원이 계획되어 있습니다. ES384/ES512는 아직 구현되지 않았습니다."
-
 #: packages/web-ui/src/components/ui/CommandMenu.tsx
 msgid "Esc to close"
 msgstr "Esc로 닫기"
@@ -6498,32 +6482,12 @@ msgid "Expand diagram"
 msgstr "다이어그램 확대"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected aud claim; nil skips validation"
-msgstr "예상 aud 클레임; nil이면 검증을 건너뜁니다"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected aud claim; None skips validation"
-msgstr "예상 aud 클레임; None이면 검증을 건너뜁니다"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected aud claim; null skips validation"
-msgstr "예상 aud 클레임; null이면 검증을 건너뜁니다"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected aud; null skips validation"
-msgstr "예상 aud; null이면 검증을 건너뜁니다"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected audience; null skips validation"
-msgstr "예상 audience; null이면 검증을 건너뜁니다"
+msgid "Expected aud claim; required for token verification"
+msgstr "예상 aud 클레임; 토큰 검증에 필수입니다"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Expected failures return Result types; unexpected errors throw AppError."
 msgstr "예상된 실패는 Result 타입을 반환하고, 예상치 못한 오류는 AppError를 던집니다."
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Expected JWT aud claim"
-msgstr "예상 JWT aud 클레임"
 
 #: apps/console/src/routes/platform/AuditChainVerifyPanel.tsx
 msgid "Expected prev_hash"
@@ -7720,6 +7684,18 @@ msgstr "로그아웃 토큰에 세션 ID(sid) 포함"
 msgid "Included"
 msgstr "포함"
 
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Incompatible with XID-issued ID tokens today. ID token verification accepts only ES256, but XID signs every ID token with ML-DSA-65 only. ML-DSA-65 verification is deferred. Nonce validation and persisted state-keyed PKCE are implemented and locally tested."
+msgstr "현재 XID가 발급한 ID token과 호환되지 않습니다. ID token 검증은 ES256만 허용하지만, XID는 모든 ID token을 ML-DSA-65로만 서명합니다. ML-DSA-65 검증은 보류되었습니다. nonce 검증과 state 기반으로 영속화된 PKCE는 구현되어 로컬에서 테스트되었습니다."
+
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Incompatible with XID-issued ID tokens today. ID token verification accepts only ES256, RS256, and PS256, but XID signs every ID token with ML-DSA-65 only. ML-DSA-65 verification is deferred. End_session logout is implemented but not locally tested."
+msgstr "현재 XID가 발급한 ID 토큰과 호환되지 않습니다. ID 토큰 검증은 ES256, RS256, PS256만 허용하지만 XID는 모든 ID 토큰을 ML-DSA-65로만 서명합니다. ML-DSA-65 검증은 보류되었습니다. end_session 로그아웃은 구현되었지만 로컬에서 테스트되지 않았습니다."
+
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Incompatible with XID-issued ID tokens today. ID token verification accepts only ES256, RS256, and PS256, but XID signs every ID token with ML-DSA-65 only. ML-DSA-65 verification is deferred. Nonce validation is implemented and locally tested. End_session logout is implemented but not locally tested."
+msgstr "현재 XID가 발급한 ID 토큰과 호환되지 않습니다. ID 토큰 검증은 ES256, RS256, PS256만 허용하지만 XID는 모든 ID 토큰을 ML-DSA-65로만 서명합니다. ML-DSA-65 검증은 보류되었습니다. nonce 검증은 구현되었고 로컬에서 테스트되었습니다. end_session 로그아웃은 구현되었지만 로컬에서 테스트되지 않았습니다."
+
 #: apps/console/src/routes/platform/PlatformAnnouncements.tsx
 msgid "Information"
 msgstr "정보"
@@ -7805,10 +7781,6 @@ msgstr "인스턴스 관리자를 불러오지 못했습니다"
 #: apps/console/src/routes/platform/PlatformSettings.tsx
 msgid "Instance name"
 msgstr "인스턴스 이름"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Instance public signing keys with active and rotating kids."
-msgstr "활성 및 순환 중인 kid를 포함한 인스턴스 공개 서명 키입니다."
 
 #: apps/console/src/routes/platform/PlatformSettings.tsx
 msgid "Instance settings"
@@ -8097,28 +8069,16 @@ msgid "JWKS URI"
 msgstr "JWKS URI"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "JWKS-backed ES256 ID token verification, nonce validation, and persisted state-keyed PKCE are implemented and locally tested. Real device and IdP validation are still required before L4 support."
-msgstr "JWKS 기반 ES256 ID token 검증, nonce 검증, 저장된 state-keyed PKCE가 구현되어 로컬에서 테스트되었습니다. L4 지원을 선언하려면 실제 device 및 IdP 검증이 더 필요합니다."
+msgid "JWKS-backed ID token verification accepts only ML-DSA-65 and binds the authorization nonce on login and restore. End_session sign-out is implemented. Real Windows WebView2, DPAPI, and IdP round-trip validation is still required before L4 support."
+msgstr "JWKS 기반 ID token 검증은 ML-DSA-65만 허용하며 로그인 및 복원 시 인가 nonce를 바인딩합니다. end_session 로그아웃은 구현되었습니다. L4 지원 전에 실제 Windows WebView2, DPAPI 및 IdP 왕복 검증이 아직 필요합니다."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "JWKS-backed ES256/RS256 ID token verification and end_session logout are implemented and locally tested. Real macOS Keychain and IdP round-trip validation is still required before L4 support."
-msgstr "JWKS 기반 ES256/RS256 ID token 검증과 end_session logout은 구현되어 로컬 테스트를 통과했습니다. L4 지원 전에는 macOS Keychain과 IdP 검증이 필요합니다."
+msgid "JWKS-backed ID token verification accepts only ML-DSA-65, verifies signatures with public AKP keys through the Bouncy Castle lightweight API, and validates the nonce. It is locally unit-tested. Android device or emulator and real IdP validation are still required before L4 support."
+msgstr "JWKS 기반 ID 토큰 검증은 ML-DSA-65만 허용하고, Bouncy Castle 경량 API를 통해 공개 AKP 키로 서명을 검증하며, nonce를 검증합니다. 로컬 단위 테스트를 거쳤습니다. L4 지원 전에 Android 기기 또는 에뮬레이터와 실제 IdP 검증이 여전히 필요합니다."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "JWKS-backed ES256/RS256 ID token verification, nonce validation, and end_session logout are implemented and locally tested. A real IdP round-trip on an iOS device or simulator is still required before L4 support."
-msgstr "JWKS 기반 ES256/RS256 ID token 검증, nonce 검증, end_session logout이 구현되어 로컬에서 테스트되었습니다. L4 지원을 선언하려면 iOS device 또는 simulator에서 실제 IdP round-trip을 더 검증해야 합니다."
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "JWKS-backed ID token verification and end_session sign-out are implemented and locally tested. Real Windows WebView2, DPAPI, and IdP round-trip validation is still required before L4 support."
-msgstr "JWKS 기반 ID token 검증과 end_session sign-out은 구현되어 로컬 테스트를 통과했습니다. L4 지원 전에는 Windows WebView2, DPAPI, IdP 검증이 필요합니다."
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "JWKS-backed ID token verification is implemented and locally unit-tested. Android device or emulator and real IdP validation are still required before L4 support."
-msgstr "JWKS 기반 ID token 검증은 구현되어 로컬 단위 테스트를 통과했습니다. L4 지원 전에는 Android 기기 또는 emulator와 IdP 검증이 필요합니다."
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "JWKS-backed ID token verification, nonce validation, and JWKS cache renewal are implemented and locally tested. A desktop Secret Service and real IdP round-trip are still required before L4 support."
-msgstr "JWKS 기반 ID token 검증, nonce 검증, JWKS cache renewal이 구현되어 로컬에서 테스트되었습니다. L4 지원을 선언하려면 desktop Secret Service와 실제 IdP round-trip을 더 검증해야 합니다."
+msgid "JWKS-backed ML-DSA-65 ID token verification, nonce validation, and JWKS cache renewal are implemented and locally tested. A desktop Secret Service and real IdP round-trip are still required before L4 support."
+msgstr "JWKS 기반 ML-DSA-65 ID token 검증, nonce 검증 및 JWKS 캐시 갱신은 구현되어 로컬에서 테스트되었습니다. L4 지원 전에 데스크톱 Secret Service와 실제 IdP 왕복 검증이 아직 필요합니다."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "JWT bearer and SAML bearer assertion grants are not enabled. Registration rejects assertion grant metadata until a trust root exists."
@@ -10784,8 +10744,8 @@ msgid "Optional. Needs the app's signing certificate below."
 msgstr "선택 사항. 아래 앱 서명 인증서가 필요합니다."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Options for authenticateRequest: jwtKey, issuer, audience, authorizedParties, clockToleranceSec, now, jwtCookieName, sessionTokenExchange"
-msgstr "authenticateRequest 옵션: jwtKey, issuer, audience, authorizedParties, clockToleranceSec, now, jwtCookieName, sessionTokenExchange"
+msgid "Options for authenticateRequest: jwtKey, issuer, audience, authorizedParties, clockToleranceSec, now, sessionTokenExchange"
+msgstr "authenticateRequest 옵션: jwtKey, issuer, audience, authorizedParties, clockToleranceSec, now, sessionTokenExchange"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Options for getToken: skipCache, leewaySeconds, signal"
@@ -10804,8 +10764,8 @@ msgid "Options for xidClient"
 msgstr "xidClient 옵션"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Options for xidMiddleware: jwtKey, issuer, jwtCookieName, sessionTokenExchange, protectedRoutes, publicRoutes"
-msgstr "xidMiddleware 옵션: jwtKey, issuer, jwtCookieName, sessionTokenExchange, protectedRoutes, publicRoutes"
+msgid "Options for xidMiddleware: jwtKey, issuer, audience, sessionTokenExchange, protectedRoutes, publicRoutes"
+msgstr "xidMiddleware 옵션: jwtKey, issuer, audience, sessionTokenExchange, protectedRoutes, publicRoutes"
 
 #: apps/console/src/routes/org/BrandPreview.tsx
 #: apps/server/src/routes/sign-in/IdentifierStep.tsx
@@ -11072,8 +11032,8 @@ msgid "Package status is <0>Current package</0>. Main process app, contextBridge
 msgstr "패키지 상태: <0>현재 패키지</0>. 메인 프로세스 앱, contextBridge preload, 렌더러 측 브리지가 구현되었습니다. 프로덕션 인프라에서의 실제 IdP 왕복 테스트는 아직 수동 검증 대기 중입니다."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Package status is <0>Current package</0>. Remix loader/action auth helpers, cookie session integration, and OAuth callback handler are implemented. A real IdP round-trip on production infrastructure is still pending manual verification."
-msgstr "패키지 상태: <0>현재 패키지</0>. Remix loader/action 인증 헬퍼, cookie 세션 통합, OAuth 콜백 핸들러가 구현되었습니다. 프로덕션 인프라에서의 실제 IdP 왕복 테스트는 아직 수동 검증 대기 중입니다."
+msgid "Package status is <0>Current package</0>. Remix loader/action auth helpers, server-side session integration, and OAuth callback handler are implemented. A real IdP round-trip on production infrastructure is still pending manual verification."
+msgstr "패키지 상태: <0>현재 패키지</0>. Remix loader/action 인증 헬퍼, 서버 측 세션 통합, OAuth 콜백 핸들러가 구현되었습니다. 프로덕션 인프라에서의 실제 IdP 왕복 테스트는 아직 수동 검증 대기 중입니다."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Package status is <0>Current package</0>. SolidJS context provider, signal-based primitives, and headless components are implemented. A real IdP round-trip on production infrastructure is still pending manual verification."
@@ -12079,6 +12039,10 @@ msgstr "공개 클라이언트는 클라이언트 비밀값을 저장하지 않�
 msgid "Public clients use Authorization Code with PKCE S256. No client secret is stored."
 msgstr "공개 클라이언트는 PKCE S256을 사용한 Authorization Code를 사용합니다. client secret은 저장되지 않습니다."
 
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Public keys for the instance's next, active, and retiring ML-DSA-65 signing keys, published as AKP JWKs with their key IDs."
+msgstr "인스턴스의 next, active, retiring 상태 ML-DSA-65 서명 키에 대응하는 공개 키로, 키 ID와 함께 AKP JWK로 게시됩니다."
+
 #: apps/console/src/routes/users/tabs/ProfileTab.tsx
 msgid "public metadata"
 msgstr "공개 메타데이터"
@@ -12515,12 +12479,12 @@ msgid "Remix"
 msgstr "Remix"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Remix cookie session storage for XID tokens"
-msgstr "XID 토큰을 위한 Remix cookie 세션 저장소"
+msgid "Remix loader and action server helpers, server-side session storage, and OAuth callback handler with React SDK re-exports."
+msgstr "React SDK 재내보내기가 포함된 Remix loader/action 서버 헬퍼, 서버 측 세션 저장소, OAuth 콜백 핸들러."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Remix loader and action server helpers, cookie session storage, and OAuth callback handler with React SDK re-exports."
-msgstr "React SDK 재내보내기가 포함된 Remix loader/action 서버 헬퍼, cookie 세션 저장소, OAuth 콜백 핸들러."
+msgid "Remix server-side session storage for XID tokens"
+msgstr "XID 토큰을 위한 Remix 서버 측 세션 저장소"
 
 #: apps/console/src/routes/org/OrgRoles.tsx
 #: apps/console/src/routes/org/OrgSocialProviders.tsx
@@ -14283,10 +14247,6 @@ msgid "Set by your instance operator as {0}"
 msgstr "인스턴스 운영자가 {0}(으)로 설정함"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Set expected audience claim."
-msgstr "예상 audience 클레임을 설정합니다."
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Set issuer, clientId, redirectUri, and scopes. Call before all other methods."
 msgstr "issuer, clientId, redirectUri, scopes를 설정합니다. 다른 모든 메서드보다 먼저 호출하세요."
 
@@ -15943,6 +15903,10 @@ msgid "The authorization request is still pending."
 msgstr "인가 요청이 아직 대기 중입니다."
 
 #: packages/i18n/src/messages.ts
+msgid "The authorization response signing algorithm is not supported. Use ML-DSA-65."
+msgstr "이 권한 부여 응답 서명 알고리즘은 지원되지 않습니다. ML-DSA-65를 사용하세요."
+
+#: packages/i18n/src/messages.ts
 msgid "The authorization server does not support this grant type."
 msgstr "인가 서버가 이 권한 부여 유형을 지원하지 않습니다."
 
@@ -15977,6 +15941,10 @@ msgstr "코드는 {minutes}분 후 만료됩니다."
 #: apps/console/src/routes/org/OrgRoles.tsx
 msgid "The condition must be a JSON object."
 msgstr "조건은 JSON 개체여야 합니다."
+
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "The configured JWT cookie is a compatibility reader only for non-browser HTTP clients that set the Cookie header themselves. An ML-DSA-65 signature alone exceeds the 4,096-byte browser cookie limit, so a browser cannot store this JWT in a cookie; browser sessions use the opaque Core cookie exchange above."
+msgstr "설정된 JWT cookie는 Cookie 헤더를 직접 설정하는 비브라우저 HTTP 클라이언트를 위한 호환성 리더일 뿐입니다. ML-DSA-65 서명만으로도 브라우저 cookie 한도인 4,096바이트를 초과하므로 브라우저는 이 JWT를 cookie에 저장할 수 없습니다. 브라우저 세션은 위에서 설명한 opaque Core cookie 교환을 사용합니다."
 
 #: packages/i18n/src/messages.ts
 msgid "The cryptographic signature could not be verified."
@@ -17809,18 +17777,6 @@ msgid "Users, settings and audit history are kept. Resume restores sign-in right
 msgstr "사용자, 설정, 감사 기록은 유지됩니다. 재개하면 즉시 로그인이 복구됩니다."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Uses <0>firebase/php-jwt</0> for ES256/RS256 verification. HS256 and <1>none</1> alg are rejected."
-msgstr "ES256/RS256 검증에 <0>firebase/php-jwt</0>를 사용합니다. HS256과 <1>none</1> 알고리즘은 거부됩니다."
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Uses <0>Microsoft.IdentityModel.Tokens</0> and <1>System.IdentityModel.Tokens.Jwt</1> 8.x. ES256 is primary; RS256 and PS256 are supported."
-msgstr "<0>Microsoft.IdentityModel.Tokens</0>와 <1>System.IdentityModel.Tokens.Jwt</1> 8.x를 사용합니다. ES256이 기본이며 RS256과 PS256이 지원됩니다."
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Uses <0>nimbus-jose-jwt</0> for JWT/JWKS parsing. ES256 is primary; RS256 and PS256 are supported."
-msgstr "JWT/JWKS 파싱에 <0>nimbus-jose-jwt</0>를 사용합니다. ES256이 기본이며 RS256과 PS256이 지원됩니다."
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Uses public JWKS only. Never loads instance signing private keys."
 msgstr "공개 JWKS만 사용합니다. 인스턴스 서명 개인 키를 로드하지 않습니다."
 
@@ -17992,6 +17948,30 @@ msgstr "이전 토큰을 검증합니다."
 msgid "Verifies older tokens. Leaves JWKS on {leaves}."
 msgstr "이전 토큰을 검증합니다. {leaves}에 JWKS에서 빠집니다."
 
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Verifies only ML-DSA-65 access tokens, using public AKP keys and <0>BouncyCastle.Cryptography</0> 2.7.0. Classical algorithms are rejected."
+msgstr "공개 AKP 키와 <0>BouncyCastle.Cryptography</0> 2.7.0으로 ML-DSA-65 액세스 토큰만 검증합니다. 기존 알고리즘은 거부됩니다."
+
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Verifies only ML-DSA-65 access tokens, using public AKP keys and <0>cloudflare/circl</0>. ES256, RS256, and every other classical algorithm are rejected."
+msgstr "공개 AKP 키와 <0>cloudflare/circl</0>로 ML-DSA-65 액세스 토큰만 검증합니다. ES256, RS256 및 기타 모든 기존 알고리즘은 거부됩니다."
+
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Verifies only ML-DSA-65 access tokens, using public AKP keys and the RustCrypto <0>ml-dsa</0> crate. ES256, RS256, PS256, and every other classical algorithm are rejected."
+msgstr "공개 AKP 키와 RustCrypto <0>ml-dsa</0> 크레이트로 ML-DSA-65 액세스 토큰만 검증합니다. ES256, RS256, PS256 및 기타 모든 기존 알고리즘은 거부됩니다."
+
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Verifies only ML-DSA-65 access tokens, using public AKP keys. Verification requires <0>ext-openssl</0> linked to OpenSSL 3.5 or later with no-digest ML-DSA-65 support. Classical algorithms, HS256, and <1>none</1> are rejected."
+msgstr "공개 AKP 키로 ML-DSA-65 액세스 토큰만 검증합니다. 검증에는 다이제스트 없는 ML-DSA-65를 지원하는 OpenSSL 3.5 이상에 링크된 <0>ext-openssl</0>이 필요합니다. 기존 알고리즘, HS256, <1>none</1>은 거부됩니다."
+
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Verifies only ML-DSA-65 access tokens, using public AKP keys. Verification requires an installed JCA provider with <0>ML-DSA-65</0> <1>KeyFactory</1> and <2>Signature</2> support. If no installed provider supports ML-DSA-65, verification fails. Classical algorithms are rejected."
+msgstr "공개 AKP 키로 ML-DSA-65 액세스 토큰만 검증합니다. 검증에는 <0>ML-DSA-65</0> <1>KeyFactory</1> 및 <2>Signature</2>를 지원하는 설치된 JCA 공급자가 필요합니다. 설치된 공급자 중 ML-DSA-65를 지원하는 것이 없으면 검증이 실패합니다. 기존 알고리즘은 거부됩니다."
+
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Verifies only ML-DSA-65 access tokens, using public AKP keys. Verification requires Ruby OpenSSL linked to OpenSSL 3.5 or later with one-shot ML-DSA-65 support. Classical algorithms are rejected."
+msgstr "공개 AKP 키로 ML-DSA-65 액세스 토큰만 검증합니다. 검증에는 원샷 ML-DSA-65를 지원하는 OpenSSL 3.5 이상에 링크된 Ruby OpenSSL이 필요합니다. 기존 알고리즘은 거부됩니다."
+
 #: apps/server/src/routes/mfa/CodeChallenges.tsx
 msgid "Verify"
 msgstr "인증"
@@ -18011,8 +17991,8 @@ msgid "Verify {domain}"
 msgstr "{domain} 인증"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Verify a Bearer or explicit application JWT from an incoming <0>Request</0>. A same-origin Core browser session is first exchanged through <1>/v1/sessions/token</1>; its opaque refresh cookie is never verified locally."
-msgstr "수신 <0>Request</0>의 Bearer 또는 명시적인 애플리케이션 JWT를 검증합니다. 동일 출처 Core 브라우저 세션은 먼저 <1>/v1/sessions/token</1>에서 교환되며 opaque refresh cookie는 로컬에서 검증하지 않습니다."
+msgid "Verify a Bearer JWT from an incoming <0>Request</0>. A same-origin Core browser session is first exchanged through <1>/v1/sessions/token</1>; its opaque refresh cookie is never verified locally."
+msgstr "수신 <0>Request</0>의 Bearer JWT를 검증합니다. 동일 출처 Core 브라우저 세션은 먼저 <1>/v1/sessions/token</1>에서 교환되며 opaque refresh cookie는 로컬에서 검증하지 않습니다."
 
 #: apps/console/src/routes/platform/AuditChainVerifyPanel.tsx
 msgid "Verify a chain"
@@ -18028,8 +18008,8 @@ msgid "Verify and continue"
 msgstr "확인하고 계속"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Verify Bearer or explicit app JWT credentials, with optional same-origin Core session exchange"
-msgstr "Bearer 또는 명시적인 애플리케이션 JWT credential을 검증하고 선택적으로 동일 출처 Core 세션을 교환합니다"
+msgid "Verify Bearer JWT credentials, with optional same-origin Core session exchange"
+msgstr "Bearer JWT credential을 검증하고 선택적으로 동일 출처 Core 세션을 교환합니다"
 
 #: apps/console/src/routes/platform/AuditChainVerifyPanel.tsx
 msgid "Verify chain"

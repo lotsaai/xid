@@ -5,72 +5,53 @@ package xid
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
-	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"github.com/golang-jwt/jwt/v5"
 )
 
 // ---- test key helpers -------------------------------------------------------
 
-// testECKey holds an ES256 key pair plus its JWK representation.
-type testECKey struct {
-	priv *ecdsa.PrivateKey
+type testPQKey struct {
+	pub  *mldsa65.PublicKey
+	priv *mldsa65.PrivateKey
 	kid  string
 }
 
-func newTestECKey(t *testing.T, kid string) *testECKey {
+func newTestPQKey(t *testing.T, kid string) *testPQKey {
 	t.Helper()
-	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	pub, priv, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
-		t.Fatalf("generate EC key: %v", err)
+		t.Fatalf("generate ML-DSA-65 key: %v", err)
 	}
-	return &testECKey{priv: priv, kid: kid}
+	return &testPQKey{pub: pub, priv: priv, kid: kid}
 }
 
-// publicJWK returns the EC public key as a jwk struct.
-func (k *testECKey) publicJWK() jwk {
-	pub := k.priv.Public().(*ecdsa.PublicKey)
-	xBytes := pub.X.Bytes()
-	yBytes := pub.Y.Bytes()
-	// Pad to 32 bytes for P-256.
-	xBytes = padLeft(xBytes, 32)
-	yBytes = padLeft(yBytes, 32)
-	return jwk{
-		Kid: k.kid,
-		Kty: "EC",
-		Alg: "ES256",
-		Use: "sig",
-		Crv: "P-256",
-		X:   base64.RawURLEncoding.EncodeToString(xBytes),
-		Y:   base64.RawURLEncoding.EncodeToString(yBytes),
-	}
-}
-
-func padLeft(b []byte, size int) []byte {
-	if len(b) >= size {
-		return b
-	}
-	padded := make([]byte, size)
-	copy(padded[size-len(b):], b)
-	return padded
+func (k *testPQKey) publicJWK() jwk {
+	return jwk{Kid: k.kid, Kty: "AKP", Alg: mlDSA65, Use: json.RawMessage(`"sig"`),
+		Pub: base64.RawURLEncoding.EncodeToString(k.pub.Bytes())}
 }
 
 // signToken signs a JWT with this key. claims is merged with RegisteredClaims.
-func (k *testECKey) signToken(t *testing.T, registered jwt.RegisteredClaims, extra map[string]any) string {
+func (k *testPQKey) signToken(t *testing.T, registered jwt.RegisteredClaims, extra map[string]any) string {
 	t.Helper()
+	if registered.Audience == nil {
+		registered.Audience = jwt.ClaimStrings{"test-client"}
+	}
+	if registered.NotBefore == nil {
+		registered.NotBefore = registered.IssuedAt
+	}
 	type compositeClaims struct {
 		jwt.RegisteredClaims
 		ClientID        string   `json:"client_id,omitempty"`
@@ -78,8 +59,9 @@ func (k *testECKey) signToken(t *testing.T, registered jwt.RegisteredClaims, ext
 		AMR             []string `json:"amr,omitempty"`
 		AuthorizedParty string   `json:"azp,omitempty"`
 		OrgID           string   `json:"org_id,omitempty"`
+		TenantID        string   `json:"tenant_id"`
 	}
-	c := compositeClaims{RegisteredClaims: registered}
+	c := compositeClaims{RegisteredClaims: registered, TenantID: "test-tenant"}
 	if v, ok := extra["azp"]; ok {
 		c.AuthorizedParty, _ = v.(string)
 	}
@@ -89,22 +71,26 @@ func (k *testECKey) signToken(t *testing.T, registered jwt.RegisteredClaims, ext
 	if v, ok := extra["amr"]; ok {
 		c.AMR, _ = v.([]string)
 	}
-	tok := jwt.NewWithClaims(jwt.SigningMethodES256, c)
-	tok.Header["kid"] = k.kid
-	signed, err := tok.SignedString(k.priv)
+	header, _ := json.Marshal(map[string]string{"kid": k.kid, "alg": mlDSA65, "typ": "at+jwt"})
+	payload, err := json.Marshal(c)
 	if err != nil {
+		t.Fatal(err)
+	}
+	input := base64.RawURLEncoding.EncodeToString(header) + "." + base64.RawURLEncoding.EncodeToString(payload)
+	sig := make([]byte, mldsa65.SignatureSize)
+	if err := mldsa65.SignTo(k.priv, []byte(input), nil, false, sig); err != nil {
 		t.Fatalf("sign token: %v", err)
 	}
-	return signed
+	return input + "." + base64.RawURLEncoding.EncodeToString(sig)
 }
 
 // jwksServer returns an httptest.Server that serves a JWKS containing this key.
-func (k *testECKey) jwksServer(t *testing.T) *httptest.Server {
+func (k *testPQKey) jwksServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	body, _ := json.Marshal(map[string]any{
 		"keys": []jwk{k.publicJWK()},
 	})
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(body)
 	}))
@@ -114,6 +100,10 @@ func (k *testECKey) jwksServer(t *testing.T) *httptest.Server {
 func newClientWithServer(t *testing.T, srv *httptest.Server, opts ClientOptions) *Client {
 	t.Helper()
 	opts.Issuer = srv.URL
+	opts.HTTPClient = srv.Client()
+	if opts.Audience == "" {
+		opts.Audience = "test-client"
+	}
 	c, err := NewClient(opts)
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
@@ -148,8 +138,8 @@ func TestNewClient_Defaults(t *testing.T) {
 
 // ---- VerifyAccessToken tests ------------------------------------------------
 
-func TestVerifyAccessToken_ValidES256(t *testing.T) {
-	key := newTestECKey(t, "key-1")
+func TestVerifyAccessToken_ValidMLDSA65(t *testing.T) {
+	key := newTestPQKey(t, "key-1")
 	srv := key.jwksServer(t)
 	defer srv.Close()
 
@@ -174,7 +164,7 @@ func TestVerifyAccessToken_ValidES256(t *testing.T) {
 }
 
 func TestClaims_IsGuest(t *testing.T) {
-	key := newTestECKey(t, "key-1")
+	key := newTestPQKey(t, "key-1")
 	srv := key.jwksServer(t)
 	defer srv.Close()
 
@@ -231,7 +221,7 @@ func TestVerifyAccessToken_EmptyToken(t *testing.T) {
 }
 
 func TestVerifyAccessToken_ExpiredToken(t *testing.T) {
-	key := newTestECKey(t, "key-1")
+	key := newTestPQKey(t, "key-1")
 	srv := key.jwksServer(t)
 	defer srv.Close()
 
@@ -252,7 +242,7 @@ func TestVerifyAccessToken_ExpiredToken(t *testing.T) {
 }
 
 func TestVerifyAccessToken_WrongIssuer(t *testing.T) {
-	key := newTestECKey(t, "key-1")
+	key := newTestPQKey(t, "key-1")
 	srv := key.jwksServer(t)
 	defer srv.Close()
 
@@ -279,7 +269,7 @@ func TestVerifyAccessToken_RejectsNoneAlg(t *testing.T) {
 	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"evil","iss":"x","exp":9999999999,"iat":1}`))
 	noneToken := header + "." + payload + "."
 
-	c, _ := NewClient(ClientOptions{Issuer: "x"})
+	c, _ := NewClient(ClientOptions{Issuer: "x", Audience: "test-client"})
 	_, err := c.VerifyAccessToken(context.Background(), noneToken)
 	if err == nil {
 		t.Fatal("expected error for alg=none token")
@@ -292,7 +282,7 @@ func TestVerifyAccessToken_RejectsHS256Alg(t *testing.T) {
 	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"evil","iss":"x","exp":9999999999,"iat":1}`))
 	fakeToken := header + "." + payload + ".fakesig"
 
-	c, _ := NewClient(ClientOptions{Issuer: "x"})
+	c, _ := NewClient(ClientOptions{Issuer: "x", Audience: "test-client"})
 	_, err := c.VerifyAccessToken(context.Background(), fakeToken)
 	if err == nil {
 		t.Fatal("expected error for HS256 token")
@@ -300,7 +290,7 @@ func TestVerifyAccessToken_RejectsHS256Alg(t *testing.T) {
 }
 
 func TestVerifyAccessToken_AuthorizedParties_Pass(t *testing.T) {
-	key := newTestECKey(t, "key-1")
+	key := newTestPQKey(t, "key-1")
 	srv := key.jwksServer(t)
 	defer srv.Close()
 
@@ -326,7 +316,7 @@ func TestVerifyAccessToken_AuthorizedParties_Pass(t *testing.T) {
 }
 
 func TestVerifyAccessToken_AuthorizedParties_Fail(t *testing.T) {
-	key := newTestECKey(t, "key-1")
+	key := newTestPQKey(t, "key-1")
 	srv := key.jwksServer(t)
 	defer srv.Close()
 
@@ -349,7 +339,7 @@ func TestVerifyAccessToken_AuthorizedParties_Fail(t *testing.T) {
 }
 
 func TestVerifyAccessToken_ClockTolerance(t *testing.T) {
-	key := newTestECKey(t, "key-1")
+	key := newTestPQKey(t, "key-1")
 	srv := key.jwksServer(t)
 	defer srv.Close()
 
@@ -372,11 +362,11 @@ func TestVerifyAccessToken_ClockTolerance(t *testing.T) {
 
 func TestVerifyAccessToken_KeyRotation_KidMiss(t *testing.T) {
 	// First key is in the initial JWKS; second key gets added on refresh.
-	key1 := newTestECKey(t, "key-old")
-	key2 := newTestECKey(t, "key-new")
+	key1 := newTestPQKey(t, "key-old")
+	key2 := newTestPQKey(t, "key-new")
 
 	callCount := 0
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		callCount++
 		var keys []jwk
 		if callCount >= 2 {
@@ -394,7 +384,10 @@ func TestVerifyAccessToken_KeyRotation_KidMiss(t *testing.T) {
 	c := newClientWithServer(t, srv, ClientOptions{})
 
 	now := time.Now()
-	// Token signed by key2 (not yet in cache).
+	if _, err := c.verificationKey(context.Background(), "key-old"); err != nil {
+		t.Fatal(err)
+	}
+	// Token signed by the new key, which is absent from the warm cache.
 	tokenStr := key2.signToken(t, jwt.RegisteredClaims{
 		Issuer:    srv.URL,
 		Subject:   "user-2",
@@ -422,20 +415,14 @@ func TestVerifyAccessToken_RSA256(t *testing.T) {
 	}
 	kid := "rsa-key-1"
 
-	// Build RSA JWK
-	nBytes := rsaKey.PublicKey.N.Bytes()
-	eBytes := big.NewInt(int64(rsaKey.PublicKey.E)).Bytes()
-	rsaJWK := jwk{
-		Kid: kid,
-		Kty: "RSA",
-		Alg: "RS256",
-		Use: "sig",
-		N:   base64.RawURLEncoding.EncodeToString(nBytes),
-		E:   base64.RawURLEncoding.EncodeToString(eBytes),
+	rsaJWK := map[string]string{
+		"kid": kid, "kty": "RSA", "alg": "RS256", "use": "sig",
+		"n": base64.RawURLEncoding.EncodeToString(rsaKey.PublicKey.N.Bytes()),
+		"e": "AQAB",
 	}
-
-	body, _ := json.Marshal(map[string]any{"keys": []jwk{rsaJWK}})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	pqJWK := newTestPQKey(t, "pq-key").publicJWK()
+	body, _ := json.Marshal(map[string]any{"keys": []any{rsaJWK, pqJWK}})
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(body)
 	}))
@@ -454,25 +441,24 @@ func TestVerifyAccessToken_RSA256(t *testing.T) {
 		IssuedAt:  jwt.NewNumericDate(now),
 	}}
 	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, rc)
-	tok.Header["kid"] = kid
+	tok.Header["kid"], tok.Header["typ"] = kid, "at+jwt"
 	tokenStr, err := tok.SignedString(rsaKey)
 	if err != nil {
 		t.Fatalf("sign RSA token: %v", err)
 	}
 
-	claims, err := c.VerifyAccessToken(context.Background(), tokenStr)
-	if err != nil {
-		t.Fatalf("RS256 token should verify, got: %v", err)
+	if _, err := jwt.Parse(tokenStr, func(*jwt.Token) (any, error) { return &rsaKey.PublicKey, nil }, jwt.WithValidMethods([]string{"RS256"})); err != nil {
+		t.Fatal(err)
 	}
-	if claims.Subject != "rsa-user" {
-		t.Errorf("subject: got %q", claims.Subject)
+	if _, err := c.VerifyAccessToken(context.Background(), tokenStr); err == nil || !strings.Contains(err.Error(), "unsupported JWT algorithm") {
+		t.Fatalf("expected RSA policy rejection, got %v", err)
 	}
 }
 
 // ---- AuthenticateRequest tests ----------------------------------------------
 
 func TestAuthenticateRequest_BearerHeader(t *testing.T) {
-	key := newTestECKey(t, "key-1")
+	key := newTestPQKey(t, "key-1")
 	srv := key.jwksServer(t)
 	defer srv.Close()
 
@@ -499,7 +485,7 @@ func TestAuthenticateRequest_BearerHeader(t *testing.T) {
 }
 
 func TestAuthenticateRequest_DoesNotUseImplicitOrCoreCookie(t *testing.T) {
-	key := newTestECKey(t, "key-1")
+	key := newTestPQKey(t, "key-1")
 	srv := key.jwksServer(t)
 	defer srv.Close()
 
@@ -524,7 +510,7 @@ func TestAuthenticateRequest_DoesNotUseImplicitOrCoreCookie(t *testing.T) {
 }
 
 func TestAuthenticateRequest_CustomCookieName(t *testing.T) {
-	key := newTestECKey(t, "key-1")
+	key := newTestPQKey(t, "key-1")
 	srv := key.jwksServer(t)
 	defer srv.Close()
 
@@ -561,7 +547,7 @@ func TestAuthenticateRequest_NoToken(t *testing.T) {
 }
 
 func TestAuthenticateRequest_HeaderTakesPriorityOverCookie(t *testing.T) {
-	key := newTestECKey(t, "key-1")
+	key := newTestPQKey(t, "key-1")
 	srv := key.jwksServer(t)
 	defer srv.Close()
 
@@ -597,7 +583,7 @@ func TestAuthenticateRequest_HeaderTakesPriorityOverCookie(t *testing.T) {
 // ---- Middleware tests -------------------------------------------------------
 
 func TestMiddleware_PassesClaimsToContext(t *testing.T) {
-	key := newTestECKey(t, "key-1")
+	key := newTestPQKey(t, "key-1")
 	srv := key.jwksServer(t)
 	defer srv.Close()
 
@@ -660,17 +646,11 @@ func TestClaimsFromContext_NilWhenAbsent(t *testing.T) {
 
 // ---- parseJWK tests ---------------------------------------------------------
 
-func TestParseJWK_EC_P256(t *testing.T) {
-	key := newTestECKey(t, "k1")
+func TestParseJWK_MLDSA65(t *testing.T) {
+	key := newTestPQKey(t, "k1")
 	pk, err := parseJWK(key.publicJWK())
-	if err != nil {
-		t.Fatalf("parseJWK EC: %v", err)
-	}
-	if pk.Kid != "k1" {
-		t.Errorf("kid: %q", pk.Kid)
-	}
-	if _, ok := pk.Key.(*ecdsa.PublicKey); !ok {
-		t.Error("expected *ecdsa.PublicKey")
+	if err != nil || !key.pub.Equal(pk) {
+		t.Fatalf("parseJWK ML-DSA-65: %v", err)
 	}
 }
 
@@ -681,26 +661,11 @@ func TestParseJWK_UnsupportedKty(t *testing.T) {
 	}
 }
 
-func TestParseJWK_RSA(t *testing.T) {
-	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatalf("generate RSA key: %v", err)
-	}
-	nBytes := rsaKey.PublicKey.N.Bytes()
-	eBytes := big.NewInt(int64(rsaKey.PublicKey.E)).Bytes()
-	k := jwk{
-		Kid: "rsa-1",
-		Kty: "RSA",
-		Alg: "RS256",
-		N:   base64.RawURLEncoding.EncodeToString(nBytes),
-		E:   base64.RawURLEncoding.EncodeToString(eBytes),
-	}
-	pk, err := parseJWK(k)
-	if err != nil {
-		t.Fatalf("parseJWK RSA: %v", err)
-	}
-	if _, ok := pk.Key.(*rsa.PublicKey); !ok {
-		t.Error("expected *rsa.PublicKey")
+func TestParseJWK_RejectsPrivateMaterial(t *testing.T) {
+	key := newTestPQKey(t, "k1").publicJWK()
+	key.Priv = json.RawMessage(`null`)
+	if _, err := parseJWK(key); err == nil {
+		t.Fatal("expected public-only key rejection")
 	}
 }
 
@@ -967,30 +932,12 @@ func TestSDKError_WithoutCause(t *testing.T) {
 	}
 }
 
-// ---- isSupportedAlg tests ---------------------------------------------------
-
-func TestIsSupportedAlg(t *testing.T) {
-	accepted := []string{"ES256", "ES384", "ES512", "RS256", "RS384", "RS512", "PS256", "PS384", "PS512"}
-	rejected := []string{"none", "HS256", "HS384", "HS512", "", "UNKNOWN"}
-
-	for _, alg := range accepted {
-		if !isSupportedAlg(alg) {
-			t.Errorf("expected %q to be supported", alg)
-		}
-	}
-	for _, alg := range rejected {
-		if isSupportedAlg(alg) {
-			t.Errorf("expected %q to be rejected", alg)
-		}
-	}
-}
-
 // ---- JWKS cache tests -------------------------------------------------------
 
 func TestJWKSCache_Deduplication(t *testing.T) {
-	key := newTestECKey(t, "key-1")
+	key := newTestPQKey(t, "key-1")
 	callCount := 0
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		callCount++
 		body, _ := json.Marshal(map[string]any{"keys": []jwk{key.publicJWK()}})
 		w.Header().Set("Content-Type", "application/json")
@@ -1001,8 +948,8 @@ func TestJWKSCache_Deduplication(t *testing.T) {
 	c := newClientWithServer(t, srv, ClientOptions{JWKSCacheTTL: time.Minute})
 
 	// Two calls within TTL should only trigger one fetch.
-	_, _ = c.getKeys(context.Background())
-	_, _ = c.getKeys(context.Background())
+	_, _ = c.verificationKey(context.Background(), "key-1")
+	_, _ = c.verificationKey(context.Background(), "key-1")
 
 	if callCount != 1 {
 		t.Errorf("expected 1 JWKS fetch, got %d", callCount)
@@ -1010,9 +957,9 @@ func TestJWKSCache_Deduplication(t *testing.T) {
 }
 
 func TestJWKSCache_RefreshAfterTTL(t *testing.T) {
-	key := newTestECKey(t, "key-1")
+	key := newTestPQKey(t, "key-1")
 	callCount := 0
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		callCount++
 		body, _ := json.Marshal(map[string]any{"keys": []jwk{key.publicJWK()}})
 		w.Header().Set("Content-Type", "application/json")
@@ -1022,9 +969,9 @@ func TestJWKSCache_RefreshAfterTTL(t *testing.T) {
 
 	c := newClientWithServer(t, srv, ClientOptions{JWKSCacheTTL: time.Millisecond})
 
-	_, _ = c.getKeys(context.Background())
+	_, _ = c.verificationKey(context.Background(), "key-1")
 	time.Sleep(5 * time.Millisecond) // let the TTL expire
-	_, _ = c.getKeys(context.Background())
+	_, _ = c.verificationKey(context.Background(), "key-1")
 
 	if callCount < 2 {
 		t.Errorf("expected at least 2 JWKS fetches after TTL expiry, got %d", callCount)

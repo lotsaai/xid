@@ -26,7 +26,6 @@ function tenantContext(tenantId: string): TenantContext {
     tenantId,
     issuer: 'https://xid.dev',
     rpId: `${tenantId}.xid.dev`,
-    signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
     policy: {},
   }
 }

@@ -17,6 +17,7 @@ import dev.xid.sdk.pkce.PkceGenerator
 import dev.xid.sdk.storage.EncryptedPrefsStorage
 import dev.xid.sdk.storage.StorageKeys
 import dev.xid.sdk.storage.TokenStorageAdapter
+import dev.xid.sdk.token.IdTokenVerifier
 import dev.xid.sdk.token.TokenManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -80,9 +81,13 @@ object Xid {
         isLenient = true
     }
 
+    private var idTokenVerifier: IdTokenVerifier? = null
+
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build()
 
     // ---------------------------------------------------------------------------
@@ -104,6 +109,7 @@ object Xid {
         )
         // discovery 延迟加载(第一次 signIn 或 getSession 时拉取)
         this.discovery = null
+        this.idTokenVerifier = null
     }
 
     // ---------------------------------------------------------------------------
@@ -218,7 +224,7 @@ object Xid {
         return when (callbackResult) {
             is CallbackResult.Error -> throw callbackResult.exception
             is CallbackResult.Success -> {
-                val tokenManager = TokenManager(storage = stor, discovery = disc)
+                val tokenManager = TokenManager(storage = stor, discovery = disc, idTokenVerifier = idTokenVerifier)
                 val session = tokenManager.exchangeCode(
                     code = callbackResult.code,
                     codeVerifier = callbackResult.codeVerifier,
@@ -243,18 +249,11 @@ object Xid {
      * @return 当前 [XidSession], 或 null 表示未登录。
      */
     suspend fun getSession(): XidSession? {
-        if (config == null) return null
+        val cfg = config ?: return null
         val stor = storage ?: return null
-
-        val tokenManager = TokenManager(storage = stor)
-
-        val session = tokenManager.loadSession() ?: return null
-
-        val isExpired = session.accessTokenExpiresAt <= System.currentTimeMillis()
-        if (!isExpired) return session
-
-        tokenManager.clearAll()
-        return null
+        if (stor.get(StorageKeys.ID_TOKEN_NONCE) == null || stor.get(StorageKeys.ID_TOKEN) == null) return null
+        val disc = ensureDiscovery(cfg)
+        return TokenManager(storage = stor, discovery = disc, idTokenVerifier = idTokenVerifier).loadSession()
     }
 
     // ---------------------------------------------------------------------------
@@ -275,7 +274,7 @@ object Xid {
         val stor = storage!!
         val tokenManager = TokenManager(storage = stor)
 
-        val session = tokenManager.loadSession() ?: throw XidException.NoSession()
+        val session = getSession() ?: throw XidException.NoSession()
 
         val isExpired = session.accessTokenExpiresAt <= System.currentTimeMillis()
         if (!options.forceRefresh && !isExpired) {
@@ -309,7 +308,7 @@ object Xid {
 
         val tokenManager = cfg?.let {
             val disc = runCatching { ensureDiscovery(it) }.getOrNull()
-            disc?.let { d -> TokenManager(storage = stor, discovery = d, clientId = it.clientId) }
+            disc?.let { d -> TokenManager(storage = stor, discovery = d) }
         }
 
         tokenManager?.clearAll() ?: stor.clearAll()
@@ -372,6 +371,7 @@ object Xid {
             discovery?.let { return@withLock it }
 
             val fetched = fetchDiscovery(cfg.issuer)
+            idTokenVerifier = IdTokenVerifier(fetched.jwksUri, cfg.issuer, cfg.clientId, httpClient, cfg.tenantId)
             discovery = fetched
             fetched
         }
@@ -392,7 +392,7 @@ object Xid {
                 if (!response.isSuccessful) {
                     throw XidException.DiscoveryFailed("HTTP ${response.code}")
                 }
-                response.body?.string() ?: throw XidException.DiscoveryFailed("响应体为空")
+                response.body.string()
             }
         }.getOrElse { e ->
             throw XidException.DiscoveryFailed(e.message ?: "未知错误", e)
@@ -402,6 +402,8 @@ object Xid {
             json.decodeFromString<OidcDiscovery>(body)
         }.getOrElse { e ->
             throw XidException.DiscoveryFailed("解析 discovery 文档失败", e)
+        }.also {
+            if (it.issuer != issuer) throw XidException.DiscoveryFailed("Discovery issuer mismatch")
         }
     }
 }

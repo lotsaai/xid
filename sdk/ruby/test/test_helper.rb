@@ -21,17 +21,10 @@ if !defined?(XID_TEST_SUITE_LOADED)
 end
 
 module TestHelpers
-  # Build a JWT signed with the given OpenSSL::PKey::EC key using ES256.
-  # Returns the raw JWT string.
-  def self.build_jwt_es256(key, payload:, header_overrides: {})
-    header = { "alg" => "ES256", "typ" => "JWT", "kid" => "test-kid" }.merge(header_overrides)
-    h = b64url_encode(JSON.generate(header))
-    p = b64url_encode(JSON.generate(payload))
-    signing_input = "#{h}.#{p}"
-
-    der_sig = key.sign(OpenSSL::Digest::SHA256.new, signing_input)
-    raw_sig = der_to_p1363(der_sig)
-    "#{signing_input}.#{b64url_encode(raw_sig)}"
+  def self.build_pq_jwt(key, payload:, header_overrides: {})
+    header = { "alg" => "ML-DSA-65", "typ" => "at+jwt", "kid" => "test-kid" }.merge(header_overrides)
+    input = "#{b64url_encode(JSON.generate(header))}.#{b64url_encode(JSON.generate(payload))}"
+    "#{input}.#{b64url_encode(key.sign(nil, input))}"
   end
 
   # Build a JWT signed with an OpenSSL::PKey::RSA key using RS256.
@@ -57,15 +50,6 @@ module TestHelpers
 
   def self.b64url_encode(s)
     Base64.strict_encode64(s).tr("+/", "-_").gsub("=", "")
-  end
-
-  # ASN.1 DER (R,S integers) -> IEEE P1363 R||S (32+32 bytes)
-  def self.der_to_p1363(der_sig)
-    asn1 = OpenSSL::ASN1.decode(der_sig)
-    r_bytes = asn1.value[0].value.to_s(2)
-    s_bytes = asn1.value[1].value.to_s(2)
-    pad32 = ->(b) { ("\x00" * 32 + b).bytes.last(32).pack("C*") }
-    pad32.call(r_bytes) + pad32.call(s_bytes)
   end
 
   # Build a mock JWKS cache backed by an in-memory key map.

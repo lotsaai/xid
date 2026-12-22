@@ -1,14 +1,6 @@
 import { describe, it, expect, expectTypeOf } from 'vitest'
-import { importJwkForVerify, verifyJwt } from '@xid-kit/crypto'
 
-import {
-  buildIdTokenClaims,
-  buildAccessTokenClaims,
-  signClaims,
-  signAccessTokenClaims,
-  leftHalfHash,
-  type AccessTokenOptions,
-} from '../tokens'
+import { buildIdTokenClaims, buildAccessTokenClaims, type AccessTokenOptions } from '../tokens'
 import type { OrganizationMembershipRole } from '@xid-kit/types'
 import { buildTestTenant } from './fixtures/tenant'
 
@@ -168,81 +160,5 @@ describe('buildAccessTokenClaims', () => {
 
     expect(claims.active_org_id).toBe('org_1')
     expect(claims.org_role).toBe('admin')
-  })
-})
-
-describe('signClaims round-trip', () => {
-  it('signs with TenantContext active kid and default JWT typ', async () => {
-    const { ctx, signingKey } = await buildTestTenant()
-    const claims = buildAccessTokenClaims({
-      ctx,
-      subject: { userId: 'u1' },
-      clientId: 'c1',
-      scope: 'openid',
-      audience: 'c1',
-      now: Math.floor(Date.now() / 1000),
-      ttlSec: 3600,
-    })
-    const token = await signClaims(ctx, signingKey, claims)
-    const material = ctx.signingKeys.keys[0]!
-    const publicKey = await importJwkForVerify({
-      ...material.publicKeyJwk,
-      kid: material.kid,
-      use: 'sig',
-      alg: material.alg,
-    })
-    const result = await verifyJwt(
-      token,
-      { alg: 'ES256', publicKey },
-      { expectedIssuer: ctx.issuer, expectedAudience: 'c1' },
-    )
-    expect(result.ok).toBe(true)
-    if (result.ok) {
-      expect(result.value.header.kid).toBe(ctx.signingKeys.activeKid)
-      expect(result.value.header.typ).toBe('JWT')
-      expect(result.value.payload.scope).toBe('openid')
-    }
-  })
-
-  it('signs access token claims with RFC9068 typ', async () => {
-    const { ctx, signingKey } = await buildTestTenant()
-    const claims = buildAccessTokenClaims({
-      ctx,
-      subject: { userId: 'u1' },
-      clientId: 'c1',
-      scope: 'openid profile',
-      audience: 'https://api.example.com',
-      now: Math.floor(Date.now() / 1000),
-      ttlSec: 3600,
-    })
-
-    const token = await signAccessTokenClaims(ctx, signingKey, claims)
-
-    const material = ctx.signingKeys.keys[0]!
-    const publicKey = await importJwkForVerify({
-      ...material.publicKeyJwk,
-      kid: material.kid,
-      use: 'sig',
-      alg: material.alg,
-    })
-    const result = await verifyJwt(
-      token,
-      { alg: 'ES256', publicKey },
-      { expectedIssuer: ctx.issuer, expectedAudience: 'https://api.example.com' },
-    )
-    expect(result.ok).toBe(true)
-    if (result.ok) {
-      expect(result.value.header.typ).toBe('at+jwt')
-      expect(result.value.payload.client_id).toBe('c1')
-    }
-  })
-})
-
-describe('leftHalfHash', () => {
-  it('produces base64url without padding', async () => {
-    const h = await leftHalfHash('some-access-token')
-    expect(h).not.toContain('=')
-    expect(h).not.toContain('+')
-    expect(h).not.toContain('/')
   })
 })

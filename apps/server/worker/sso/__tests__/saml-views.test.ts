@@ -27,7 +27,6 @@ const TENANT = {
   tenantId: 'tenant_1',
   issuer: 'https://acme.xid.dev',
   rpId: 'acme.xid.dev',
-  signingKeys: { activeKid: 'kid_1', defaultAlg: 'ES256' as const, keys: [] },
   policy: {},
 }
 

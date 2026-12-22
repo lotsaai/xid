@@ -18,10 +18,10 @@ class TokenClaims:
     sub: str
     iss: str
     aud: str | list[str] | None
-    exp: int
-    iat: int
+    exp: int | float
+    iat: int | float
     jti: str | None = None
-    nbf: int | None = None
+    nbf: int | float | None = None
 
     # token 类型相关
     scope: str | None = None

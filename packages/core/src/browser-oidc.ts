@@ -1,11 +1,4 @@
-import {
-  importJwkForVerify,
-  randomString,
-  verifyJwt,
-  type JwtClaims,
-  type PublicJwk,
-  type VerifyKeySet,
-} from '@xid-kit/crypto'
+import { randomString, type JwtClaims } from '@xid-kit/crypto'
 import { computeS256Challenge, generateCodeVerifier } from '@xid-kit/protocol'
 import {
   isOrganizationMembershipRole,
@@ -33,13 +26,14 @@ import {
   type XidUser,
 } from './types'
 
+import { XidJwksCache } from './xid-jwks'
+import { verifyXidJwt } from './xid-jwt'
+
 const SESSION_KEY = 'oidc.session.v1'
 const PENDING_PREFIX = 'oidc.pending.'
 const PENDING_TTL_MS = 10 * 60 * 1000
-const JWKS_CACHE_TTL_MS = 60 * 60 * 1000
 const SILENT_IFRAME_TIMEOUT_MS = 10 * 1000
 const SILENT_IFRAME_POLL_MS = 50
-const SIGNING_ALGORITHMS = new Set(['ES256', 'RS256', 'PS256'])
 const OAUTH_SCOPE_TOKEN = /^[\x21\x23-\x5b\x5d-\x7e]+$/
 
 type PendingAuthorization = {
@@ -111,11 +105,6 @@ type TokenEndpointResponse = {
   expires_in?: unknown
 }
 
-type CachedKeySet = {
-  expiresAt: number
-  keySet: VerifyKeySet
-}
-
 export class BrowserOidcError extends Error {
   override readonly name = 'BrowserOidcError'
   readonly code: XidErrorCode
@@ -173,7 +162,6 @@ class SessionStorageTokenCache implements XidTokenCache {
   }
 }
 
-const jwksCache = new Map<string, CachedKeySet>()
 const mutationTails = new Map<string | XidTokenCache, Promise<void>>()
 
 export class BrowserOidcSession {
@@ -184,6 +172,7 @@ export class BrowserOidcSession {
   readonly #scopes: readonly string[]
   readonly #cache: XidTokenCache
   readonly #fetcher: typeof fetch
+  readonly #jwks: XidJwksCache
   readonly #now: () => number
 
   constructor(options: OidcXidClientOptions) {
@@ -195,6 +184,7 @@ export class BrowserOidcSession {
       : null
     this.#scopes = normalizeScopes(options.scopes)
     this.#fetcher = options.fetcher ?? globalThis.fetch.bind(globalThis)
+    this.#jwks = new XidJwksCache({ issuer: this.#issuer, fetchFn: this.#fetcher })
     this.#now = options.now ? () => options.now!() * 1000 : Date.now
     this.#cache =
       options.tokenCache ??
@@ -275,7 +265,7 @@ export class BrowserOidcSession {
       issuer: this.#issuer,
       clientId: this.#clientId,
       expectedNonce: pending.nonce,
-      fetcher: this.#fetcher,
+      jwks: this.#jwks,
       now: this.#now,
       signal,
     })
@@ -404,11 +394,13 @@ export class BrowserOidcSession {
       const claims = await verifyIdToken(stored.idToken, {
         issuer: this.#issuer,
         clientId: this.#clientId,
-        fetcher: this.#fetcher,
+        jwks: this.#jwks,
         now: this.#now,
         signal,
       })
-      if (claims.sub !== stored.claims.sub) throw new Error('subject changed')
+      if (claims.sub !== stored.claims.sub || claims.sid !== stored.claims.sid) {
+        throw new BrowserOidcError('invalid_grant', 'OIDC session identity changed.', 401)
+      }
       const userInfo = await this.#fetchUserInfo(stored.accessToken, claims.sub, signal)
       const verified = { ...stored, claims, userInfo }
       await this.#cache.saveToken(SESSION_KEY, JSON.stringify(verified))
@@ -497,6 +489,7 @@ export class BrowserOidcSession {
   ): Promise<{ accessToken: string; idToken: string; expiresIn: number }> {
     const response = await this.#fetcher(new URL('/token', `${this.#issuer}/`).toString(), {
       method: 'POST',
+      redirect: 'error',
       headers: {
         Accept: 'application/json',
         'Content-Type': 'application/x-www-form-urlencoded',
@@ -555,6 +548,7 @@ export class BrowserOidcSession {
     url.searchParams.set('client_id', this.#clientId)
     const response = await this.#fetcher(url.toString(), {
       method: 'GET',
+      redirect: 'error',
       headers: { Accept: 'application/json', Authorization: `Bearer ${accessToken}` },
       ...(signal ? { signal } : {}),
     })
@@ -756,34 +750,40 @@ async function verifyIdToken(
     issuer: string
     clientId: string
     expectedNonce?: string
-    fetcher: typeof fetch
+    jwks: XidJwksCache
     now: () => number
     signal?: AbortSignal
   },
 ): Promise<OidcClaims> {
-  const jwksUri = new URL('/jwks', `${input.issuer}/`).toString()
-  let keySet = await loadKeySet(jwksUri, input.fetcher, false, input.signal)
-  let result = await verifyJwt(idToken, keySet, {
-    expectedIssuer: input.issuer,
-    expectedAudience: input.clientId,
-    now: Math.floor(input.now() / 1000),
-  })
-  if (!result.ok && result.error.reason === 'unknown_kid') {
-    keySet = await loadKeySet(jwksUri, input.fetcher, true, input.signal)
-    result = await verifyJwt(idToken, keySet, {
-      expectedIssuer: input.issuer,
-      expectedAudience: input.clientId,
+  input.signal?.throwIfAborted()
+  const result = await verifyXidJwt(
+    idToken,
+    async (kid) => {
+      try {
+        return await input.jwks.getKeys(undefined, kid)
+      } catch (cause) {
+        throw new BrowserOidcError('server_error', 'XID signing keys unavailable.', 502, cause)
+      }
+    },
+    {
+      kind: 'id',
+      issuer: input.issuer,
+      audience: input.clientId,
       now: Math.floor(input.now() / 1000),
-    })
-  }
+    },
+  )
+  input.signal?.throwIfAborted()
   if (!result.ok) {
+    if (result.error === 'verifier_unavailable') {
+      throw new BrowserOidcError('server_error', 'Native ML-DSA-65 verifier unavailable.', 502)
+    }
     throw new BrowserOidcError(
       'invalid_grant',
-      `OIDC ID token verification failed: ${result.error.reason}.`,
+      `OIDC ID token verification failed: ${result.error}.`,
       401,
     )
   }
-  const claims = result.value.payload
+  const claims = result.value
   if (!isOidcClaims(claims)) {
     throw new BrowserOidcError('invalid_grant', 'OIDC ID token claims are incomplete.', 401)
   }
@@ -797,49 +797,6 @@ async function verifyIdToken(
     throw new BrowserOidcError('invalid_grant', 'OIDC ID token azp mismatch.', 401)
   }
   return claims
-}
-
-async function loadKeySet(
-  jwksUri: string,
-  fetcher: typeof fetch,
-  forceRefresh: boolean,
-  signal?: AbortSignal,
-): Promise<VerifyKeySet> {
-  const cached = jwksCache.get(jwksUri)
-  if (!forceRefresh && cached && cached.expiresAt > Date.now()) return cached.keySet
-  const response = await fetcher(jwksUri, {
-    method: 'GET',
-    headers: { Accept: 'application/json' },
-    ...(signal ? { signal } : {}),
-  })
-  if (!response.ok) {
-    throw new BrowserOidcError(
-      'server_error',
-      `OIDC JWKS fetch failed with HTTP ${response.status}.`,
-      response.status,
-    )
-  }
-  const document = await parseJsonResponse(response)
-  if (!isRecord(document) || !Array.isArray(document.keys)) {
-    throw new BrowserOidcError('server_error', 'OIDC JWKS response is invalid.', 502)
-  }
-  const keys = await Promise.all(
-    document.keys.map(async (raw): Promise<VerifyKeySet['keys'][number] | null> => {
-      if (!isPublicSigningJwk(raw)) return null
-      try {
-        return { kid: raw.kid, alg: raw.alg, publicKey: await importJwkForVerify(raw) }
-      } catch {
-        return null
-      }
-    }),
-  )
-  const usable = keys.filter((key): key is VerifyKeySet['keys'][number] => key !== null)
-  if (usable.length === 0) {
-    throw new BrowserOidcError('server_error', 'OIDC JWKS has no usable signing key.', 502)
-  }
-  const keySet = { keys: usable }
-  jwksCache.set(jwksUri, { expiresAt: Date.now() + JWKS_CACHE_TTL_MS, keySet })
-  return keySet
 }
 
 async function parseJsonResponse(response: Response): Promise<unknown> {
@@ -859,55 +816,6 @@ function oauthErrorDescription(value: unknown): string | null {
     : typeof value.error === 'string'
       ? value.error
       : null
-}
-
-function isPublicSigningJwk(value: unknown): value is PublicJwk {
-  if (!isRecord(value)) return false
-  if (
-    !(
-      typeof value.kid === 'string' &&
-      value.kid.length > 0 &&
-      typeof value.alg === 'string' &&
-      SIGNING_ALGORITHMS.has(value.alg) &&
-      value.use === 'sig' &&
-      typeof value.kty === 'string' &&
-      !('d' in value) &&
-      !('k' in value) &&
-      !('p' in value) &&
-      !('q' in value) &&
-      !('dp' in value) &&
-      !('dq' in value) &&
-      !('qi' in value) &&
-      !('oth' in value)
-    )
-  ) {
-    return false
-  }
-  if (
-    value.key_ops !== undefined &&
-    (!Array.isArray(value.key_ops) ||
-      !value.key_ops.includes('verify') ||
-      value.key_ops.some((operation) => operation !== 'verify'))
-  ) {
-    return false
-  }
-  if (value.alg === 'ES256') {
-    return (
-      value.kty === 'EC' &&
-      value.crv === 'P-256' &&
-      typeof value.x === 'string' &&
-      value.x.length > 0 &&
-      typeof value.y === 'string' &&
-      value.y.length > 0
-    )
-  }
-  return (
-    value.kty === 'RSA' &&
-    typeof value.n === 'string' &&
-    value.n.length > 0 &&
-    typeof value.e === 'string' &&
-    value.e.length > 0
-  )
 }
 
 function isOidcClaims(value: unknown): value is OidcClaims {

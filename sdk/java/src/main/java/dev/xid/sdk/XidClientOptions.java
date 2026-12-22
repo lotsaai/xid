@@ -7,7 +7,7 @@ import java.util.Objects;
  * XidClient 构造选项。
  *
  * 使用 Builder 模式构建,所有字段均有合理默认值,
- * 只有 issuer 是必填项。
+ * Issuer is required; token verification also requires audience.
  *
  * <pre>{@code
  * XidClientOptions options = XidClientOptions.builder()
@@ -24,7 +24,7 @@ public final class XidClientOptions {
 
     /**
      * 期望的 audience(aud claim)。
-     * null 表示跳过 aud 校验(不推荐用于生产)。
+     * An explicit audience is required for JWT verification.
      */
     private final String audience;
 

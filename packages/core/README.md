@@ -64,6 +64,9 @@ interactive sign-in is required.
 
 Security:
 
+- OIDC ID token verification requires native Web Crypto ML-DSA-65 and public RFC 9964 AKP keys from
+  the configured issuer's discovery and JWKS. Browsers without this support cannot establish an
+  OIDC session. Access tokens are forwarded to the resource, not used as local identity assertions.
 - Does not store a client secret.
 - Does not expose refresh token material to browser code.
 - The browser OIDC baseline does not request `offline_access`; an expired OIDC session must

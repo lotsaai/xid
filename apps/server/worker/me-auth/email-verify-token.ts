@@ -1,13 +1,14 @@
-// 邮箱验证 JWT(ES256):明文不入库,仅存 jti SHA-256;一次性消费。
+// 邮箱验证 JWT(ML-DSA-65 link token):明文不入库,仅存 jti SHA-256;一次性消费。
 
-import { base64UrlEncode, sha256Hex, signJwt, verifyJwt } from '@xid-kit/crypto'
+import { base64UrlEncode, sha256Hex } from '@xid-kit/crypto'
 import type { JwtClaims } from '@xid-kit/crypto'
 import { createTenantDb, schema } from '@xid-kit/db'
 import { defaultLandingPathFor } from '@xid-kit/types'
 import { and, eq, gt, isNotNull, isNull, lte, or } from 'drizzle-orm'
 import { AppError } from '../lib/errors'
 import type { TenantVar } from '../lib/types'
-import { buildVerifyKeySet, loadActiveSigner } from '../oidc/shared'
+import { signPqJwt } from '../oidc/shared'
+import { LINK_TOKEN_TYP, verifyMlDsaLinkJwt } from '../oauth/lib/pq-access-token-verify'
 import { hostedAuthOriginForTenant } from '../lib/hosted-origin'
 import { recordAuthTokenIssued } from '../auth/token-audit'
 import { EMAIL_VERIFY_TTL_MS } from '../lib/ttl'
@@ -59,7 +60,6 @@ export async function issueEmailVerification(opts: {
   )
   const normalizedEmail = email.trim().toLowerCase()
   const origin = hostedAuthOriginForTenant(tenant)
-  const signer = await loadActiveSigner(tenant, env.KEK)
   const jti = base64UrlEncode(crypto.getRandomValues(new Uint8Array(32)))
   const now = Math.floor(Date.now() / 1000)
   const payload: JwtClaims = {
@@ -75,10 +75,8 @@ export async function issueEmailVerification(opts: {
     ...(hasFlowContext ? { continue_path: flow.continuePath } : {}),
     ...(flow.applicationClientId ? { client_id: flow.applicationClientId } : {}),
   }
-  const token = await signJwt(
-    { header: { alg: signer.alg, kid: signer.kid }, payload },
-    signer.privateKey,
-  )
+  const signed = await signPqJwt(tenant, env.KEK, { typ: LINK_TOKEN_TYP, payload })
+  const { token } = signed
   const tokenHash = await sha256Hex(jti)
 
   const db = createTenantDb(env.DB, tenant)
@@ -105,7 +103,7 @@ export async function issueEmailVerification(opts: {
     tenant,
     purpose: PURPOSE,
     userId,
-    kid: signer.kid,
+    kid: signed.kid,
   })
 
   await enqueueTransactionalEmail(env, {
@@ -123,15 +121,14 @@ export async function issueEmailVerification(opts: {
   })
 }
 
-// 验签邮箱验证 JWT:签名(租户公钥集)+ exp + iss + purpose,提取精确 Email 目标。失败抛 token_*。
+// 验签邮箱验证 JWT:ML-DSA-65 签名 + iss + tenant_id + exp + purpose,提取精确 Email 目标。失败抛 token_*。
 export async function verifyEmailVerifyJwt(
   tenant: TenantVar,
   rawToken: string,
 ): Promise<VerifiedEmailToken> {
-  const verifyKeys = await buildVerifyKeySet(tenant)
-  const verified = await verifyJwt(rawToken, verifyKeys, { expectedIssuer: tenant.issuer })
+  const verified = await verifyMlDsaLinkJwt(tenant, rawToken)
   if (!verified.ok) {
-    throw new AppError(verified.error.reason === 'expired' ? 'token_expired' : 'token_invalid')
+    throw new AppError(verified.reason === 'expired' ? 'token_expired' : 'token_invalid')
   }
   const {
     sub: userId,
@@ -142,8 +139,8 @@ export async function verifyEmailVerifyJwt(
     continue_path: rawContinuePath,
     client_id: rawApplicationClientId,
     invitation_id: rawInvitationId,
-  } = verified.value.payload
-  if (!userId || !jti || purpose !== PURPOSE) throw new AppError('token_invalid')
+  } = verified.payload
+  if (purpose !== PURPOSE) throw new AppError('token_invalid')
   if (typeof emailHash !== 'string' || !/^[0-9a-f]{64}$/.test(emailHash)) {
     throw new AppError('token_invalid')
   }

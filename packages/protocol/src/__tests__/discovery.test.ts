@@ -20,17 +20,23 @@ describe('buildDiscoveryMetadata', () => {
     expect(meta.code_challenge_methods_supported).toEqual(['S256'])
   })
 
-  it('advertises hybrid response type and JAR request object signing support', async () => {
+  it('advertises only code, every JARM mode and JAR request object signing support', async () => {
     const { ctx } = await buildTestTenant()
     const meta = buildDiscoveryMetadata({ ctx })
-    expect(meta.response_types_supported).toEqual(['code', 'code id_token'])
+    expect(meta.response_types_supported).toEqual(['code'])
     expect(meta.response_modes_supported).toEqual([
       'query',
       'fragment',
       'form_post',
       'query.jwt',
       'fragment.jwt',
+      'form_post.jwt',
+      'jwt',
     ])
+    expect(meta.claims_supported).not.toContain('at_hash')
+    expect(meta.claims_supported).not.toContain('c_hash')
+    // The fixture holds no active ML-DSA-65 key, so nothing is advertised as a JARM signer.
+    expect(meta.authorization_signing_alg_values_supported).toEqual([])
     expect(meta.request_parameter_supported).toBe(true)
     expect(meta.request_uri_parameter_supported).toBe(true)
     // request object 验签接受 SigningAlg 全集,不随服务器密钥集。
@@ -38,10 +44,20 @@ describe('buildDiscoveryMetadata', () => {
     expect(meta.authorization_details_types_supported).toEqual(['resource_access'])
   })
 
-  it('reports signing alg from active key set', async () => {
+  it('advertises only ML-DSA-65 for ID tokens, and only with an active PQ key', async () => {
     const { ctx } = await buildTestTenant()
-    const meta = buildDiscoveryMetadata({ ctx })
-    expect(meta.id_token_signing_alg_values_supported).toContain('ES256')
+    const pq = (status: 'next' | 'active') =>
+      ({ kid: `pq_${status}`, status }) as NonNullable<typeof ctx.pqSigningKeys>[number]
+    expect(buildDiscoveryMetadata({ ctx }).id_token_signing_alg_values_supported).toEqual([])
+    expect(
+      buildDiscoveryMetadata({ ctx: { ...ctx, pqSigningKeys: [pq('next')] } })
+        .id_token_signing_alg_values_supported,
+    ).toEqual([])
+    const meta = buildDiscoveryMetadata({ ctx: { ...ctx, pqSigningKeys: [pq('active')] } })
+    expect(meta.id_token_signing_alg_values_supported).toEqual(['ML-DSA-65'])
+    expect(meta.authorization_signing_alg_values_supported).toEqual(['ML-DSA-65'])
+    // Inbound request-object verification keeps the client-JWKS algorithm set.
+    expect(meta.request_object_signing_alg_values_supported).toEqual(['ES256', 'RS256', 'PS256'])
     // DPoP 验签白名单不随服务器密钥集。
     expect(meta.dpop_signing_alg_values_supported).toEqual(['ES256', 'RS256', 'PS256'])
   })

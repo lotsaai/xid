@@ -1,12 +1,23 @@
-// OIDC 端点测试共享辅助:真实 ES256 签名密钥 + 已知 KEK 的 TenantContext / 最小 D1 / KV / DO fake。
+// OIDC 端点测试共享辅助:真实 ML-DSA-65 (/token, /userinfo) 与 ES256 (其他端点) 签名密钥 + 已知 KEK 的 TenantContext / 最小 D1 / KV / DO fake。
 // 不导出 vitest 断言,只导出 factory。D1 fake 按 SQL 关键字路由 select/insert/update,raw() 回位置数组。
 
-import { generateTenantSigningKey } from '@xid-kit/crypto'
+import {
+  base64UrlDecode,
+  base64UrlDecodeToString,
+  generateMlDsaSigningKey,
+  loadMlDsaSigningKey,
+  mlDsaPublicJwk,
+  signJwt,
+  signMlDsaJwt,
+  toBufferSource,
+} from '@xid-kit/crypto'
+import type { JwtClaims } from '@xid-kit/crypto'
 import type { TenantContext } from '@xid-kit/types'
 import { Hono } from 'hono'
 import type { Context } from 'hono'
 import type { SessionData, XidHonoEnv } from '../../lib/types'
 import { isAppError } from '../../lib/errors'
+import { i18nMiddleware } from '../../middleware/i18n'
 import { CibaStore } from '../../durable-objects/ciba-store'
 import { MockDurableObjectState } from '../../durable-objects/__tests__/mock-do-state'
 
@@ -19,24 +30,94 @@ function toBase64(bytes: Uint8Array): string {
   return btoa(s)
 }
 
-// 构建带真实 active ES256 密钥 + 已知 KEK 的 TenantContext(loadActiveSigner 可解密签名)。
+// TenantContext with a real active ML-DSA-65 key and a known KEK (loadPqSigner can sign).
 export async function buildTestTenant(): Promise<TestTenant> {
   const kekRaw = crypto.getRandomValues(new Uint8Array(32))
-  const { material } = await generateTenantSigningKey({
-    kid: 'kid-test',
-    kekRaw,
-    kekVersion: 1,
-    alg: 'ES256',
-    status: 'active',
-  })
+  const pq = await generateMlDsaSigningKey({ kid: 'pq_test', kekRaw, kekVersion: 1 })
+  if (!pq.ok) throw new Error('runtime lacks native ML-DSA-65')
   const ctx: TenantContext = {
     tenantId: 't_1',
     issuer: 'https://acme.xid.dev',
     rpId: 'acme.xid.dev',
-    signingKeys: { activeKid: 'kid-test', defaultAlg: 'ES256', keys: [material] },
+    pqSigningKeys: [{ ...pq.value, status: 'active' }],
     policy: {},
   }
   return { ctx, kekB64: toBase64(kekRaw) }
+}
+
+function kekBytes(kekB64: string): Uint8Array {
+  return Uint8Array.from(atob(kekB64), (ch) => ch.charCodeAt(0))
+}
+
+// Signs with the tenant's active ML-DSA-65 key, as XID does.
+export async function signPqTestJwt(
+  ctx: TenantContext,
+  kekB64: string,
+  payload: JwtClaims,
+  typ = 'at+jwt',
+): Promise<string> {
+  const material = ctx.pqSigningKeys?.find((key) => key.status === 'active')
+  if (!material) throw new Error('tenant has no active ML-DSA-65 key')
+  const loaded = await loadMlDsaSigningKey(material.encryptedPrivateKey, kekBytes(kekB64))
+  if (!loaded.ok) throw new Error('runtime lacks native ML-DSA-65')
+  return signMlDsaJwt({ kid: material.kid, typ, payload }, loaded.value)
+}
+
+// Kid of a test-only ES256 key that no TenantContext holds, standing in for a classical key left in
+// instance_signing_keys.
+export const CLASSICAL_TEST_KID = 'kid-test'
+
+let classicalTestKey: Promise<CryptoKey> | undefined
+
+// Genuine ES256 signature by that key; every XID verifier must reject it. kid defaults to
+// CLASSICAL_TEST_KID; pass a PQ kid to test kid confusion.
+export async function signClassicalTestJwt(
+  payload: JwtClaims,
+  header: { typ?: string; kid?: string } = {},
+): Promise<string> {
+  classicalTestKey ??= crypto.subtle
+    .generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign'])
+    .then((pair) => pair.privateKey)
+  return signJwt(
+    {
+      header: { alg: 'ES256', kid: header.kid ?? CLASSICAL_TEST_KID, typ: header.typ ?? 'at+jwt' },
+      payload,
+    },
+    await classicalTestKey,
+  )
+}
+
+export type VerifiedTestJwt = {
+  header: Record<string, unknown>
+  payload: Record<string, unknown>
+}
+
+// Verifies an XID-issued JWT with native ML-DSA-65 and the tenant's active public AKP key; null if
+// the header is not ML-DSA-65 with that kid or the signature fails.
+export async function verifyPqJwt(
+  ctx: TenantContext,
+  token: string,
+): Promise<VerifiedTestJwt | null> {
+  const material = ctx.pqSigningKeys?.find((key) => key.status === 'active')
+  const [h, p, sig] = token.split('.')
+  if (!material || !h || !p || !sig) return null
+  const header = JSON.parse(base64UrlDecodeToString(h)) as Record<string, unknown>
+  if (header['alg'] !== 'ML-DSA-65' || header['kid'] !== material.kid) return null
+  const key = await crypto.subtle.importKey(
+    'jwk',
+    mlDsaPublicJwk(material),
+    { name: 'ML-DSA-65' },
+    false,
+    ['verify'],
+  )
+  const ok = await crypto.subtle.verify(
+    { name: 'ML-DSA-65' },
+    key,
+    toBufferSource(base64UrlDecode(sig)),
+    new TextEncoder().encode(`${h}.${p}`),
+  )
+  if (!ok) return null
+  return { header, payload: JSON.parse(base64UrlDecodeToString(p)) as Record<string, unknown> }
 }
 
 function asUnknown<T>(v: unknown): T {
@@ -350,6 +431,7 @@ export function makeApp(
   session: SessionData | null = null,
 ): Hono<XidHonoEnv> {
   const app = new Hono<XidHonoEnv>()
+  app.use('*', i18nMiddleware)
   app.use('*', async (c: Context<XidHonoEnv>, next) => {
     c.set('tenant', ctx)
     c.set('session', session)

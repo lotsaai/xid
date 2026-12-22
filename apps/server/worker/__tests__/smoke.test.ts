@@ -140,7 +140,7 @@ const PKCE_PARAMS = {
   code_challenge_method: 'S256',
 }
 
-// 每个用例独立构建 tenant + app(buildTestTenant 生成真实 ES256 密钥)。
+// 每个用例独立构建 tenant + app(buildTestTenant 生成真实 ES256 与 ML-DSA-65 密钥)。
 async function mk(): Promise<Hono<XidHonoEnv>> {
   const { ctx } = await buildTestTenant()
   return buildSmokeApp(ctx)
@@ -197,9 +197,11 @@ describe('worker app smoke: protocol endpoints', () => {
     const app = await mk()
     const res = await app.request('https://acme.xid.dev/jwks', {}, smokeEnv({}))
     expect(res.status).toBe(200)
-    const body = (await res.json()) as { keys: unknown[] }
-    expect(Array.isArray(body.keys)).toBe(true)
-    expect(body.keys.length).toBeGreaterThan(0)
+    // Only the smoke tenant's ML-DSA-65 key is published; its classical key never is.
+    const { keys } = (await res.json()) as { keys: Record<string, unknown>[] }
+    expect(keys.map((k) => [k['kid'], k['kty'], k['alg']])).toEqual([
+      ['pq_test', 'AKP', 'ML-DSA-65'],
+    ])
   })
 
   it('GET /v1/health -> 200', async () => {

@@ -144,7 +144,6 @@ function makeContext(tenantId = 'tenant-1', hostedAuth = makeHostedAuthPolicy())
           tenantId,
           issuer: `https://${tenantId}.xid.dev`,
           rpId: `${tenantId}.xid.dev`,
-          signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
           policy: { hostedAuth },
         }
       }

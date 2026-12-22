@@ -29,12 +29,23 @@ export function XidProvider({
   fetcher = fetch,
   children,
 }: XidProviderProps): ReactNode {
-  const manager = useMemo(() => new XidSessionManager({ tokenCache }), [tokenCache])
+  const manager = useMemo(
+    () => new XidSessionManager({ tokenCache, issuer, clientId, fetcher }),
+    [tokenCache, issuer, clientId, fetcher],
+  )
   const [session, setSession] = useState<StoredTokenSet | null>(null)
   const [isLoaded, setIsLoaded] = useState(false)
 
   const restoreSession = useCallback(async (): Promise<StoredTokenSet | null> => {
-    const restored = await manager.restore()
+    let restored: StoredTokenSet | null
+    try {
+      restored = await manager.restore()
+    } catch (error) {
+      // Fail closed: an unverifiable session must not stay usable from memory.
+      setSession(null)
+      setIsLoaded(true)
+      throw error
+    }
     setSession(restored)
     setIsLoaded(true)
     return restored

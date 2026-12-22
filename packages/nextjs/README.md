@@ -19,7 +19,9 @@ Security:
 - Keeps server helpers on the server side.
 - Uses `@xid-kit/backend` verification primitives.
 - Exchanges Core opaque cookies only through an exact same-origin session-token endpoint.
-- Accepts an application JWT cookie only when `jwtCookieName` is explicitly configured.
+- `jwtCookieName` is deprecated and for non-browser callers only: an ML-DSA-65 signature alone is
+  4,412 characters, over the 4,096-byte browser cookie limit. Browsers use Bearer or the same-origin
+  exchange; never forward Core refresh cookies across origins.
 - Does not expose server secrets to client components.
 
 For same-origin Core routing:
@@ -28,11 +30,13 @@ For same-origin Core routing:
 export default xidMiddleware({
   jwtKey: JSON.parse(process.env.XID_JWKS_PUBLIC_KEY!),
   issuer: 'https://xid.dev',
+  // /v1/sessions/token JWTs use the issuer as their audience.
+  audience: 'https://xid.dev',
   sessionTokenExchange: { endpoint: '/v1/sessions/token' },
 })
 ```
 
-For a separate application origin, use an explicit Bearer/JWT handoff. The middleware never attempts
+For a separate application origin, send the JWT as `Authorization: Bearer`. The middleware never attempts
 to verify the opaque `__Host-xid.rt.*` refresh cookie locally.
 
 ## Install

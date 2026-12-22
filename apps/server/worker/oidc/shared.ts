@@ -2,14 +2,15 @@
 // JWKS 校验密钥集 / OAuth 错误响应。endpoint 复用本层,避免重复 wire D1/crypto。
 // 铁律:issuer/签名密钥/rpId 从 TenantContext(c.get('tenant'))取,禁模块级常量持有租户敏感值。
 
-import { importJwkForVerify, loadSigningKey } from '@xid-kit/crypto'
-import type { VerifyKeySet } from '@xid-kit/crypto'
+import { loadMlDsaSigningKey, signMlDsaJwt } from '@xid-kit/crypto'
+import type { JwtClaims } from '@xid-kit/crypto'
 import { createTenantDb, schema } from '@xid-kit/db'
 import { DEFAULT_TOKEN_POLICY } from '@xid-kit/types'
-import type { SigningAlg, TenantContext, TokenPolicy } from '@xid-kit/types'
+import type { TenantContext, TokenPolicy } from '@xid-kit/types'
 import { and, eq } from 'drizzle-orm'
 import type { Context } from 'hono'
 import type { BaseIssue } from 'valibot'
+import { AppError } from '../lib/errors'
 import { firstIssuePath } from '../lib/validate'
 import type { XidHonoEnv } from '../lib/types'
 import { storedClientPolicy, validateClientRegistrationPolicy } from './client-registration-policy'
@@ -27,13 +28,6 @@ export function isGrantEffective(
   if (grant.revokedAt !== null) return false
   if (grant.expiresAt !== null && grant.expiresAt.getTime() <= nowMs) return false
   return true
-}
-
-// active 签名密钥句柄:不可导出私钥 + kid + alg(签发 token / id_token 用)。
-export type ActiveSigner = {
-  kid: string
-  alg: SigningAlg
-  privateKey: CryptoKey
 }
 
 const SEC_PER_DAY = 24 * 60 * 60
@@ -102,32 +96,39 @@ export async function findTenantClient(
   return row
 }
 
-// 从 TenantContext active 密钥集载入签名私钥(信封解密 -> 不可导出 importKey,见 signing-keys rule)。
-export async function loadActiveSigner(ctx: TenantContext, kekB64: string): Promise<ActiveSigner> {
-  const kid = ctx.signingKeys.activeKid
-  const material = ctx.signingKeys.keys.find((k) => k.kid === kid)
-  if (!material) {
-    throw new Error('active signing key material not found in TenantContext')
-  }
-  const privateKey = await loadSigningKey(material.encryptedPrivateKey, decodeKek(kekB64))
-  return { kid, alg: material.alg, privateKey }
+// The only XID token signer (/token, /userinfo, JARM, links, logout and session tokens): the TenantContext's active ML-DSA-65 key,
+// imported as non-extractable. null when there is no active key or the runtime cannot import it,
+// so callers fail closed with temporarily_unavailable and never fall back to a classical key.
+export type PqSigner = { kid: string; privateKey: CryptoKey }
+
+export async function loadPqSigner(ctx: TenantContext, kekB64: string): Promise<PqSigner | null> {
+  const material = ctx.pqSigningKeys?.find((key) => key.status === 'active')
+  if (!material) return null
+  const kekRaw = decodeKek(kekB64)
+  const loaded = await loadMlDsaSigningKey(material.encryptedPrivateKey, kekRaw).finally(() =>
+    kekRaw.fill(0),
+  )
+  return loaded.ok ? { kid: material.kid, privateKey: loaded.value } : null
 }
 
-// 把 TenantContext 公钥集导入为 VerifyKeySet(校验本 issuer 签发的 token,如 token-exchange / end_session)。
-export async function buildVerifyKeySet(ctx: TenantContext): Promise<VerifyKeySet> {
-  const keys = await Promise.all(
-    ctx.signingKeys.keys.map(async (m) => ({
-      kid: m.kid,
-      alg: m.alg,
-      publicKey: await importJwkForVerify({
-        ...m.publicKeyJwk,
-        kid: m.kid,
-        use: 'sig' as const,
-        alg: m.alg,
-      }),
-    })),
-  )
-  return { keys }
+// Signs an XID one-time link or logout token with the active ML-DSA-65 key. Without one, throws
+// temporarily_unavailable before anything is signed; never a classical fallback.
+export async function signPqJwt(
+  ctx: TenantContext,
+  kekB64: string,
+  input: { typ: string; payload: JwtClaims },
+): Promise<{ token: string; kid: string }> {
+  const signer = await loadPqSigner(ctx, kekB64)
+  if (!signer) throw new AppError('temporarily_unavailable')
+  const token = await signMlDsaJwt({ kid: signer.kid, ...input }, signer.privateKey)
+  return { token, kid: signer.kid }
+}
+
+// Localized error_description for a missing ML-DSA-65 signer. Dynamic import: @xid-kit/i18n's Lingui
+// macros evaluate only under the production Vite transform (see lib/error-page.ts).
+export async function signerUnavailableDescription(c: Context<XidHonoEnv>): Promise<string> {
+  const { errorMessages } = await import('@xid-kit/i18n')
+  return c.get('i18n')._(errorMessages.temporarily_unavailable)
 }
 
 // RFC7662/7009/8628:client 认证失败的 401 必须带 WWW-Authenticate(RFC6749 5.2),
