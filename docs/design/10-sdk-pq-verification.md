@@ -94,7 +94,7 @@ ID tokens from `/token` omit `at_hash`. OIDC Core 3.1.3.6 derives the hash from 
 
 ID tokens carry `tenant_id`, as access tokens do. Instance keys and the issuer are shared by every Tenant of an instance, so the issuer alone does not bind a token to one Tenant.
 
-`/introspect` and `/revoke` verify access JWTs only through the ML-DSA-65 verifier `/userinfo` uses (chapter 03 section 11). Neither endpoint reads `TenantContext.signingKeys`, so a classical key still stored in `instance_signing_keys` or held by a cached TenantContext authenticates nothing. A classical JWT introspects as `active: false`, and under the default hint order introspection then looks it up as an opaque refresh token. Revoking a classical JWT returns 200 and writes no denylist row. Opaque refresh tokens keep their lookup, family revocation and hint order. Introspection stays limited to trusted first-party clients and revocation to the client named by the token's `client_id`.
+`/introspect` and `/revoke` verify access JWTs only through the ML-DSA-65 verifier `/userinfo` uses (chapter 03 section 11). TenantContext carries no classical keys, so a classical key still stored in `instance_signing_keys` authenticates nothing. A classical JWT introspects as `active: false`, and under the default hint order introspection then looks it up as an opaque refresh token. Revoking a classical JWT returns 200 and writes no denylist row. Opaque refresh tokens keep their lookup, family revocation and hint order. Introspection stays limited to trusted first-party clients and revocation to the client named by the token's `client_id`.
 
 ### Token exchange verification
 
@@ -174,10 +174,10 @@ Revisit when a specification defines the `at_hash` and `c_hash` hash for ML-DSA-
 
 ### Security event tokens
 
-`@xid-kit/protocol` `signSet` signs Security Event Tokens (RFC 8417) with an ML-DSA-65 signer the caller passes in, `{ kid, privateKey }`, loaded from the TenantContext's `active` ML-DSA-65 key. The header is exactly `alg: "ML-DSA-65"`, `kid` and `typ: "secevent+jwt"` (RFC 8417 2.3). It does not read `TenantContext.signingKeys` and has no classical path. No Core route emits a SET today: the Shared Signals transmitter endpoints answer 501 (chapter 03), so this changes no wire behaviour. A future transmitter must load the signer with the same fail-closed rule as other issuers.
+`@xid-kit/protocol` `signSet` signs Security Event Tokens (RFC 8417) with an ML-DSA-65 signer the caller passes in, `{ kid, privateKey }`, loaded from the TenantContext's `active` ML-DSA-65 key. The header is exactly `alg: "ML-DSA-65"`, `kid` and `typ: "secevent+jwt"` (RFC 8417 2.3). It has no classical path. No Core route emits a SET today: the Shared Signals transmitter endpoints answer 501 (chapter 03), so this changes no wire behaviour. A future transmitter must load the signer with the same fail-closed rule as other issuers.
 
 ### Classical issuer helpers removed
 
-XID no longer has a code path that signs or verifies an XID-issued token with `TenantContext.signingKeys`. The classical signer loader, the classical verification key set builder and the classical `signClaims` and `signAccessTokenClaims` helpers are removed. TenantContext loads only ML-DSA-65 rows from `instance_signing_keys`. The `signingKeys` field remains on the type as an always-empty set until its fixtures are migrated; nothing reads it.
+XID no longer has a code path that signs or verifies an XID-issued token with a classical key. The classical signer loader, the classical verification key set builder and the classical `signClaims` and `signAccessTokenClaims` helpers are removed. TenantContext loads only ML-DSA-65 rows from `instance_signing_keys`, into `pqSigningKeys`. The classical `signingKeys` field and its `ActiveSigningKeySet` type are removed, so no code can read a classical XID signing key from a TenantContext. Tests that prove verifiers reject classical tokens sign them with a test-only ES256 key that no TenantContext holds.
 
 Out of scope and unchanged: verification of client-supplied proofs (client assertions, request objects, DPoP proofs, mTLS), upstream social and SSO ID tokens, SAML keys and the Sign in with Apple client secret, which Apple requires as ES256.

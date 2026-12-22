@@ -257,7 +257,7 @@ The sections below take the architectural decisions from sections 1-8 down to st
 fields, error codes, state machines, and byte-level specifications, so an engineer can write
 production-ready, compliant code without needing to ask follow-up questions. Every flow assumes the
 middleware has already produced a TenantContext (see the tenant-context rule). The `ctx` referenced
-below is that TenantContext, which holds `tenantId / issuer / signingKeys / rpId / policy`.
+below is that TenantContext, which holds `tenantId / issuer / pqSigningKeys / rpId / policy`.
 
 ## 9. /token endpoint implementation spec
 
