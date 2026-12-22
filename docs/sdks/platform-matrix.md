@@ -75,8 +75,12 @@ The framework layer sits on top of `@xid-kit/core` (the browser core) and suppli
 
 The Remix callback exchanges authorization codes at the Core root `POST /token` endpoint. Its
 hosted default is `https://xid.dev/token`; self-hosted instances override `tokenEndpoint` with their
-issuer's `/token` URL. Unit tests cover both URL branches, PKCE, state, session persistence, error
-handling, and redirect safety. A real-IdP L4 round trip remains unverified.
+issuer's `/token` URL. Session storage keeps tokens in an application-supplied server-side strategy
+behind a signed session-ID cookie, because ML-DSA-65 access tokens exceed the cookie limit (see
+[../design/10-sdk-pq-verification.md](../design/10-sdk-pq-verification.md)). Unit tests cover both
+URL branches, PKCE, state, session persistence, error handling, and redirect safety. Tests on the
+installed Remix runtime cover sign-in with a locally signed ML-DSA-65 access token over 4 KB,
+session rotation, update, logout, replay and storage failure. A real-IdP L4 round trip remains unverified.
 
 ## Client matrix: mobile
 

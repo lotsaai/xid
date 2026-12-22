@@ -29,6 +29,21 @@ Java keeps its existing Java 17 bytecode target. JWT verification requires a run
 
 The prior TypeScript slice needs native Web Crypto ML-DSA-65 **and** RFC 9964 AKP JWK import. Node 24.24.0 is the local baseline, not a claim about the workspace's Node 22 minimum, CI's Node 24.15.0, browsers, Tauri WebViews or React Native/Hermes. PKCE support does not imply ML-DSA-65 support.
 
+## Remix session storage
+
+An ML-DSA-65 access token is larger than the 4,096-byte browser cookie limit, so the bundled Remix adapter cannot keep tokens in the cookie. `createXidSessionStorage` uses Remix's native `createSessionStorage`: the HttpOnly cookie carries only the session ID, signed with the configured secrets, and the application supplies a required `strategy` that stores session records server-side. There is no in-memory fallback, no token-in-cookie path and no cookie chunking. Do not shorten or weaken tokens to fit a cookie. This changes Remix setup within the same breaking PQ release: every `createXidSessionStorage` call must pass a `strategy`.
+
+The strategy must:
+
+- `createData`: return a new ID from a CSPRNG with at least 128 bits of entropy, such as 32 random bytes from `crypto.getRandomValues`. Never derive it from user data and never reuse an ID.
+- `readData`: return `null` for a missing, expired or revoked record. Apply the `expires` date it was given as the record's TTL.
+- `updateData`: update only an existing live record and throw when the record is missing or expired. It must never recreate a deleted record.
+- `deleteData`: delete durably so a revoked ID can never be read again.
+
+Session records hold bearer and refresh tokens. Store them in access-controlled server storage, never log them and never return them to the browser.
+
+A cookie whose ID has no live record yields a new empty session with no ID, so a later commit creates a fresh record and never writes a missing, expired or attacker-chosen ID. Invalid, expired and missing sessions are unauthenticated. Ordinary reads, updates and destruction keep the session's ID. On a successful callback, `handleCallback` drops the OAuth `state`, PKCE verifier and `return_to`, copies the remaining session state into a new record with the tokens, deletes the pre-login record and returns the new cookie. A storage failure fails the callback, so no session cookie is issued.
+
 ## Fresh-install issuer acceptance
 
 `apps/server/tests/smoke/pq-identity.test.mjs` is the end-to-end gate for mandatory PQ identity. It runs Core on loopback in local workerd with fresh D1 and the smoke runner's synthetic secrets. The test never seeds signing keys, never signs XID tokens itself, and never substitutes a Node issuer. It passes only when all of these hold:

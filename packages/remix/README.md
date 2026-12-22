@@ -2,7 +2,7 @@
 
 XID 不向 npm 发布任何包，`@xid-kit/remix` 以源码形式在 XID 仓库中分发。
 
-XID 身份平台的 Remix SDK。提供 loader/action server 认证 helpers、cookie session 集成、OAuth callback helper,以及 `@xid-kit/core` / `@xid-kit/react` 客户端 API 的 re-export。
+XID 身份平台的 Remix SDK。提供 loader/action server 认证 helpers、server-side session 集成、OAuth callback helper,以及 `@xid-kit/core` / `@xid-kit/react` 客户端 API 的 re-export。
 
 ## 安装
 
@@ -57,16 +57,47 @@ pnpm add @remix-run/node @remix-run/react react
 
 ### 1. 初始化 Session Storage (app/sessions.server.ts)
 
+ML-DSA-65 access token 超过浏览器 4,096 字节 cookie 上限,因此 session 数据必须存在服务端:
+cookie 只携带签名的 session ID,`strategy` 由应用提供并且必填。没有内存或 cookie 兜底。这是 PQ
+breaking release 中的 setup 变更:每个 `createXidSessionStorage` 调用都必须传入 `strategy`。
+
 ```ts
 import { createXidSessionStorage } from '@xid-kit/remix'
+import { db } from '~/db.server' // 应用自己的服务端存储
 
 export const sessionStorage = createXidSessionStorage({
   secret: process.env.SESSION_SECRET!, // 必填:cookie 签名 secret
+  strategy: {
+    async createData(data, expires) {
+      const id = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url')
+      await db.sessions.insert({ id, data, expires })
+      return id
+    },
+    async readData(id) {
+      const row = await db.sessions.findLive(id) // 过期或已吊销时返回 null
+      return row?.data ?? null
+    },
+    async updateData(id, data, expires) {
+      const updated = await db.sessions.updateLive(id, { data, expires })
+      if (!updated) throw new Error('session record not found') // 不得重建已删除的记录
+    },
+    async deleteData(id) {
+      await db.sessions.delete(id)
+    },
+  },
   // cookieName: '__xid_session',             // 默认值
   // maxAge: 2592000,                         // 默认 30 天
   // secure: true,                            // 生产默认 true
 })
 ```
+
+`strategy` 要求:
+
+- `createData`:用 CSPRNG 生成至少 128 bit 的新 ID,不得复用,不得由用户数据派生。
+- `readData`:记录缺失、过期或已吊销时返回 `null`;`expires` 即记录 TTL。
+- `updateData`:只更新仍有效的记录,记录不存在时 throw。
+- `deleteData`:持久删除,吊销后的 ID 不得再被读出。
+- 记录含 bearer 与 refresh token:存放在受访问控制的服务端存储中,不得写入日志或返回给浏览器。
 
 ### 2. getAuth - 读取认证态 (loader)
 
@@ -211,7 +242,11 @@ const setCookie = await sessionStorage.destroySession(session)
 
 - 公开客户端无 client secret;OAuth 使用 Authorization Code + PKCE S256。
 - `handleCallback` 验证 `state` 参数防 CSRF(存入 session `xid:oauth_state`)。
-- access_token 存入 HttpOnly session cookie,不落 `localStorage`。
+- access_token 存在应用的服务端 `strategy` 中;HttpOnly cookie 只携带签名 session ID,不落 `localStorage`。
+- cookie 中的 ID 没有有效记录时视为未认证,得到无 ID 的新 session;之后 commit 总是新建记录,不会写入
+  缺失、过期或攻击者指定的 ID。
+- `handleCallback` 登录成功后轮换 session ID:剩余 state 复制到新记录,pre-login 记录被删除,防止
+  session fixation。存储失败时 callback 失败,不签发 cookie。
 - Core `__Host-xid.rt.*` 是 opaque refresh credential,不得作为 JWT 本地验签。只有
   exact same-origin `/v1/sessions/token` 可以接收它;跨域应用必须使用 Bearer/JWT handoff。
 - `requireAuth` 生成的 redirect URL 携带 `return_to` 参数,方便登录后回跳原页面。

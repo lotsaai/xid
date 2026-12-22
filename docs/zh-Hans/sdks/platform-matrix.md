@@ -1,4 +1,4 @@
-<!-- xid-translation source=docs/sdks/platform-matrix.md source-commit=working-tree source-blob=334699d529e85609ad54e50361a49f3a0e850c1b -->
+<!-- xid-translation source=docs/sdks/platform-matrix.md source-commit=working-tree source-blob=2d6cb768dad26e49b6faddaedf067f894a10aed6 -->
 
 > Translation of `docs/sdks/platform-matrix.md`. The English version is authoritative.
 > 本文是 [`docs/sdks/platform-matrix.md`](../../sdks/platform-matrix.md) 的中文翻译,英文版为准。两版不一致时以英文版为准。
@@ -76,8 +76,11 @@ Web 框架层在 `@xid-kit/core`(浏览器核心)之上提供 provider、hooks/c
 
 Remix callback 在 Core 根 `POST /token` endpoint 交换 authorization code。Hosted 默认值是
 `https://xid.dev/token`;self-hosted instance 通过 `tokenEndpoint` 覆盖为其 issuer 的
-`/token` URL。单元测试覆盖两种 URL 分支、PKCE、state、session 持久化、错误处理与 redirect
-安全性。真实 IdP L4 round trip 仍未验证。
+`/token` URL。ML-DSA-65 access token 超出 cookie 上限,因此 session storage 把 token 存在应用提供的
+server-side strategy 中,cookie 只携带签名的 session ID(见
+[../../design/10-sdk-pq-verification.md](../../design/10-sdk-pq-verification.md))。单元测试覆盖两种
+URL 分支、PKCE、state、session 持久化、错误处理与 redirect 安全性。基于已安装 Remix runtime 的测试覆盖
+本地签发的超过 4 KB 的 ML-DSA-65 access token 登录、session 轮换、更新、logout、replay 与存储失败。真实 IdP L4 round trip 仍未验证。
 
 ## 客户端矩阵:移动端
 
