@@ -57,6 +57,6 @@ for (const marker of [
   invariant(installedHead.includes(marker), `installed Nimbus is missing ${marker}`)
 }
 
-console.log(
-  `[nimbus-patch] PASS version=${catalogVersion} patch=${patchRelativePath} site=${siteRoot} repo=${repositoryRoot}`,
+process.stdout.write(
+  `[nimbus-patch] PASS version=${catalogVersion} patch=${patchRelativePath} site=${siteRoot} repo=${repositoryRoot}\n`,
 )
