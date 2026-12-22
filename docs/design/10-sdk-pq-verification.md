@@ -204,7 +204,7 @@ OIDC Core 3.3.2.11 requires `c_hash` in the ID token returned with `response_typ
 
 XID does not invent one (for example SHA-256 or SHAKE256) and does not sign those ID tokens with a classical algorithm. It supports only `response_type=code`:
 
-- `/authorize` rejects any `response_type` that contains `id_token` or `token` with `unsupported_response_type`. The check runs once `client_id` and `redirect_uri` are verified, before sign-in staging, consent, organization selection or code issuance. The error is returned by redirect, or through the requested JARM mode, with the `error_description` `response_type requires c_hash or at_hash, which have no defined hash for ML-DSA-65`. Before `redirect_uri` is verified it is the local error page.
+- `/authorize` rejects any `response_type` that contains `id_token` or `token` with `unsupported_response_type`. The check runs once `client_id` and `redirect_uri` are verified, before sign-in staging, consent, organization selection or code issuance. The error is returned by redirect, or through the requested JARM mode, with the `error_description` rendered from the request locale's `errorMessages.unsupported_response_type` descriptor. Before `redirect_uri` is verified it is the local error page.
 - Discovery `response_types_supported` is `["code"]`. `claims_supported` omits `at_hash` and `c_hash`.
 - `POST /register`, `PATCH /register/:client_id` and the Management API application routes reject `code id_token` with their validation error. A stored client whose allowlist still names a hybrid type gets only `code`.
 

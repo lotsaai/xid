@@ -7,7 +7,6 @@ import {
   evaluateAuthorize,
   generateAuthorizationCode,
   hasScope,
-  ML_DSA_HASHLESS_RESPONSE_TYPE,
   requiresAuthorizationEndpointHash,
 } from '@xid-kit/protocol'
 import type { AuthorizeRequest, ClientRegistration } from '@xid-kit/protocol'
@@ -414,12 +413,16 @@ function rejectHashBoundResponseType(
       'redirect_uri does not exactly match a registered URI',
     )
   }
-  return emitRedirectError(c, {
-    req,
-    responseMode: params['response_mode'],
-    error: 'unsupported_response_type',
-    description: ML_DSA_HASHLESS_RESPONSE_TYPE,
-  })
+  // The ML-DSA-65 hash explanation stays internal; the RP gets the localized error description.
+  // Dynamic import: @xid-kit/i18n's Lingui macros evaluate only under the production Vite transform.
+  return import('@xid-kit/i18n').then(({ errorMessages }) =>
+    emitRedirectError(c, {
+      req,
+      responseMode: params['response_mode'],
+      error: 'unsupported_response_type',
+      description: c.get('i18n')._(errorMessages.unsupported_response_type),
+    }),
+  )
 }
 
 // 主 handler:PAR 替换 -> 查 client -> evaluateAuthorize -> 按 directive 分发。

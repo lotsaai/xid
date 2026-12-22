@@ -1,7 +1,7 @@
 // /authorize 端点测试:无 session -> 暂存 OAuthFlowDO + 302 /sign-in;有 session + first-party ->
 // 生成 code 写 D1 + 302 回 redirect_uri(带 state);未知 client / redirect_uri 不匹配 -> 本地错误页。
 
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import type { TenantContext } from '@xid-kit/types'
 import { exportPublicJwk, signJwt } from '@xid-kit/crypto'
 import type { SessionData } from '../../lib/types'
@@ -18,6 +18,12 @@ import {
   type D1Capture,
   type TableSet,
 } from './helpers'
+
+// Compiled catalog id of errorMessages.unsupported_response_type; the node pool has no macro
+// transform, so the real per-request catalogs render it.
+vi.mock('@xid-kit/i18n', () => ({
+  errorMessages: { unsupported_response_type: { id: '_SeoW0' } },
+}))
 
 const CLIENT_ID = 'cli_app'
 const PEPPER_RAW = 'YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXoxMjM0NTY3OA'
@@ -1255,7 +1261,7 @@ describe('/authorize errors', () => {
       expect(location.origin + location.pathname).toBe('https://rp.example/cb')
       expect(location.searchParams.get('error')).toBe('unsupported_response_type')
       expect(location.searchParams.get('error_description')).toBe(
-        'response_type requires c_hash or at_hash, which have no defined hash for ML-DSA-65',
+        'The response type is not supported.',
       )
       expect(location.searchParams.get('state')).toBe('st_abc')
       expect(location.hash).toBe('')
@@ -1299,7 +1305,60 @@ describe('/authorize errors', () => {
     const fragment = new URLSearchParams(new URL(res.headers.get('location') ?? '').hash.slice(1))
     const payload = await verifyIdPayload(ctx, fragment.get('response') ?? '')
     expect(payload['error']).toBe('unsupported_response_type')
+    expect(payload['error_description']).toBe('The response type is not supported.')
     expect(payload['state']).toBe('st_abc')
+    expect(capture.inserts).toEqual([])
+  })
+
+  it('hash-bound response_type in a non-English request -> localized redirect error, no grant', async () => {
+    const { ctx } = await buildTestTenant()
+    const { app, env, capture, stored } = setup({ applications: [appRow()] }, ctx, session())
+    const res = await app.request(
+      authorizeUrl({ ...PKCE_PARAMS, response_type: 'code id_token', nonce: 'n_ja' }),
+      { headers: { 'accept-language': 'ja' } },
+      env,
+    )
+    expect(res.status).toBe(302)
+    const location = new URL(res.headers.get('location') ?? '')
+    expect(location.origin + location.pathname).toBe('https://rp.example/cb')
+    expect(location.searchParams.get('error')).toBe('unsupported_response_type')
+    expect(location.searchParams.get('error_description')).toBe(
+      'このレスポンス種別はサポートされていません。',
+    )
+    expect(location.searchParams.get('state')).toBe('st_abc')
+    expect(location.searchParams.get('code')).toBeNull()
+    expect(location.hash).toBe('')
+    expect(stored).toEqual([])
+    expect(capture.inserts).toEqual([])
+  })
+
+  it('hash-bound response_type in a non-English JARM request -> localized signed error, no grant', async () => {
+    const { ctx, kekB64 } = await buildTestTenant()
+    const { app, env, capture, stored } = setup(
+      { applications: [appRow()] },
+      ctx,
+      session(),
+      kekB64,
+    )
+    const res = await app.request(
+      authorizeUrl({
+        ...PKCE_PARAMS,
+        response_type: 'id_token token',
+        nonce: 'n_fr',
+        response_mode: 'query.jwt',
+      }),
+      { headers: { 'accept-language': 'fr' } },
+      env,
+    )
+    expect(res.status).toBe(302)
+    const location = new URL(res.headers.get('location') ?? '')
+    expect([...location.searchParams.keys()]).toEqual(['response'])
+    const payload = await verifyIdPayload(ctx, location.searchParams.get('response') ?? '')
+    expect(payload['error']).toBe('unsupported_response_type')
+    expect(payload['error_description']).toBe("Le type de réponse n'est pas pris en charge.")
+    expect(payload['state']).toBe('st_abc')
+    expect(payload['code']).toBeUndefined()
+    expect(stored).toEqual([])
     expect(capture.inserts).toEqual([])
   })
 

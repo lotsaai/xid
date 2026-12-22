@@ -1,6 +1,6 @@
 // /authorize 续跑:consent 决定回到 /authorize 由唯一的 emitCode 签发;max_age 超龄重新认证不循环。
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { exportPublicJwk, signJwt } from '@xid-kit/crypto'
 import type { TenantContext } from '@xid-kit/types'
 import type { Hono } from 'hono'
@@ -17,6 +17,12 @@ import {
   type D1Capture,
   type TableSet,
 } from './helpers'
+
+// Compiled catalog id of errorMessages.unsupported_response_type; the node pool has no macro
+// transform, so the real per-request catalogs render it.
+vi.mock('@xid-kit/i18n', () => ({
+  errorMessages: { unsupported_response_type: { id: '_SeoW0' } },
+}))
 
 const CLIENT_ID = 'cli_third'
 const PEPPER_RAW = 'YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXoxMjM0NTY3OA'
@@ -194,7 +200,7 @@ describe('/authorize consent continuation', () => {
     expect(`${location.origin}${location.pathname}`).toBe('https://rp.example/cb')
     expect(location.searchParams.get('error')).toBe('unsupported_response_type')
     expect(location.searchParams.get('error_description')).toBe(
-      'response_type requires c_hash or at_hash, which have no defined hash for ML-DSA-65',
+      'The response type is not supported.',
     )
     expect(location.searchParams.get('state')).toBe('st_abc')
     expect(location.searchParams.get('code')).toBeNull()
