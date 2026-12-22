@@ -1,4 +1,9 @@
-import { verifyNativeIdToken, type VerifyNativeIdTokenInput } from './id-token'
+import {
+  NativeIdTokenError,
+  verifyNativeIdToken,
+  type NativeIdTokenClaims,
+  type VerifyNativeIdTokenInput,
+} from './id-token'
 import type { TokenCache } from './token-cache'
 import { clearTokenSet, isSessionPending, readTokenSet, saveTokenSet } from './token-exchange'
 import type { StoredTokenSet, TokenSet } from './token-exchange'
@@ -19,18 +24,25 @@ export class XidSessionManager {
     this.#trust = trust
   }
 
+  /**
+   * Returns the verified session, or null after clearing a definitively invalid one. Throws
+   * NativeIdTokenError with kind `unavailable` and keeps the stored record when verification cannot
+   * run now, so a later restore can verify it.
+   */
   async restore(): Promise<StoredTokenSet | null> {
     return this.#withExclusiveMutation(async () => {
       const stored = await readTokenSet(this.#tokenCache)
       if (stored?.idToken && stored.expiresAt > Date.now()) {
+        let claims: NativeIdTokenClaims
         try {
-          const claims = await verifyNativeIdToken(stored.idToken, this.#trust)
-          if (claims.sub === stored.claims?.sub && claims.sid === stored.claims.sid) {
-            return { ...stored, claims }
-          }
-        } catch {
+          claims = await verifyNativeIdToken(stored.idToken, this.#trust)
+        } catch (error) {
+          if (!(error instanceof NativeIdTokenError) || error.kind !== 'invalid') throw error
           await this.#clearUnsafe()
           return null
+        }
+        if (claims.sub === stored.claims?.sub && claims.sid === stored.claims.sid) {
+          return { ...stored, claims }
         }
       }
       if (stored || (await isSessionPending(this.#tokenCache))) {

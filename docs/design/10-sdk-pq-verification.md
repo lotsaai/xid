@@ -29,6 +29,20 @@ Java keeps its existing Java 17 bytecode target. JWT verification requires a run
 
 The prior TypeScript slice needs native Web Crypto ML-DSA-65 **and** RFC 9964 AKP JWK import. Node 24.24.0 is the local baseline, not a claim about the workspace's Node 22 minimum, CI's Node 24.15.0, browsers, Tauri WebViews or React Native/Hermes. PKCE support does not imply ML-DSA-65 support.
 
+## Remote JWKS cache concurrency
+
+An unverified JWT chooses its `kid`, so a key miss must not delay requests whose key is cached. SDK JWKS caches keep cache reads apart from refreshes:
+
+- A lookup reads the in-memory key set under a short lock that is never held across network I/O. A fresh key set that holds the `kid` answers at once, even while another lookup is refreshing. Only that fresh hit bypasses the refresh gate; every other result, including a warm miss, is decided after the gate, because a refresh in flight may still produce the key.
+- One refresh runs at a time. A lookup that needs a refresh waits for the refresh gate, then checks the cache again. If a refresh finished while it waited and did not produce its key, the lookup shares that outcome and does not fetch again, so a burst of misses or expired lookups costs one fetch.
+- The five-second warm-miss interval starts when a refresh attempt ends, never before its I/O. Every warm attempt starts it on completion, including one that finds the requested key or fails; only cancellation by the caller does not. A first or expired-cache refresh starts it only when it returns a valid JWKS that lacks the requested `kid`, not when it finds the key or fails. A lookup in the interval shares the last attempt's outcome: an unknown `kid` when the refresh succeeded, or that refresh's failure. A failed fetch is a key-loading error, never evidence that the token is invalid.
+- A refreshed key set is published as a whole under a short write lock. A failed refresh publishes nothing.
+- The TTL, warm-miss interval length, size limit and configured HTTP timeouts are unchanged. An expired key set is never served: every lookup after expiry needs a successful refresh.
+
+Rust (`rust/src/jwks.rs`) and Linux (`linux/src/jwks.rs`) use a `std::sync::RwLock` for the cache and a `tokio::sync::Mutex` as the refresh gate.
+
+.NET and Windows share `shared/dotnet/PqJwks.cs`. Keys and their fetch time are one immutable snapshot published with a single reference write, and a `SemaphoreSlim` is the refresh gate, so cache hits never wait for origin or external-store I/O. With `HttpCompletionOption.ResponseHeadersRead`, `HttpClient.Timeout` covers only the response headers. The JWKS request therefore runs under a token linked to the caller's token that is cancelled after `HttpClient.Timeout`, including when the caller passes no token, and it bounds the headers and every body read. An injected `HttpClient` whose timeout is `Timeout.InfiniteTimeSpan` gets a 10-second bound instead. A token that is already cancelled fails the lookup, even on a cache hit. Expiry of that bound fails as a JWKS load error with a `TimeoutException` cause; cancellation by the caller still surfaces as `OperationCanceledException` and does not count as a finished refresh. The external store is read and written as before: a read or write failure fails the lookup, and keys are published only after the write succeeds. An external snapshot that holds the requested `kid` is published but does not count as a finished refresh, so a concurrent lookup for a `kid` the snapshot lacks still fetches the origin. A structurally invalid JWKS, such as a duplicate `kid`, fails as a JWKS load error for the lookup that fetched it and for every lookup that shares that refresh. An unknown `kid` after a well-formed JWKS stays a token verification error. A lookup that shares a failed refresh fails as a JWKS load error, not a token verification error.
+
 ## Remix session storage
 
 An ML-DSA-65 access token is larger than the 4,096-byte browser cookie limit, so the bundled Remix adapter cannot keep tokens in the cookie. `createXidSessionStorage` uses Remix's native `createSessionStorage`: the HttpOnly cookie carries only the session ID, signed with the configured secrets, and the application supplies a required `strategy` that stores session records server-side. There is no in-memory fallback, no token-in-cookie path and no cookie chunking. Do not shorten or weaken tokens to fit a cookie. This changes Remix setup within the same breaking PQ release: every `createXidSessionStorage` call must pass a `strategy`.
@@ -43,6 +57,15 @@ The strategy must:
 Session records hold bearer and refresh tokens. Store them in access-controlled server storage, never log them and never return them to the browser.
 
 A cookie whose ID has no live record yields a new empty session with no ID, so a later commit creates a fresh record and never writes a missing, expired or attacker-chosen ID. Invalid, expired and missing sessions are unauthenticated. Ordinary reads, updates and destruction keep the session's ID. On a successful callback, `handleCallback` drops the OAuth `state`, PKCE verifier and `return_to`, copies the remaining session state into a new record with the tokens, deletes the pre-login record and returns the new cookie. A storage failure fails the callback, so no session cookie is issued.
+
+## React Native session restore
+
+`XidSessionManager.restore()` verifies the stored ID token on every restore. `verifyNativeIdToken` throws `NativeIdTokenError`, whose `kind` separates two outcomes without matching message text:
+
+- `unavailable`: key resolution failed (discovery or JWKS fetch failure, fetch timeout, an unusable trust document, or the JWKS refresh cooldown with no cached keys), the `kid` is not in the key set, or native ML-DSA-65 verification could not run. `unknown_kid` is unavailable because the core JWKS cache can answer from its existing key set during the refresh cooldown, so a missing `kid` does not prove the token invalid.
+- `invalid`: every other verifier result (bad signature, malformed token, expiry, issuer, audience, nonce or `azp` mismatch).
+
+On `unavailable`, `restore()` rethrows and keeps the stored record, so a later restore with working connectivity verifies and returns it. It fails closed: no access token is returned, and `XidProvider` drops its in-memory session until a restore succeeds. On `invalid`, a stored record that no longer matches the verified `sub` and `sid`, or an expired access token, `restore()` clears the record and returns `null`.
 
 ## Fresh-install issuer acceptance
 
@@ -173,7 +196,7 @@ Fail closed, before side effects:
 
 Discovery advertises `authorization_signing_alg_values_supported: ["ML-DSA-65"]` and lists `query.jwt`, `fragment.jwt`, `form_post.jwt` and `jwt` in `response_modes_supported`. XID does not encrypt responses and advertises no `authorization_encryption_*` values.
 
-Client registration: XID stores no per-client JARM algorithm. `POST /register` and `PATCH /register/:client_id` accept `authorization_signed_response_alg` only when it is `ML-DSA-65`. Any other value returns `invalid_client_metadata`. JARM 3 makes RS256 the default when a client omits the field. XID cannot honour that default: a client that omits the field still receives an ML-DSA-65 response. Configure every JARM client for ML-DSA-65 against the published AKP key. This is a documented incompatibility with clients that assume RS256, not a fallback.
+Client registration: XID stores no per-client JARM algorithm. `POST /register` and `PATCH /register/:client_id` accept `authorization_signed_response_alg` only when it is `ML-DSA-65`. Any other value returns `invalid_client_metadata`. The `POST`, `GET` and `PATCH` registration responses always return `authorization_signed_response_alg: "ML-DSA-65"`, including when the request omits the field, so a client never has to infer the algorithm. JARM 3 makes RS256 the default when a client omits the field. XID cannot honour that default: a client that omits the field still receives an ML-DSA-65 response. Configure every JARM client for ML-DSA-65 against the published AKP key. This is a documented incompatibility with clients that assume RS256, not a fallback.
 
 ### Hybrid and implicit response types
 

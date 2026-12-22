@@ -573,6 +573,7 @@ app.post('/register', async (c) => {
     access_token_ttl_sec: insert.accessTokenTtlSec,
     subject_type: 'public',
     id_token_signed_response_alg: insert.idTokenSignedAlg,
+    authorization_signed_response_alg: PQ_SIGNING_ALG,
     scope: (insert.allowedScopes as string[]).join(' '),
   }
   if (insert.jwks !== null) respBody.jwks = insert.jwks
@@ -781,6 +782,7 @@ function buildClientResponse(
     access_token_ttl_sec: row.accessTokenTtlSec,
     subject_type: 'public',
     id_token_signed_response_alg: row.idTokenSignedAlg,
+    authorization_signed_response_alg: PQ_SIGNING_ALG,
     scope: row.allowedScopes.join(' '),
     jwks: row.jwks,
   }

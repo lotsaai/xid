@@ -37,7 +37,15 @@ export function XidProvider({
   const [isLoaded, setIsLoaded] = useState(false)
 
   const restoreSession = useCallback(async (): Promise<StoredTokenSet | null> => {
-    const restored = await manager.restore()
+    let restored: StoredTokenSet | null
+    try {
+      restored = await manager.restore()
+    } catch (error) {
+      // Fail closed: an unverifiable session must not stay usable from memory.
+      setSession(null)
+      setIsLoaded(true)
+      throw error
+    }
     setSession(restored)
     setIsLoaded(true)
     return restored

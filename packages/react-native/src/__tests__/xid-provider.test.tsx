@@ -1,5 +1,5 @@
-import { renderHook, waitFor } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { act, renderHook, waitFor } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
 
 import type { BrowserInterface } from '../browser-interface'
@@ -118,5 +118,64 @@ describe('XidProvider cold start recovery', () => {
     await expect(rendered.result.current.auth.getToken()).resolves.toBeNull()
     expect(rendered.result.current.user.isSignedIn).toBe(false)
     expect(rendered.result.current.session.isSignedIn).toBe(false)
+  })
+
+  it('drops the in-memory session and releases no token while verification is unavailable', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const cache = makeCache()
+      const key = await makeMlDsaKey('provider-offline')
+      const iat = Math.floor(Date.now() / 1000)
+      const claims = {
+        iss: 'https://xid.dev',
+        sub: 'user_offline',
+        aud: 'client_test',
+        exp: iat + 7200,
+        iat,
+        sid: 'session_offline',
+      }
+      await saveTokenSet(cache, {
+        accessToken: 'at.offline',
+        idToken: await mintToken(key, claims, 'JWT'),
+        expiresIn: 7200,
+        claims,
+      })
+      const stored = new Map(cache.store)
+      let online = true
+      const fetcher: typeof fetch = async (input) => {
+        if (!online) throw new TypeError('Network request failed')
+        return String(input).endsWith('/jwks')
+          ? Response.json({ keys: [key.publicJwk] })
+          : Response.json({ issuer: claims.iss, jwks_uri: `${claims.iss}/jwks` })
+      }
+      const rendered = renderHook(() => ({ context: useXidRnContext(), auth: useAuth() }), {
+        wrapper: makeWrapper(cache, fetcher),
+      })
+      await waitFor(() => expect(rendered.result.current.auth.isSignedIn).toBe(true))
+
+      // Past the JWKS cache TTL, so the next restore needs the network.
+      online = false
+      vi.advanceTimersByTime(3_700_000)
+      await act(async () => {
+        await expect(rendered.result.current.auth.getToken()).rejects.toMatchObject({
+          kind: 'unavailable',
+        })
+      })
+      expect(rendered.result.current.context.session).toBeNull()
+      expect(rendered.result.current.auth.isSignedIn).toBe(false)
+      await expect(rendered.result.current.auth.getToken()).resolves.toBeNull()
+      expect(cache.store).toEqual(stored)
+
+      online = true
+      vi.advanceTimersByTime(6_000)
+      await act(async () => {
+        await expect(rendered.result.current.context.restoreSession()).resolves.toMatchObject({
+          accessToken: 'at.offline',
+        })
+      })
+      expect(rendered.result.current.auth.isSignedIn).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 
-import { verifyNativeIdToken } from '../id-token'
+import { NativeIdTokenError, verifyNativeIdToken } from '../id-token'
 import { makeMlDsaKey, mintToken, type TestKey } from '../../../core/src/__tests__/xid-jwt-fixture'
 
 const CLIENT_ID = 'client_native'
@@ -72,7 +72,7 @@ describe('verifyNativeIdToken', () => {
         expectedNonce: 'nonce_other',
         fetcher,
       }),
-    ).rejects.toThrow('nonce mismatch')
+    ).rejects.toMatchObject({ kind: 'invalid', reason: 'nonce_mismatch' })
     await expect(
       verifyNativeIdToken(missing, {
         issuer,
@@ -80,7 +80,7 @@ describe('verifyNativeIdToken', () => {
         expectedNonce: 'nonce_expected',
         fetcher,
       }),
-    ).rejects.toThrow('nonce mismatch')
+    ).rejects.toMatchObject({ kind: 'invalid', reason: 'nonce_mismatch' })
   })
 
   it('requires azp when the ID token has multiple audiences', async () => {
@@ -101,7 +101,7 @@ describe('verifyNativeIdToken', () => {
         expectedNonce: 'nonce_expected',
         fetcher,
       }),
-    ).rejects.toThrow('azp mismatch')
+    ).rejects.toMatchObject({ kind: 'invalid', reason: 'azp_mismatch' })
     await expect(
       verifyNativeIdToken(withAzp, {
         issuer,
@@ -110,5 +110,48 @@ describe('verifyNativeIdToken', () => {
         fetcher,
       }),
     ).resolves.toMatchObject({ azp: CLIENT_ID })
+  })
+
+  it('classifies unreachable trust material as unavailable and bad tokens as invalid', async () => {
+    const issuer = 'https://native-failure-kinds.xid.dev'
+    const idToken = await mintIdToken(issuer)
+    const offline: typeof fetch = async () => {
+      throw new TypeError('Network request failed')
+    }
+
+    const unavailable = await verifyNativeIdToken(idToken, {
+      issuer,
+      clientId: CLIENT_ID,
+      fetcher: offline,
+    }).catch((error: unknown) => error)
+    expect(unavailable).toBeInstanceOf(NativeIdTokenError)
+    expect(unavailable).toMatchObject({ kind: 'unavailable', reason: 'key_resolution' })
+    expect((unavailable as Error).cause).toBeInstanceOf(TypeError)
+
+    const fetcher = jwksFetcher()
+    const otherKey = await makeMlDsaKey('kid_other')
+    const now = Math.floor(Date.now() / 1000)
+    const claims = { iss: issuer, sub: 'user_native', aud: CLIENT_ID, iat: now, exp: now + 60 }
+    await expect(
+      verifyNativeIdToken(await mintToken(otherKey, claims, 'JWT'), {
+        issuer,
+        clientId: CLIENT_ID,
+        fetcher,
+      }),
+    ).rejects.toMatchObject({ kind: 'unavailable', reason: 'unknown_kid' })
+    await expect(
+      verifyNativeIdToken(await mintIdToken(issuer, { iat: now - 7200, exp: now - 3600 }), {
+        issuer,
+        clientId: CLIENT_ID,
+        fetcher,
+      }),
+    ).rejects.toMatchObject({ kind: 'invalid', reason: 'expired' })
+    await expect(
+      verifyNativeIdToken(await mintIdToken(issuer, { aud: 'other_client' }), {
+        issuer,
+        clientId: CLIENT_ID,
+        fetcher,
+      }),
+    ).rejects.toMatchObject({ kind: 'invalid', reason: 'audience_mismatch' })
   })
 })

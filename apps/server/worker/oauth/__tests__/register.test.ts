@@ -49,6 +49,7 @@ describe('POST /register', () => {
     expect(typeof body['registration_access_token']).toBe('string')
     expect(body['token_endpoint_auth_method']).toBe('client_secret_basic')
     expect(body['id_token_signed_response_alg']).toBe('ML-DSA-65')
+    expect(body['authorization_signed_response_alg']).toBe('ML-DSA-65')
   })
 
   it('接受可兑现的 OIDC client metadata 并回显', async () => {
@@ -227,6 +228,9 @@ describe('POST /register', () => {
       redirect_uris: ['https://example.com/cb'],
     })
     expect(ok.status).toBe(201)
+    expect((await ok.json<Record<string, unknown>>())['authorization_signed_response_alg']).toBe(
+      'ML-DSA-65',
+    )
     for (const alg of ['RS256', 'ES256', 'none']) {
       const res = await postRegister(app, env, {
         authorization_signed_response_alg: alg,
@@ -526,6 +530,7 @@ describe('GET /register/:clientId', () => {
     expect(body['backchannel_logout_uri']).toBeNull()
     expect(body['backchannel_logout_session_required']).toBe(false)
     expect(body['id_token_signed_response_alg']).toBe('ES256')
+    expect(body['authorization_signed_response_alg']).toBe('ML-DSA-65')
     expect(body['subject_type']).toBe('public')
   })
 
@@ -610,6 +615,38 @@ describe('PATCH /register/:clientId', () => {
     const disabledBody = await disabled.json<Record<string, unknown>>()
     expect(disabled.status, JSON.stringify(disabledBody)).toBe(200)
     expect(disabledBody['backchannel_logout_session_required']).toBe(false)
+  })
+
+  it('PATCH returns the ML-DSA-65 JARM algorithm and rejects any other value', async () => {
+    const rat = 'rat_patch_jarm'
+    const row = makeAppRow({ registration_access_token_hash: await sha256Hex(rat) })
+    const env = makeEnv(makeFakeD1({ apps: [row] }))
+    const patch = (body: unknown) =>
+      makeApp(env).request(
+        'http://test.xid.dev/register/client_abc',
+        {
+          method: 'PATCH',
+          headers: { authorization: `Bearer ${rat}`, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+        env,
+      )
+
+    const omitted = await patch({ backchannel_logout_session_required: true })
+    expect(omitted.status).toBe(200)
+    expect(
+      (await omitted.json<Record<string, unknown>>())['authorization_signed_response_alg'],
+    ).toBe('ML-DSA-65')
+    const explicit = await patch({ authorization_signed_response_alg: 'ML-DSA-65' })
+    expect(explicit.status).toBe(200)
+    expect(
+      (await explicit.json<Record<string, unknown>>())['authorization_signed_response_alg'],
+    ).toBe('ML-DSA-65')
+    for (const alg of ['RS256', 'ES256', 'none', '']) {
+      const res = await patch({ authorization_signed_response_alg: alg })
+      expect(res.status).toBe(400)
+      expect((await res.json<Record<string, unknown>>())['error']).toBe('invalid_client_metadata')
+    }
   })
 
   it('PATCH rejects hybrid response_type', async () => {
