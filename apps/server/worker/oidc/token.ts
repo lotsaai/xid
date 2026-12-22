@@ -17,6 +17,7 @@ import {
   loadPqSigner,
   oauthError,
   parseUniqueForm,
+  signerUnavailableDescription,
   tokenJson,
 } from './shared'
 import type { ClientRow } from './shared'
@@ -220,7 +221,7 @@ async function handleToken(c: Context<XidHonoEnv>): Promise<Response> {
       oauthError(c, {
         status: 503,
         error: 'temporarily_unavailable',
-        description: 'ML-DSA-65 signing key is unavailable',
+        description: await signerUnavailableDescription(c),
       }),
     )
   }

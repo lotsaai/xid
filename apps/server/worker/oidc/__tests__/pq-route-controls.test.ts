@@ -5,7 +5,7 @@
 // the TenantContext is rejected by every one of them, and a TenantContext whose PQ key is no
 // longer active never falls back to that classical key.
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { base64UrlDecodeToString, sha256Hex } from '@xid-kit/crypto'
 import type { JwtClaims } from '@xid-kit/crypto'
 import type { TenantContext } from '@xid-kit/types'
@@ -17,6 +17,11 @@ import { registerRevoke } from '../../oauth/revoke'
 import { registerTokenRoutes } from '../token'
 import { registerUserinfoRoutes } from '../userinfo'
 import { buildTestTenant, makeApp, makeEnv, makeFakeKv, signClassicalTestJwt } from './helpers'
+
+// Descriptor ids stand in for compiled Lingui messages; the node pool has no macro transform.
+vi.mock('@xid-kit/i18n', () => ({
+  errorMessages: new Proxy({}, { get: (_target, code) => ({ id: String(code) }) }),
+}))
 
 const SECRET = 'synthetic-secret'
 const CLIENT = 'cli_first'

@@ -1,7 +1,7 @@
 // /userinfo 端点测试:ML-DSA-65 Bearer access token(本 issuer 签发)-> 用户 claims(scope 投影);
 // JSON 与 application/jwt Accept 协商;缺 token / 验签失败 / 经典签名 -> 401 invalid_token。
 
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { buildAccessTokenClaims } from '@xid-kit/protocol'
 import { loadSigningKey, signJwt, signMlDsaJwt } from '@xid-kit/crypto'
 import type { JwtClaims } from '@xid-kit/crypto'
@@ -16,6 +16,11 @@ import {
   verifyPqJwt,
   type TableSet,
 } from './helpers'
+
+// Descriptor ids stand in for compiled Lingui messages; the node pool has no macro transform.
+vi.mock('@xid-kit/i18n', () => ({
+  errorMessages: new Proxy({}, { get: (_target, code) => ({ id: String(code) }) }),
+}))
 
 const USER_ID = 'u_1'
 
@@ -260,7 +265,10 @@ describe('/userinfo', () => {
       env,
     )
     expect(res.status).toBe(503)
-    expect(await res.json()).toMatchObject({ error: 'temporarily_unavailable' })
+    expect(await res.json()).toEqual({
+      error: 'temporarily_unavailable',
+      error_description: 'temporarily_unavailable',
+    })
   })
 
   it('phone scope -> phone_number/phone_number_verified', async () => {

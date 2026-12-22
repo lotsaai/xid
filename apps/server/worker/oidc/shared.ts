@@ -124,6 +124,13 @@ export async function signPqJwt(
   return { token, kid: signer.kid }
 }
 
+// Localized error_description for a missing ML-DSA-65 signer. Dynamic import: @xid-kit/i18n's Lingui
+// macros evaluate only under the production Vite transform (see lib/error-page.ts).
+export async function signerUnavailableDescription(c: Context<XidHonoEnv>): Promise<string> {
+  const { errorMessages } = await import('@xid-kit/i18n')
+  return c.get('i18n')._(errorMessages.temporarily_unavailable)
+}
+
 // RFC7662/7009/8628:client 认证失败的 401 必须带 WWW-Authenticate(RFC6749 5.2),
 // realm/error 参数让 client 可区分"凭证缺失"与"凭证错误"。
 export const BASIC_AUTH_CHALLENGE = 'Basic realm="xid", error="invalid_client"'

@@ -19,6 +19,7 @@ import { Hono } from 'hono'
 import type { Context } from 'hono'
 import type { SessionData, XidHonoEnv } from '../../lib/types'
 import { isAppError } from '../../lib/errors'
+import { i18nMiddleware } from '../../middleware/i18n'
 import { CibaStore } from '../../durable-objects/ciba-store'
 import { MockDurableObjectState } from '../../durable-objects/__tests__/mock-do-state'
 
@@ -437,6 +438,7 @@ export function makeApp(
   session: SessionData | null = null,
 ): Hono<XidHonoEnv> {
   const app = new Hono<XidHonoEnv>()
+  app.use('*', i18nMiddleware)
   app.use('*', async (c: Context<XidHonoEnv>, next) => {
     c.set('tenant', ctx)
     c.set('session', session)

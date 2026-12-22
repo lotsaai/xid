@@ -28,6 +28,11 @@ import {
   type TableSet,
 } from './helpers'
 
+// Descriptor ids stand in for compiled Lingui messages; the node pool has no macro transform.
+vi.mock('@xid-kit/i18n', () => ({
+  errorMessages: new Proxy({}, { get: (_target, code) => ({ id: String(code) }) }),
+}))
+
 const CLIENT_ID = 'cli_app'
 const CLIENT_SECRET = 'sk_secret_value'
 const USER_ID = 'u_1'

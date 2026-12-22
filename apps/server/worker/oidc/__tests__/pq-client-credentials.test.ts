@@ -16,6 +16,11 @@ import { jwksCacheKey, registerJwksRoutes } from '../jwks'
 import { registerTokenRoutes } from '../token'
 import { buildTestTenant, makeApp, makeEnv, makeFakeD1, makeFakeKv, type TableSet } from './helpers'
 
+// Descriptor ids stand in for compiled Lingui messages; the node pool has no macro transform.
+vi.mock('@xid-kit/i18n', () => ({
+  errorMessages: new Proxy({}, { get: (_target, code) => ({ id: String(code) }) }),
+}))
+
 const CLIENT_ID = 'cli_pq'
 const CLIENT_SECRET = 'pq_secret'
 const PQ_AUDIENCE = 'https://pq-api.example/v1'
@@ -213,7 +218,10 @@ describe('/token client_credentials ML-DSA-65', () => {
     const res = await requestToken(ctx, env, PQ_AUDIENCE)
 
     expect(res.status).toBe(503)
-    expect(await errorOf(res)).toBe('temporarily_unavailable')
+    expect(await res.json()).toEqual({
+      error: 'temporarily_unavailable',
+      error_description: 'temporarily_unavailable',
+    })
   })
 
   it('fails closed with temporarily_unavailable when the runtime lacks ML-DSA-65', async () => {

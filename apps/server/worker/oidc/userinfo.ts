@@ -17,6 +17,7 @@ import {
   findClient,
   handlePublicClientOptions,
   loadPqSigner,
+  signerUnavailableDescription,
 } from './shared'
 
 // public SPA 直调 userinfo 的跨域白名单(token.ts 同套 helper);allow-headers 含 authorization。
@@ -248,7 +249,7 @@ async function respondClaims(
       return c.json(
         {
           error: 'temporarily_unavailable',
-          error_description: 'ML-DSA-65 signing key is unavailable',
+          error_description: await signerUnavailableDescription(c),
         },
         503,
         { 'cache-control': 'no-store' },
