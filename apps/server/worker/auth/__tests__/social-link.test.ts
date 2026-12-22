@@ -30,7 +30,6 @@ const TENANT = {
   tenantId: 't_1',
   issuer: 'https://northwind.xid.dev',
   rpId: 'northwind.xid.dev',
-  signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
   policy: {
     socialProviders: {
       github: {

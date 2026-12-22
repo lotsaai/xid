@@ -250,7 +250,6 @@ describe('/jwks ML-DSA-65 publication', () => {
     const res = await makeApp(ctx, registerJwksRoutes).request('https://acme.xid.dev/jwks', {}, env)
     const jwks = (await res.json()) as { keys: Record<string, unknown>[] }
 
-    expect(ctx.signingKeys.keys.map((k) => k.kid)).toEqual(['kid-test'])
     expect(jwks.keys.map((k) => k['kid'])).toEqual([pq[0]?.kid])
     expect(jwks.keys[0]).toEqual({
       kty: 'AKP',

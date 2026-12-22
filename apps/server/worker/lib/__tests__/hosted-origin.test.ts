@@ -11,7 +11,6 @@ describe('hostedAuthOriginForTenant', () => {
       issuer: 'https://xid.dev',
       hostedAuthOrigin: 'https://auth.tenant_1.xid.dev',
       rpId: 'tenant_1.xid.dev',
-      signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
       policy: {},
     } as TenantVar
     expect(hostedAuthOriginForTenant(tenant, 'https://request.example')).toBe(
@@ -24,7 +23,6 @@ describe('hostedAuthOriginForTenant', () => {
       tenantId: 'tenant_1',
       issuer: 'https://tenant_1.xid.dev',
       rpId: 'tenant_1.xid.dev',
-      signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
       policy: {},
     } as TenantVar
     expect(hostedAuthOriginForTenant(tenant, 'https://custom.host')).toBe('https://custom.host')
@@ -40,7 +38,6 @@ describe('hostedAuthOrigin', () => {
         tenantId: 'tenant_1',
         issuer: 'https://tenant_1.xid.dev',
         rpId: 'tenant_1.xid.dev',
-        signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
         policy: {},
       } as TenantVar)
       return c.json({ origin: hostedAuthOrigin(c) })

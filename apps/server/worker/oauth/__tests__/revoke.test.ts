@@ -11,6 +11,8 @@ import { makeFakeD1, makeAppRow, makeRefreshRow, makeTenant, makeEnv } from './m
 import { testErrorHandler } from './mock-helpers'
 import { buildTestTenant, signClassicalTestJwt, signPqTestJwt } from '../../oidc/__tests__/helpers'
 
+const signClassical: typeof signPqTestJwt = (_ctx, _kekB64, claims) => signClassicalTestJwt(claims)
+
 async function mintAccessToken(
   ctx: TenantContext,
   kekB64: string,
@@ -156,8 +158,8 @@ describe('/revoke: refresh token', () => {
   it.each([
     ['ignores an explicit foreign tenant_id', 't_2', signPqTestJwt],
     ['ignores a token without tenant_id', undefined, signPqTestJwt],
-    ['ignores a genuine ES256 token from the stored classical key', 't_1', signClassicalTestJwt],
-    ['ignores a genuine ES256 token without tenant_id', undefined, signClassicalTestJwt],
+    ['ignores a genuine ES256 token from a classical key', 't_1', signClassical],
+    ['ignores a genuine ES256 token without tenant_id', undefined, signClassical],
   ] as const)('%s', async (_label, tenantId, sign) => {
     const { ctx, kekB64 } = await buildTestTenant()
     const token = await mintAccessToken(

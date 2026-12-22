@@ -21,7 +21,6 @@ const COOKIE_TENANT: TenantContext = {
   issuer: 'https://xid.dev',
   rpId: 'cookie.xid.dev',
   resolution: { kind: 'tenant', primaryDomain: 'xid.dev' },
-  signingKeys: { activeKid: 'cookie_key', defaultAlg: 'ES256', keys: [] },
   policy: {},
 }
 
@@ -30,7 +29,6 @@ const PATH_TENANT: TenantContext = {
   issuer: 'https://xid.dev',
   rpId: 'path.xid.dev',
   resolution: { kind: 'tenant', primaryDomain: 'xid.dev' },
-  signingKeys: { activeKid: 'path_key', defaultAlg: 'ES256', keys: [] },
   policy: {},
 }
 

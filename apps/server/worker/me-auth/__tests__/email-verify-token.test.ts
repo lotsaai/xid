@@ -9,7 +9,12 @@ import {
   issueEmailVerification,
   verifyEmailVerifyJwt,
 } from '../email-verify-token'
-import { buildTestTenant, signClassicalTestJwt, signPqTestJwt } from '../../oidc/__tests__/helpers'
+import {
+  buildTestTenant,
+  CLASSICAL_TEST_KID,
+  signClassicalTestJwt,
+  signPqTestJwt,
+} from '../../oidc/__tests__/helpers'
 
 vi.mock('@xid-kit/crypto', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@xid-kit/crypto')>()
@@ -210,8 +215,8 @@ describe('verifyEmailVerifyJwt classical and cross-type rejection', () => {
 
   it('rejects a genuine ES256 token naming the classical or the PQ kid', async () => {
     const pqKid = TENANT.pqSigningKeys?.[0]?.kid
-    for (const kid of [TENANT.signingKeys.activeKid, pqKid]) {
-      const token = await signClassicalTestJwt(TENANT, KEK, signedClaims(claims), {
+    for (const kid of [CLASSICAL_TEST_KID, pqKid]) {
+      const token = await signClassicalTestJwt(signedClaims(claims), {
         kid,
         typ: 'xid-link+jwt',
       })

@@ -46,7 +46,6 @@ const TENANT: TenantContext = {
   tenantId: 'tenant_1',
   issuer: 'https://tenant.example.test',
   rpId: 'tenant.example.test',
-  signingKeys: { activeKid: 'kid_1', defaultAlg: 'ES256', keys: [] },
   policy: {},
 }
 

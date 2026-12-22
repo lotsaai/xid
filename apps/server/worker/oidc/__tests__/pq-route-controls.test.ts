@@ -168,7 +168,7 @@ function revokedJtis(): unknown[] {
 // Same header and claims as the control, signed ES256 by the stored classical key.
 function classicalCopy(token: string, kid?: string): Promise<string> {
   const header = headerOf(token)
-  return signClassicalTestJwt(ACTIVE, kekB64, claimsOf(token), {
+  return signClassicalTestJwt(claimsOf(token), {
     typ: String(header['typ']),
     ...(kid ? { kid } : {}),
   })

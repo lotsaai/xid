@@ -50,8 +50,8 @@ describe('signSet', () => {
     expect(await verifies(token, pair.publicKey)).toBe(true)
   })
 
-  it('ignores the classical TenantContext key and refuses a classical signer', async () => {
-    const { ctx, signingKey } = await buildTestTenant()
+  it('signs with the given ML-DSA-65 key and refuses a classical signer', async () => {
+    const { ctx } = await buildTestTenant()
     const pair = await mlDsaPair()
     const token = await signSet({
       ctx,
@@ -60,7 +60,7 @@ describe('signSet', () => {
       subject: { subject: { format: 'opaque', id: 'sess_1' } },
       audience: 'https://rp.example/ssf',
     })
-    expect(decodePart(token, 0)['kid']).not.toBe(ctx.signingKeys.activeKid)
+    expect(decodePart(token, 0)['kid']).toBe('pq_set')
 
     const es256 = await generateTenantSigningKey({
       kid: 'es',
@@ -69,16 +69,14 @@ describe('signSet', () => {
       alg: 'ES256',
       status: 'active',
     })
-    for (const privateKey of [signingKey, es256.signingKey]) {
-      await expect(
-        signSet({
-          ctx,
-          signer: { kid: 'es', privateKey },
-          eventType: CAEP_SESSION_REVOKED,
-          subject: {},
-          audience: 'https://rp.example/ssf',
-        }),
-      ).rejects.toThrow()
-    }
+    await expect(
+      signSet({
+        ctx,
+        signer: { kid: 'es', privateKey: es256.signingKey },
+        eventType: CAEP_SESSION_REVOKED,
+        subject: {},
+        audience: 'https://rp.example/ssf',
+      }),
+    ).rejects.toThrow()
   })
 })

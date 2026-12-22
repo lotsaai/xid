@@ -39,7 +39,6 @@ describe('recordHostedAuthPolicyDenied', () => {
       tenantId: 'tenant_audit',
       issuer: 'https://test.xid.dev',
       rpId: 'test.xid.dev',
-      signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
       policy: {},
     }
     const app = new Hono<XidHonoEnv>()
@@ -89,7 +88,6 @@ describe('auditPolicyDeniedError', () => {
       tenantId: 'tenant_audit',
       issuer: 'https://test.xid.dev',
       rpId: 'test.xid.dev',
-      signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
       policy: {},
     }
     app.get('/auth/passkey', async (c) => {

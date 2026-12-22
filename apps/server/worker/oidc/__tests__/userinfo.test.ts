@@ -3,7 +3,7 @@
 
 import { describe, it, expect, vi } from 'vitest'
 import { buildAccessTokenClaims } from '@xid-kit/protocol'
-import { loadSigningKey, signJwt, signMlDsaJwt } from '@xid-kit/crypto'
+import { signMlDsaJwt } from '@xid-kit/crypto'
 import type { JwtClaims } from '@xid-kit/crypto'
 import type { TenantContext } from '@xid-kit/types'
 import { loadPqSigner } from '../shared'
@@ -12,6 +12,7 @@ import {
   buildTestTenant,
   makeApp,
   makeEnv,
+  signClassicalTestJwt,
   makeFakeD1,
   verifyPqJwt,
   type TableSet,
@@ -23,13 +24,6 @@ vi.mock('@xid-kit/i18n', () => ({
 }))
 
 const USER_ID = 'u_1'
-
-function decodeKek(b64: string): Uint8Array {
-  const bin = atob(b64)
-  const out = new Uint8Array(bin.length)
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
-  return out
-}
 
 function userClaims(ctx: TenantContext, scope: string, audience = 'cli_app') {
   return buildAccessTokenClaims({
@@ -86,17 +80,11 @@ async function mintLegacyAccessToken(ctx: TenantContext, kekB64: string): Promis
   return signPq(ctx, kekB64, claims as JwtClaims)
 }
 
-// Attacker input: valid claims signed with the tenant's classical ES256 key, naming the PQ kid.
-async function mintClassicalAccessToken(ctx: TenantContext, kekB64: string): Promise<string> {
-  const material = ctx.signingKeys.keys[0]!
-  const key = await loadSigningKey(material.encryptedPrivateKey, decodeKek(kekB64))
-  return signJwt(
-    {
-      header: { alg: 'ES256', kid: ctx.pqSigningKeys![0]!.kid, typ: 'at+jwt' },
-      payload: userClaims(ctx, 'openid profile email'),
-    },
-    key,
-  )
+// Attacker input: valid claims signed with a classical ES256 key, naming the PQ kid.
+function mintClassicalAccessToken(ctx: TenantContext): Promise<string> {
+  return signClassicalTestJwt(userClaims(ctx, 'openid profile email'), {
+    kid: ctx.pqSigningKeys![0]!.kid,
+  })
 }
 
 function userRow(): Record<string, unknown> {
@@ -589,7 +577,7 @@ describe('/userinfo rejects', () => {
 
   it('经典 ES256 token(有效 claims,冒用 PQ kid)-> 401 invalid_token', async () => {
     const { ctx, kekB64 } = await buildTestTenant()
-    const token = await mintClassicalAccessToken(ctx, kekB64)
+    const token = await mintClassicalAccessToken(ctx)
     const env = makeEnv({ DB: makeFakeD1(tables()), KEK: kekB64 })
     const app = makeApp(ctx, registerUserinfoRoutes)
     const res = await app.request(

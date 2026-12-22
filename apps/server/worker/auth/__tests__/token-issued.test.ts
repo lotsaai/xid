@@ -15,11 +15,6 @@ function tenant(): TenantVar {
     tenantId: 'org_admin',
     issuer: 'https://xid.dev',
     rpId: 'xid.dev',
-    signingKeys: {
-      activeKid: 'kid_instance',
-      defaultAlg: 'ES256',
-      keys: [],
-    },
     policy: { hostedAuth: {} },
   } as unknown as TenantVar
 }

@@ -9,11 +9,6 @@ function makeTenantContext(tenantId: string): TenantContext {
     tenantId,
     issuer: 'https://xid.dev',
     rpId: `${tenantId}.xid.dev`,
-    signingKeys: {
-      activeKid: 'kid-test',
-      defaultAlg: 'ES256',
-      keys: [],
-    },
     policy: {},
   }
 }

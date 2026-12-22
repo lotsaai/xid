@@ -19,7 +19,12 @@ import {
 import { convertGuestUserById, loadGuestConversionContext } from '../../me-auth/guest-conversion'
 import { issueSession } from '../../lib/session'
 import { AppError } from '../../lib/errors'
-import { buildTestTenant, signClassicalTestJwt, signPqTestJwt } from '../../oidc/__tests__/helpers'
+import {
+  buildTestTenant,
+  CLASSICAL_TEST_KID,
+  signClassicalTestJwt,
+  signPqTestJwt,
+} from '../../oidc/__tests__/helpers'
 
 const LOGIN_FLOW_CONTEXT = JSON.stringify({
   version: 1,
@@ -430,7 +435,6 @@ describe('handleMagicLinkVerify', () => {
     const { ctx, kekB64 } = await buildTestTenant()
     const tenant = {
       ...makeTenant('tenant-1', 'https://tenant-1.xid.dev'),
-      signingKeys: ctx.signingKeys,
       pqSigningKeys: ctx.pqSigningKeys,
     } as unknown as TenantVar
     vi.mocked(resolveTokenTenant).mockResolvedValue(tenant)
@@ -459,8 +463,8 @@ describe('handleMagicLinkVerify', () => {
         execCtx,
       )
 
-    for (const kid of [ctx.signingKeys.activeKid, ctx.pqSigningKeys?.[0]?.kid]) {
-      const classical = await signClassicalTestJwt(tenant, kekB64, claims, {
+    for (const kid of [CLASSICAL_TEST_KID, ctx.pqSigningKeys?.[0]?.kid]) {
+      const classical = await signClassicalTestJwt(claims, {
         kid,
         typ: 'xid-link+jwt',
       })

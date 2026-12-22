@@ -19,7 +19,6 @@ const ADMIN_TENANT: TenantContext = {
   tenantId: 'org_admin',
   issuer: 'https://xid.dev',
   rpId: 'xid.dev',
-  signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
   policy: {},
 }
 

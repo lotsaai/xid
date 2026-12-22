@@ -51,7 +51,6 @@ function tenant(mfaEnforcement: 'required' | 'optional' = 'required'): TenantVar
     tenantId: 'tenant-1',
     issuer: 'https://tenant-1.xid.dev',
     rpId: 'tenant-1.xid.dev',
-    signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
     policy: { mfaEnforcement },
   } as TenantVar
 }

@@ -603,7 +603,7 @@ describe('grantTokenExchange subject and actor verification', () => {
   const pq = (t: TestTenant, claims: JwtClaims, typ?: string) =>
     signPqTestJwt(t.ctx, t.kekB64, claims, typ)
   const es = (t: TestTenant, claims: JwtClaims, header?: { typ?: string; kid?: string }) =>
-    signClassicalTestJwt(t.ctx, t.kekB64, claims, header)
+    signClassicalTestJwt(claims, header)
   const thumbprint = 'ab'.repeat(32)
 
   it.each<[string, Case]>([

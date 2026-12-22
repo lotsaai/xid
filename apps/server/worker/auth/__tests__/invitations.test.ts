@@ -222,7 +222,6 @@ describe('tenant isolation', () => {
       instanceId: 'instance-1',
       issuer: 'https://xid.dev',
       rpId: 'tenant-invite.xid.dev',
-      signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
       policy: {},
     }
     resolveTenantContextByIdInInstance.mockResolvedValue({
@@ -272,7 +271,6 @@ describe('tenant isolation', () => {
       instanceId: 'instance-1',
       issuer: 'https://xid.dev',
       rpId: 'tenant-a.xid.dev',
-      signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
       policy: {},
     }
     invitationsFindOne.mockResolvedValue({
@@ -307,7 +305,6 @@ describe('tenant isolation', () => {
       instanceId: 'instance-1',
       issuer: 'https://xid.dev',
       rpId: 'xid.dev',
-      signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
       policy: {},
       resolution: {
         kind: 'instance_entry' as const,

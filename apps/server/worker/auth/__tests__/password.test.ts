@@ -16,7 +16,12 @@ import {
 import type { TenantContext } from '@xid-kit/types'
 import { makeFakeD1, TENANT } from '../../me/__tests__/harness'
 import { loadPqSigner } from '../../oidc/shared'
-import { buildTestTenant, signClassicalTestJwt, signPqTestJwt } from '../../oidc/__tests__/helpers'
+import {
+  buildTestTenant,
+  CLASSICAL_TEST_KID,
+  signClassicalTestJwt,
+  signPqTestJwt,
+} from '../../oidc/__tests__/helpers'
 
 // pepper: 32 字节随机,base64url 编码(版本 1 格式)
 const PEPPER_BYTES = new Uint8Array(32).fill(0xab) // 固定测试 pepper
@@ -280,9 +285,9 @@ describe('createResetToken + verifyResetToken', () => {
   })
 
   it('rejects a genuine ES256 token naming the classical or the PQ kid', async () => {
-    const { ctx, kekB64, signer } = await makeResetSigner()
-    for (const kid of [ctx.signingKeys.activeKid, signer.kid]) {
-      const classical = await signClassicalTestJwt(ctx, kekB64, resetClaims(ctx), {
+    const { ctx, signer } = await makeResetSigner()
+    for (const kid of [CLASSICAL_TEST_KID, signer.kid]) {
+      const classical = await signClassicalTestJwt(resetClaims(ctx), {
         kid,
         typ: 'xid-link+jwt',
       })

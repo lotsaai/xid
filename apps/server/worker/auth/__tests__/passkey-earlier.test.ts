@@ -20,7 +20,6 @@ const ACME: TenantVar = {
   instanceId: 'inst_1',
   issuer: 'https://xid.dev',
   rpId: ACME_HOST,
-  signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
   policy: {},
 } as unknown as TenantVar
 

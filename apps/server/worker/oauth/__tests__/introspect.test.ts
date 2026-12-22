@@ -277,7 +277,7 @@ describe('/introspect: access token', () => {
   })
 
   it.each([
-    ['the stored classical kid', undefined],
+    ['a classical kid', undefined],
     ['the active PQ kid', 'pq_test'],
   ])(
     'reads a genuine ES256 token naming %s inactive, with or without tenant_id',
@@ -287,7 +287,7 @@ describe('/introspect: access token', () => {
       const env = makeEnv({ DB: makeFakeD1(tables), KEK: kekB64 })
       const { tenant_id: _omitted, ...legacy } = accessClaims(ctx)
       for (const claims of [accessClaims(ctx), legacy]) {
-        const token = await signClassicalTestJwt(ctx, kekB64, claims, kid ? { kid } : {})
+        const token = await signClassicalTestJwt(claims, kid ? { kid } : {})
         const res = await postIntrospect(makeApp(ctx), env, { token })
         expect(res.status).toBe(200)
         expect(await res.json()).toEqual({ active: false })

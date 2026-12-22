@@ -927,7 +927,6 @@ describe('post-bootstrap tenant resolution', () => {
     expect(resolved.value.issuer).toBe('https://xid.test')
     expect(resolved.value.rpId).toBe('default.xid.test')
     const instanceKid = store['instance_signing_keys']?.[0]?.['kid']
-    expect(resolved.value.signingKeys.keys).toHaveLength(0)
     expect(resolved.value.pqSigningKeys?.map((k) => [k.kid, k.status])).toEqual([
       [instanceKid, 'active'],
     ])

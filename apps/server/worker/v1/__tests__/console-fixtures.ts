@@ -18,7 +18,6 @@ export const TENANT_A: TenantContext = {
   tenantId: 't_a',
   issuer: 'https://acme.xid.dev',
   rpId: 'acme.xid.dev',
-  signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
   policy: {},
 }
 

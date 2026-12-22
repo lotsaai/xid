@@ -14,7 +14,6 @@ function makeTenant(profileFields: HostedAuthPolicy['profileFields']): TenantCon
     tenantId: 'tenant_test',
     issuer: 'https://test.xid.dev',
     rpId: 'test.xid.dev',
-    signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
     policy: {
       hostedAuth: {
         ...DEFAULT_HOSTED_AUTH_POLICY,

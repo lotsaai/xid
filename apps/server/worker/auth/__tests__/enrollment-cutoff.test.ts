@@ -18,7 +18,6 @@ const TENANT: TenantContext = {
   tenantId: 'org_a',
   issuer: 'https://acme.xid.dev',
   rpId: 'acme.xid.dev',
-  signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
   policy: {},
 }
 const KEK_RAW = Buffer.from(new Uint8Array(32).fill(0xcc)).toString('base64url')

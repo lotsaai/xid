@@ -14,7 +14,6 @@ const TENANT: TenantContext = {
   tenantId: 't_1',
   issuer: 'https://acme.example.test',
   rpId: 'acme.example.test',
-  signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
   policy: {},
 }
 

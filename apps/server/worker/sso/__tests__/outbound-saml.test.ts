@@ -217,7 +217,6 @@ function makeApp(session?: SessionData) {
       tenantId: 'tenant_1',
       issuer: 'https://acme.xid.dev',
       rpId: 'acme.xid.dev',
-      signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
       policy: {},
     })
     if (session) c.set('session', session)
@@ -275,7 +274,6 @@ function makeContext(session: SessionData) {
           tenantId: 'tenant_1',
           issuer: 'https://acme.xid.dev',
           rpId: 'acme.xid.dev',
-          signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
           policy: {},
         }
       }
@@ -293,7 +291,6 @@ describe('outbound SAML SLO', () => {
       tenantId: 'tenant_1',
       issuer: 'https://acme.xid.dev',
       rpId: 'acme.xid.dev',
-      signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
       policy: {},
     })
     spFindOne.mockResolvedValue(SP)

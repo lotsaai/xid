@@ -32,7 +32,6 @@ function tenantContext(tenantId: string, resolution?: TenantContext['resolution'
     instanceId: 'inst_1',
     issuer: 'https://xid.dev',
     rpId: `${tenantId}.xid.dev`,
-    signingKeys: { activeKid: 'k1', defaultAlg: 'ES256', keys: [] },
     policy: {},
     ...(resolution ? { resolution } : {}),
   }

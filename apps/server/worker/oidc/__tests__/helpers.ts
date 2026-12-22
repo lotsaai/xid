@@ -5,9 +5,7 @@ import {
   base64UrlDecode,
   base64UrlDecodeToString,
   generateMlDsaSigningKey,
-  generateTenantSigningKey,
   loadMlDsaSigningKey,
-  loadSigningKey,
   mlDsaPublicJwk,
   signJwt,
   signMlDsaJwt,
@@ -32,24 +30,15 @@ function toBase64(bytes: Uint8Array): string {
   return btoa(s)
 }
 
-// TenantContext with a real active ML-DSA-65 key and a known KEK (loadPqSigner can sign). The ES256
-// key exists only so tests can produce genuine classical signatures that every verifier must reject.
+// TenantContext with a real active ML-DSA-65 key and a known KEK (loadPqSigner can sign).
 export async function buildTestTenant(): Promise<TestTenant> {
   const kekRaw = crypto.getRandomValues(new Uint8Array(32))
-  const { material } = await generateTenantSigningKey({
-    kid: 'kid-test',
-    kekRaw,
-    kekVersion: 1,
-    alg: 'ES256',
-    status: 'active',
-  })
   const pq = await generateMlDsaSigningKey({ kid: 'pq_test', kekRaw, kekVersion: 1 })
   if (!pq.ok) throw new Error('runtime lacks native ML-DSA-65')
   const ctx: TenantContext = {
     tenantId: 't_1',
     issuer: 'https://acme.xid.dev',
     rpId: 'acme.xid.dev',
-    signingKeys: { activeKid: 'kid-test', defaultAlg: 'ES256', keys: [material] },
     pqSigningKeys: [{ ...pq.value, status: 'active' }],
     policy: {},
   }
@@ -74,23 +63,27 @@ export async function signPqTestJwt(
   return signMlDsaJwt({ kid: material.kid, typ, payload }, loaded.value)
 }
 
-// Genuine ES256 signature by the classical key still stored in the TenantContext; every XID
-// verifier must reject it. kid defaults to the classical kid; pass a PQ kid to test kid confusion.
+// Kid of a test-only ES256 key that no TenantContext holds, standing in for a classical key left in
+// instance_signing_keys.
+export const CLASSICAL_TEST_KID = 'kid-test'
+
+let classicalTestKey: Promise<CryptoKey> | undefined
+
+// Genuine ES256 signature by that key; every XID verifier must reject it. kid defaults to
+// CLASSICAL_TEST_KID; pass a PQ kid to test kid confusion.
 export async function signClassicalTestJwt(
-  ctx: TenantContext,
-  kekB64: string,
   payload: JwtClaims,
   header: { typ?: string; kid?: string } = {},
 ): Promise<string> {
-  const material = ctx.signingKeys.keys[0]
-  if (!material) throw new Error('tenant has no classical key')
-  const key = await loadSigningKey(material.encryptedPrivateKey, kekBytes(kekB64))
+  classicalTestKey ??= crypto.subtle
+    .generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign'])
+    .then((pair) => pair.privateKey)
   return signJwt(
     {
-      header: { alg: material.alg, kid: header.kid ?? material.kid, typ: header.typ ?? 'at+jwt' },
+      header: { alg: 'ES256', kid: header.kid ?? CLASSICAL_TEST_KID, typ: header.typ ?? 'at+jwt' },
       payload,
     },
-    key,
+    await classicalTestKey,
   )
 }
 

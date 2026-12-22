@@ -124,6 +124,5 @@ describe('signAuthorizationResponseJwt', () => {
       iat: now,
       exp: now + 60,
     })
-    expect(verified?.header['kid']).not.toBe(ctx.signingKeys.activeKid)
   })
 })

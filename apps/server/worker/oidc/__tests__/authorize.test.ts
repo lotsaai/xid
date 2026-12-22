@@ -1367,6 +1367,6 @@ describe('/authorize errors', () => {
     const token = new URL(res.headers.get('location') ?? '').searchParams.get('response') ?? ''
     const header = JSON.parse(atob(token.split('.')[0]!.replace(/-/g, '+').replace(/_/g, '/')))
     expect(header['alg']).toBe('ML-DSA-65')
-    expect(header['kid']).not.toBe(ctx.signingKeys.activeKid)
+    expect(header['kid']).toBe('pq_test')
   })
 })

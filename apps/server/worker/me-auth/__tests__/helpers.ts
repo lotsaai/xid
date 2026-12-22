@@ -24,18 +24,6 @@ export function makeTenant(tenantId = 'tenant-1', hostedAuthOrigin?: string) {
     issuer: `https://${tenantId}.xid.dev`,
     rpId: `${tenantId}.xid.dev`,
     hostedAuthOrigin,
-    signingKeys: {
-      activeKid: 'k1',
-      defaultAlg: 'ES256',
-      keys: [
-        {
-          kid: 'k1',
-          alg: 'ES256',
-          encryptedPrivateKey: new Uint8Array(0),
-          publicKeyJwk: {},
-        },
-      ],
-    },
     policy: {
       hostedAuth: {
         identifierMode: 'email',

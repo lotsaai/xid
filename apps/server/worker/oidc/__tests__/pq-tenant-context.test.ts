@@ -80,17 +80,6 @@ describe('TenantContext pqSigningKeys', () => {
       ['pq_active', 'active'],
       ['pq_next', 'next'],
     ])
-    expect(ctx.signingKeys).toEqual({ activeKid: '', defaultAlg: 'ES256', keys: [] })
-  })
-
-  it('never lets a PQ row become the classical activeKid fallback', async () => {
-    const db = new SqliteD1()
-    seed(db)
-    seedPq(db, 'pq_active', 'active')
-
-    const ctx = await resolve(db)
-
-    expect(ctx.signingKeys).toEqual({ activeKid: '', defaultAlg: 'ES256', keys: [] })
-    expect(ctx.pqSigningKeys?.map((k) => k.kid)).toEqual(['pq_active'])
+    expect(ctx).not.toHaveProperty('signingKeys')
   })
 })

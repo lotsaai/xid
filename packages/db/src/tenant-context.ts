@@ -262,8 +262,6 @@ async function buildContext(
       ? {}
       : { hostedAuthOrigin: options.hostedAuthOrigin }),
     defaultLocale: instance.defaultLocale,
-    // shortcut: always-empty classical set kept on the type until fixtures stop setting it.
-    signingKeys: { activeKid: '', defaultAlg: 'ES256', keys: [] },
     ...(pqSigningKeys.length > 0 ? { pqSigningKeys } : {}),
     policy: buildPolicy(instance, org, policy),
   }

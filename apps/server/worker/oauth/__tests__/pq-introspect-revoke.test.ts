@@ -18,7 +18,13 @@ import type { PqSigningKeyMaterial, SigningKeyStatus, TenantContext } from '@xid
 import { cleanupExpiredAccessTokenRevocations } from '../../crons/hourly'
 import { seedOrganization, SqliteD1 } from '../../me/__tests__/sqlite-d1'
 import { registerTokenRoutes } from '../../oidc/token'
-import { buildTestTenant, makeApp, makeEnv, makeFakeKv } from '../../oidc/__tests__/helpers'
+import {
+  buildTestTenant,
+  CLASSICAL_TEST_KID,
+  makeApp,
+  makeEnv,
+  makeFakeKv,
+} from '../../oidc/__tests__/helpers'
 import { registerIntrospect } from '../introspect'
 import { registerRevoke } from '../revoke'
 
@@ -26,7 +32,7 @@ const PQ_AUDIENCE = 'https://pq-api.example/v1'
 const SECRET = 'synthetic-secret'
 const NOW = Date.now()
 
-const { ctx: classical, kekB64 } = await buildTestTenant()
+const { ctx: base, kekB64 } = await buildTestTenant()
 const kekRaw = Uint8Array.from(atob(kekB64), (ch) => ch.charCodeAt(0))
 
 async function pqKey(kid: string): Promise<PqSigningKeyMaterial> {
@@ -43,7 +49,7 @@ function tenant(
   options: { tenantId?: string; optIn?: boolean } = {},
 ): TenantContext {
   return {
-    ...classical,
+    ...base,
     tenantId: options.tenantId ?? 't_1',
     pqSigningKeys: keys.map(([key, status]) => ({ ...key, status })),
     policy:
@@ -376,7 +382,7 @@ describe('ML-DSA-65 access token introspection and revocation', () => {
       ['kid of one key, signed by another', await sign(PQ_B, claims, { kid: 'pq_a' })],
       ['typ JWT', await sign(PQ_A, claims, { typ: 'JWT' })],
       ['extra header member', await sign(PQ_A, claims, { extra: { jku: 'https://x.example' } })],
-      ['classical kid', await sign(PQ_A, claims, { kid: classical.signingKeys.activeKid })],
+      ['classical kid', await sign(PQ_A, claims, { kid: CLASSICAL_TEST_KID })],
       ['ES256 header on a PQ kid', await sign(PQ_A, claims, { extra: { alg: 'ES256' } })],
       ['wrong issuer', await sign(PQ_A, { ...claims, iss: 'https://evil.example' })],
       ['missing tenant_id', await sign(PQ_A, noTenant)],

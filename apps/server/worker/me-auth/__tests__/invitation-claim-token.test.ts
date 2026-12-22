@@ -8,6 +8,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import type { TenantVar } from '../../lib/types'
 import {
   buildTestTenant,
+  CLASSICAL_TEST_KID,
   signClassicalTestJwt,
   signPqTestJwt,
   verifyPqJwt,
@@ -74,8 +75,8 @@ describe('invitation Email claim token', () => {
   })
 
   it('rejects a genuine ES256 claim naming the classical or the PQ kid', async () => {
-    for (const kid of [tenant.signingKeys.activeKid, tenant.pqSigningKeys?.[0]?.kid]) {
-      const token = await signClassicalTestJwt(tenant, kekB64, claims(), {
+    for (const kid of [CLASSICAL_TEST_KID, tenant.pqSigningKeys?.[0]?.kid]) {
+      const token = await signClassicalTestJwt(claims(), {
         kid,
         typ: 'xid-link+jwt',
       })

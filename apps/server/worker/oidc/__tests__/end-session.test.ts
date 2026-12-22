@@ -16,6 +16,7 @@ import {
   makeEnv,
   makeFakeD1,
   makeFakeDoNs,
+  CLASSICAL_TEST_KID,
   signClassicalTestJwt,
   signPqTestJwt,
   verifyPqJwt,
@@ -590,9 +591,9 @@ describe('/end_session ML-DSA-65 only', () => {
   }
 
   it('treats a genuine ES256 hint naming the classical or the PQ kid as no hint', async () => {
-    const { ctx, kekB64, env, fetchMock } = await setup()
-    for (const kid of [ctx.signingKeys.activeKid, ctx.pqSigningKeys?.[0]?.kid]) {
-      const classical = await signClassicalTestJwt(ctx, kekB64, idClaims(ctx), { kid, typ: 'JWT' })
+    const { ctx, env, fetchMock } = await setup()
+    for (const kid of [CLASSICAL_TEST_KID, ctx.pqSigningKeys?.[0]?.kid]) {
+      const classical = await signClassicalTestJwt(idClaims(ctx), { kid, typ: 'JWT' })
       const res = await endSession(ctx, env, classical)
       expect(res.status).toBe(200)
       expect(await res.text()).toContain('name="confirm"')

@@ -169,14 +169,13 @@ describe('protected resource metadata endpoint', () => {
 })
 
 describe('jwks endpoint', () => {
-  it('never publishes classical keys (ES256 kid-test is withheld)', async () => {
+  it('publishes only ML-DSA-65 keys', async () => {
     const { ctx } = await buildTestTenant()
     const env = makeEnv({ CACHE: makeFakeKv() })
     const app = makeApp(ctx, registerJwksRoutes)
     const res = await app.request('https://acme.xid.dev/jwks', {}, env)
     expect(res.status).toBe(200)
     expect(res.headers.get('access-control-allow-origin')).toBe('*')
-    expect(ctx.signingKeys.keys.map((k) => k.kid)).toEqual(['kid-test'])
     const { keys } = (await res.json()) as { keys: Record<string, unknown>[] }
     expect(keys.map((k) => [k['kid'], k['kty'], k['alg']])).toEqual([
       ['pq_test', 'AKP', 'ML-DSA-65'],
