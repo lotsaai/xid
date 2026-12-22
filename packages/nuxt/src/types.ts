@@ -39,7 +39,11 @@ export type XidNuxtModuleOptions = {
   audience?: string
   protectedRoutes?: readonly string[]
   signInUrl?: string
-  // 应用侧 short-lived JWT cookie 名；无默认值。
+  /**
+   * @deprecated Non-browser callers that set `Cookie` themselves. No default; never a Core
+   * `__Host-xid.rt.*` name. An ML-DSA-65 signature alone exceeds 4,096 bytes, so browsers use
+   * Bearer, same-origin `sessionTokenExchange`, or a server-side session.
+   */
   jwtCookieName?: string
   sessionTokenEndpoint?: string
 }

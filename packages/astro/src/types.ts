@@ -32,7 +32,11 @@ export type XidMiddlewareOptions = {
   issuer: string
   audience: string
   authorizedParties?: readonly string[]
-  // 应用自有 short-lived JWT cookie,无默认值。
+  /**
+   * @deprecated Non-browser callers that set `Cookie` themselves. No default; never a Core
+   * `__Host-xid.rt.*` name. An ML-DSA-65 signature alone exceeds 4,096 bytes, so browsers use
+   * Bearer, same-origin `sessionTokenExchange`, or a server-side session.
+   */
   jwtCookieName?: string
   // 同源 Core opaque cookie 换 short-lived JWT;不在本地验 opaque refresh。
   sessionTokenExchange?: SessionTokenExchangeOptions
@@ -59,6 +63,11 @@ export type XidIntegrationOptions = {
   issuer?: string
   audience?: string
   authorizedParties?: readonly string[]
+  /**
+   * @deprecated Non-browser callers that set `Cookie` themselves. No default; never a Core
+   * `__Host-xid.rt.*` name. An ML-DSA-65 signature alone exceeds 4,096 bytes, so browsers use
+   * Bearer, same-origin `sessionTokenExchange`, or a server-side session.
+   */
   jwtCookieName?: string
   sessionTokenExchange?: XidIntegrationSessionTokenExchangeOptions
   protectedRoutes?: readonly string[]

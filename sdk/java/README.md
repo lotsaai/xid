@@ -16,7 +16,7 @@ Runtimes without these services fail closed for JWT verification; webhook and se
 功能:
 
 - Local XID access JWT verification with public RFC 9964 `AKP` `pub` keys. No classical fallback.
-- 默认从 `Authorization: Bearer` 提取并验证 access token;应用自有 JWT cookie 必须显式配置
+- 默认从 `Authorization: Bearer` 提取并验证 access token;应用自有 JWT cookie 必须显式配置 (non-browser callers only)
 - Core opaque browser session -> short-lived JWT 显式 exchange
 - webhook HMAC-SHA256 签名验证(svix 风格,5 分钟时间窗防重放)
 - JWKS 内存缓存(默认 1h TTL,与 XID 服务端 KV 缓存对齐)
@@ -66,7 +66,11 @@ XidClient xid = XidClient.create(
 ```
 
 默认不读取任何 cookie。只有显式设置
-`.sessionCookieName("__Host-myapp.xid-jwt")` 时才读取应用自己持有的 JWT cookie。
+`.sessionCookieName(name)` 时才读取应用自己持有的 JWT cookie。
+Browsers send the JWT as `Authorization: Bearer` or use the same-origin Core exchange. The cookie
+option is compatibility input for non-browser callers that set the `Cookie` header themselves: an
+ML-DSA-65 signature alone exceeds 4,096 bytes, so a browser cannot hold the JWT in a cookie.
+
 `__Host-xid.rt.*` 是 opaque Core browser session,SDK 不会扫描或本地验证它。
 
 ### 2. 验证 access token
@@ -166,7 +170,7 @@ try {
 | `.connectTimeout(Duration)`     | 5 秒              | HTTP 连接超时                               |
 | `.readTimeout(Duration)`        | 10 秒             | HTTP 读超时                                 |
 | `.clockSkewTolerance(Duration)` | 30 秒             | exp/nbf 时钟偏差容忍量                      |
-| `.sessionCookieName(String)`    | null              | 应用自有 JWT cookie;null 禁用 fallback      |
+| `.sessionCookieName(String)`    | null              | 应用自有 JWT cookie;null 禁用 fallback; non-browser compatibility only |
 
 ### XidClient
 
@@ -250,7 +254,7 @@ sdk/java/
 
 - Bounded refresh on a warm JWKS `kid` miss. No expired-key fallback on fetch failure.
 - Genuine ES256, ES384, RS256 and PS256 signatures are tested as rejections.
-- 显式应用自有 JWT cookie 名(`XidClientOptions.sessionCookieName`)
+- 显式应用自有 JWT cookie 名(`XidClientOptions.sessionCookieName`), non-browser callers only
 - exact same-origin Core session token exchange
 
 ---

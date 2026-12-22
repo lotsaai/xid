@@ -244,6 +244,10 @@ const setCookie = await sessionStorage.destroySession(session)
 
 1. `Authorization: Bearer <token>` header
 2. 应用自己持有的短期 JWT cookie(仅当显式配置 `jwtCookieName`)
+   - Deprecated, non-browser callers only: an ML-DSA-65 signature alone exceeds 4,096 bytes.
+     Browsers use the session from `createXidSessionStorage`: tokens live in the app-supplied
+     server-side `strategy`, the browser holds only a signed HttpOnly session-ID cookie, and nothing
+     is written to Web Storage (`localStorage` or `sessionStorage`).
 3. 同源 Core exchange(仅当配置 `sessionTokenExchange`)
 4. `sessionStorage`(若传入)中的 `xid:access_token`
 

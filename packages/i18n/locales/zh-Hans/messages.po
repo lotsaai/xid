@@ -1348,8 +1348,8 @@ msgid "<0>Claims</0> embeds <1>jwt.RegisteredClaims</1> and adds <2>ClientID</2>
 msgstr "<0>Claims</0> 嵌入 <1>jwt.RegisteredClaims</1> 并添加 <2>ClientID</2>、<3>Scope</3>、<4>AMR</4>、<5>ACR</5>、<6>OrgID</6>、<7>OrgSlug</7>。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "<0>createXidServerMiddleware</0> returns an H3 handler that verifies a Bearer or explicit application JWT and writes <1>event.context.xidAuth</1>. Configure same-origin Core sessions through <2>sessionTokenExchange</2>; H3 v1 relative URLs also require a trusted <3>requestOrigin</3>. Place the file in <4>server/middleware/</4> for global Nitro registration."
-msgstr "<0>createXidServerMiddleware</0> 返回一个 H3 handler，用于验证 Bearer 或显式应用 JWT，并写入 <1>event.context.xidAuth</1>。通过 <2>sessionTokenExchange</2> 配置同源 Core session；H3 v1 相对 URL 还需要可信的 <3>requestOrigin</3>。将文件放入 <4>server/middleware/</4>，使 Nitro 将其注册为全局 middleware。"
+msgid "<0>createXidServerMiddleware</0> returns an H3 handler that verifies a Bearer JWT and writes <1>event.context.xidAuth</1>. Configure same-origin Core sessions through <2>sessionTokenExchange</2>; H3 v1 relative URLs also require a trusted <3>requestOrigin</3>. Place the file in <4>server/middleware/</4> for global Nitro registration."
+msgstr "<0>createXidServerMiddleware</0> 返回一个 H3 handler，用于验证 Bearer JWT，并写入 <1>event.context.xidAuth</1>。通过 <2>sessionTokenExchange</2> 配置同源 Core session；H3 v1 相对 URL 还需要可信的 <3>requestOrigin</3>。将文件放入 <4>server/middleware/</4>，使 Nitro 将其注册为全局 middleware。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "<0>event.context.xidAuth</0> is server-side only and is never sent to the browser."
@@ -1364,8 +1364,8 @@ msgid "<0>GET /auth/config</0> returns the public Hosted Auth configuration for 
 msgstr "<0>GET /auth/config</0> 返回该组织的公开 Hosted Auth 配置。提供商机密和已禁用的提供商不会返回给浏览器。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "<0>getAuth</0> verifies a Bearer token, explicit application JWT cookie, optional same-origin Core exchange, or the configured Remix session JWT, then returns an <1>AuthResult</1>. <2>requireAuth</2> throws a 302 redirect to <3>redirectPath</3> when unauthenticated."
-msgstr "<0>getAuth</0> 验证 Bearer token、显式应用 JWT cookie、可选同源 Core exchange 或已配置的 Remix session JWT，然后返回 <1>AuthResult</1>。<2>requireAuth</2> 在未认证时抛出重定向到 <3>redirectPath</3> 的 302 响应。"
+msgid "<0>getAuth</0> verifies a Bearer token, optional same-origin Core exchange, or the JWT held in the configured Remix server-side session, then returns an <1>AuthResult</1>. <2>requireAuth</2> throws a 302 redirect to <3>redirectPath</3> when unauthenticated."
+msgstr "<0>getAuth</0> 验证 Bearer token、可选同源 Core exchange 或已配置的 Remix 服务端会话中保存的 JWT，然后返回 <1>AuthResult</1>。<2>requireAuth</2> 在未认证时抛出重定向到 <3>redirectPath</3> 的 302 响应。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "<0>getToken()</0> returns a short-lived JWT (60 s) cached only in memory by <1>TokenManager</1> in <2>@xid-kit/core</2>."
@@ -1436,8 +1436,8 @@ msgid "<0>XidError</0> uses <1>thiserror</1> for structured error variants inclu
 msgstr "<0>XidError</0> 使用 <1>thiserror</1> 提供结构化错误变体，包括 <2>JwtValidation</2>、<3>JwksFetch</3>、<4>KeyNotFound</4>、<5>IssuerMismatch</5> 和 webhook 专用变体。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "<0>xidMiddleware()</0> verifies a Bearer or explicit application JWT on the Edge Runtime. For a same-origin Core session, it exchanges the opaque cookie through <1>/v1/sessions/token</1>, verifies the returned JWT, and injects auth state into downstream server request headers."
-msgstr "<0>xidMiddleware()</0> 在 Edge Runtime 上验证 Bearer 或显式应用 JWT。对于同源 Core session，它通过 <1>/v1/sessions/token</1> exchange opaque cookie，验证返回的 JWT，并将认证状态注入下游服务端请求头。"
+msgid "<0>xidMiddleware()</0> verifies a Bearer JWT on the Edge Runtime. For a same-origin Core session, it exchanges the opaque cookie through <1>/v1/sessions/token</1>, verifies the returned JWT, and injects auth state into downstream server request headers."
+msgstr "<0>xidMiddleware()</0> 在 Edge Runtime 上验证 Bearer JWT。对于同源 Core session，它通过 <1>/v1/sessions/token</1> exchange opaque cookie，验证返回的 JWT，并将认证状态注入下游服务端请求头。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "1 hour"
@@ -1730,8 +1730,8 @@ msgid "Access token lifetime in minutes"
 msgstr "访问令牌有效期（分钟）"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Access tokens are stored in <0>HttpOnly</0> session cookies; they are never written to <1>localStorage</1>."
-msgstr "访问令牌存储在 <0>HttpOnly</0> 会话 cookie 中，不会写入 <1>localStorage</1>。"
+msgid "Access tokens are stored in the application's server-side session strategy; the browser holds only a signed <0>HttpOnly</0> session-ID cookie, and tokens are never written to <1>localStorage</1> or <2>sessionStorage</2>."
+msgstr "访问令牌存储在应用的服务端会话策略中；浏览器只持有一个已签名的 <0>HttpOnly</0> 会话 ID cookie，令牌不会写入 <1>localStorage</1> 或 <2>sessionStorage</2>。"
 
 #: apps/console/src/routes/org/AuthPolicySessionsSection.tsx
 msgid "Access tokens: 1 minute to 24 hours. Refresh tokens rotate on every use; reusing an old one signs out the whole chain. Leave a field empty to use the instance default."
@@ -2724,8 +2724,8 @@ msgid "Application type"
 msgstr "应用类型"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Application-owned JWT cookie name; disabled unless explicitly configured"
-msgstr "应用自有 JWT cookie 名；仅在显式配置后启用"
+msgid "Application-owned JWT cookie name for non-browser HTTP clients that set the Cookie header themselves; disabled unless explicitly configured"
+msgstr "应用自有 JWT cookie 名，供自行设置 Cookie 请求头的非浏览器 HTTP 客户端使用；仅在显式配置后启用"
 
 #: apps/console/src/components/layout/ConsoleCommandMenu.tsx
 #: apps/console/src/components/layout/nav-data.ts
@@ -4020,8 +4020,8 @@ msgid "Configuration options"
 msgstr "配置选项"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Configure an application-owned JWT cookie name; disabled by default."
-msgstr "配置应用自有 JWT cookie 名；默认禁用。"
+msgid "Configure an application-owned JWT cookie name for non-browser HTTP clients that set the Cookie header themselves; disabled by default."
+msgstr "为自行设置 Cookie 请求头的非浏览器 HTTP 客户端配置应用自有 JWT cookie 名；默认禁用。"
 
 #: apps/console/src/routes/console/ConsoleEntryRoutes.tsx
 msgid "Configure authentication, provider connections, enterprise identity, and organization presentation."
@@ -10784,8 +10784,8 @@ msgid "Optional. Needs the app's signing certificate below."
 msgstr "可选。需要下方的应用签名证书。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Options for authenticateRequest: jwtKey, issuer, audience, authorizedParties, clockToleranceSec, now, jwtCookieName, sessionTokenExchange"
-msgstr "authenticateRequest 的选项：jwtKey、issuer、audience、authorizedParties、clockToleranceSec、now、jwtCookieName、sessionTokenExchange"
+msgid "Options for authenticateRequest: jwtKey, issuer, audience, authorizedParties, clockToleranceSec, now, sessionTokenExchange"
+msgstr "authenticateRequest 的选项：jwtKey、issuer、audience、authorizedParties、clockToleranceSec、now、sessionTokenExchange"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Options for getToken: skipCache, leewaySeconds, signal"
@@ -10804,8 +10804,8 @@ msgid "Options for xidClient"
 msgstr "xidClient 的选项"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Options for xidMiddleware: jwtKey, issuer, jwtCookieName, sessionTokenExchange, protectedRoutes, publicRoutes"
-msgstr "xidMiddleware 的选项：jwtKey、issuer、jwtCookieName、sessionTokenExchange、protectedRoutes、publicRoutes"
+msgid "Options for xidMiddleware: jwtKey, issuer, sessionTokenExchange, protectedRoutes, publicRoutes"
+msgstr "xidMiddleware 的选项：jwtKey、issuer、sessionTokenExchange、protectedRoutes、publicRoutes"
 
 #: apps/console/src/routes/org/BrandPreview.tsx
 #: apps/server/src/routes/sign-in/IdentifierStep.tsx
@@ -11072,8 +11072,8 @@ msgid "Package status is <0>Current package</0>. Main process app, contextBridge
 msgstr "包状态为 <0>当前包</0>。主进程应用、contextBridge preload 和渲染端 bridge 已实现。在真实生产基础设施上的 IdP 往返验证仍待人工核实。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Package status is <0>Current package</0>. Remix loader/action auth helpers, cookie session integration, and OAuth callback handler are implemented. A real IdP round-trip on production infrastructure is still pending manual verification."
-msgstr "包状态为 <0>当前包</0>。Remix loader/action 认证辅助工具、cookie 会话集成和 OAuth callback 处理器已实现。在真实生产基础设施上的 IdP 往返验证仍待人工核实。"
+msgid "Package status is <0>Current package</0>. Remix loader/action auth helpers, server-side session integration, and OAuth callback handler are implemented. A real IdP round-trip on production infrastructure is still pending manual verification."
+msgstr "包状态为 <0>当前包</0>。Remix loader/action 认证辅助工具、服务端会话集成和 OAuth callback 处理器已实现。在真实生产基础设施上的 IdP 往返验证仍待人工核实。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Package status is <0>Current package</0>. SolidJS context provider, signal-based primitives, and headless components are implemented. A real IdP round-trip on production infrastructure is still pending manual verification."
@@ -12515,12 +12515,12 @@ msgid "Remix"
 msgstr "Remix"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Remix cookie session storage for XID tokens"
-msgstr "XID token 的 Remix cookie 会话存储"
+msgid "Remix loader and action server helpers, server-side session storage, and OAuth callback handler with React SDK re-exports."
+msgstr "带 React SDK 重导出的 Remix loader 和 action 服务端辅助工具、服务端会话存储和 OAuth callback 处理器。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Remix loader and action server helpers, cookie session storage, and OAuth callback handler with React SDK re-exports."
-msgstr "带 React SDK 重导出的 Remix loader 和 action 服务端辅助工具、cookie 会话存储和 OAuth callback 处理器。"
+msgid "Remix server-side session storage for XID tokens"
+msgstr "XID token 的 Remix 服务端会话存储"
 
 #: apps/console/src/routes/org/OrgRoles.tsx
 #: apps/console/src/routes/org/OrgSocialProviders.tsx
@@ -15978,6 +15978,10 @@ msgstr "验证码 {minutes} 分钟后过期。"
 msgid "The condition must be a JSON object."
 msgstr "条件必须是 JSON 对象。"
 
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "The configured JWT cookie is a compatibility reader only for non-browser HTTP clients that set the Cookie header themselves. An ML-DSA-65 signature alone exceeds the 4,096-byte browser cookie limit, so a browser cannot store this JWT in a cookie; browser sessions use the opaque Core cookie exchange above."
+msgstr "配置的 JWT cookie 仅是兼容性读取器，供自行设置 Cookie 请求头的非浏览器 HTTP 客户端使用。仅 ML-DSA-65 签名本身就超过浏览器 4,096 字节的 cookie 上限，因此浏览器无法将此 JWT 存入 cookie；浏览器会话使用上文所述的 opaque Core cookie exchange。"
+
 #: packages/i18n/src/messages.ts
 msgid "The cryptographic signature could not be verified."
 msgstr "无法验证加密签名。"
@@ -18011,8 +18015,8 @@ msgid "Verify {domain}"
 msgstr "验证 {domain}"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Verify a Bearer or explicit application JWT from an incoming <0>Request</0>. A same-origin Core browser session is first exchanged through <1>/v1/sessions/token</1>; its opaque refresh cookie is never verified locally."
-msgstr "验证传入 <0>Request</0> 中的 Bearer 或显式应用 JWT。同源 Core 浏览器 session 会先通过 <1>/v1/sessions/token</1> exchange；opaque refresh cookie 永远不会在本地验证。"
+msgid "Verify a Bearer JWT from an incoming <0>Request</0>. A same-origin Core browser session is first exchanged through <1>/v1/sessions/token</1>; its opaque refresh cookie is never verified locally."
+msgstr "验证传入 <0>Request</0> 中的 Bearer JWT。同源 Core 浏览器 session 会先通过 <1>/v1/sessions/token</1> exchange；opaque refresh cookie 永远不会在本地验证。"
 
 #: apps/console/src/routes/platform/AuditChainVerifyPanel.tsx
 msgid "Verify a chain"
@@ -18028,8 +18032,8 @@ msgid "Verify and continue"
 msgstr "验证并继续"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Verify Bearer or explicit app JWT credentials, with optional same-origin Core session exchange"
-msgstr "验证 Bearer 或显式应用 JWT credential，并可选执行同源 Core session exchange"
+msgid "Verify Bearer JWT credentials, with optional same-origin Core session exchange"
+msgstr "验证 Bearer JWT credential，并可选执行同源 Core session exchange"
 
 #: apps/console/src/routes/platform/AuditChainVerifyPanel.tsx
 msgid "Verify chain"

@@ -180,8 +180,10 @@ export const handle = sequence(xid, myOtherHandle)
 
 `sessionTokenExchange` is for deployments where `/v1/sessions/token` on the application origin is
 routed to XID Core. The `__Host-xid.rt.*` refresh credential stays opaque and is never verified by
-SvelteKit. If Core is on another origin, pass a short-lived JWT as a Bearer token or configure an
-application-owned JWT cookie with `jwtCookieName`.
+SvelteKit. If Core is on another origin, send the JWT as a Bearer token on requests that support it
+and use an application server-side session with a small opaque ID for navigation. Never forward Core
+refresh cookies across origins. `jwtCookieName` is deprecated and for non-browser callers only: an
+ML-DSA-65 signature alone is 4,412 characters, over the 4,096-byte browser cookie limit.
 
 ### 6. Reading auth in load functions (+page.server.ts)
 

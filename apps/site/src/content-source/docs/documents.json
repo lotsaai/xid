@@ -1,15 +1,6 @@
 {
   "version": 1,
-  "locales": [
-    "en",
-    "zh-Hans",
-    "ja",
-    "ko",
-    "fr",
-    "de",
-    "es",
-    "pt-BR"
-  ],
+  "locales": ["en", "zh-Hans", "ja", "ko", "fr", "de", "es", "pt-BR"],
   "hub": {
     "title": {
       "kind": "message",
@@ -7197,8 +7188,8 @@
               "kind": "paragraph",
               "content": {
                 "kind": "message",
-                "id": "tZbRiP",
-                "message": "Verify a Bearer or explicit application JWT from an incoming <0>Request</0>. A same-origin Core browser session is first exchanged through <1>/v1/sessions/token</1>; its opaque refresh cookie is never verified locally.",
+                "id": "ugVcpA",
+                "message": "Verify a Bearer JWT from an incoming <0>Request</0>. A same-origin Core browser session is first exchanged through <1>/v1/sessions/token</1>; its opaque refresh cookie is never verified locally.",
                 "values": {},
                 "tags": {
                   "0": {
@@ -7335,8 +7326,8 @@
                   },
                   {
                     "kind": "message",
-                    "id": "wQ1zE0",
-                    "message": "Verify Bearer or explicit app JWT credentials, with optional same-origin Core session exchange",
+                    "id": "hObtmr",
+                    "message": "Verify Bearer JWT credentials, with optional same-origin Core session exchange",
                     "values": {},
                     "tags": {}
                   }
@@ -7597,8 +7588,8 @@
                   },
                   {
                     "kind": "message",
-                    "id": "0YGZDs",
-                    "message": "Options for authenticateRequest: jwtKey, issuer, audience, authorizedParties, clockToleranceSec, now, jwtCookieName, sessionTokenExchange",
+                    "id": "x1i2Oh",
+                    "message": "Options for authenticateRequest: jwtKey, issuer, audience, authorizedParties, clockToleranceSec, now, sessionTokenExchange",
                     "values": {},
                     "tags": {}
                   }
@@ -8544,8 +8535,8 @@
               "kind": "paragraph",
               "content": {
                 "kind": "message",
-                "id": "si4Spc",
-                "message": "<0>xidMiddleware()</0> verifies a Bearer or explicit application JWT on the Edge Runtime. For a same-origin Core session, it exchanges the opaque cookie through <1>/v1/sessions/token</1>, verifies the returned JWT, and injects auth state into downstream server request headers.",
+                "id": "_nFBW3",
+                "message": "<0>xidMiddleware()</0> verifies a Bearer JWT on the Edge Runtime. For a same-origin Core session, it exchanges the opaque cookie through <1>/v1/sessions/token</1>, verifies the returned JWT, and injects auth state into downstream server request headers.",
                 "values": {},
                 "tags": {
                   "0": {
@@ -8768,8 +8759,8 @@
                   },
                   {
                     "kind": "message",
-                    "id": "umk-kK",
-                    "message": "Options for xidMiddleware: jwtKey, issuer, jwtCookieName, sessionTokenExchange, protectedRoutes, publicRoutes",
+                    "id": "5zzEYF",
+                    "message": "Options for xidMiddleware: jwtKey, issuer, sessionTokenExchange, protectedRoutes, publicRoutes",
                     "values": {},
                     "tags": {}
                   }
@@ -10182,8 +10173,8 @@
               "kind": "paragraph",
               "content": {
                 "kind": "message",
-                "id": "tTmedD",
-                "message": "<0>createXidServerMiddleware</0> returns an H3 handler that verifies a Bearer or explicit application JWT and writes <1>event.context.xidAuth</1>. Configure same-origin Core sessions through <2>sessionTokenExchange</2>; H3 v1 relative URLs also require a trusted <3>requestOrigin</3>. Place the file in <4>server/middleware/</4> for global Nitro registration.",
+                "id": "jFkpWP",
+                "message": "<0>createXidServerMiddleware</0> returns an H3 handler that verifies a Bearer JWT and writes <1>event.context.xidAuth</1>. Configure same-origin Core sessions through <2>sessionTokenExchange</2>; H3 v1 relative URLs also require a trusted <3>requestOrigin</3>. Place the file in <4>server/middleware/</4> for global Nitro registration.",
                 "values": {},
                 "tags": {
                   "0": {
@@ -10338,7 +10329,7 @@
                   },
                   {
                     "kind": "literal",
-                    "value": "jwtKey, issuer, authorizedParties, jwtCookieName, sessionTokenExchange, requestOrigin, protectedRoutes, onUnauthenticated"
+                    "value": "jwtKey, issuer, authorizedParties, sessionTokenExchange, requestOrigin, protectedRoutes, onUnauthenticated"
                   }
                 ]
               ]
@@ -11805,8 +11796,8 @@
       },
       "summary": {
         "kind": "message",
-        "id": "z4Fyi2",
-        "message": "Remix loader and action server helpers, cookie session storage, and OAuth callback handler with React SDK re-exports.",
+        "id": "nxd75m",
+        "message": "Remix loader and action server helpers, server-side session storage, and OAuth callback handler with React SDK re-exports.",
         "values": {},
         "tags": {}
       },
@@ -11834,8 +11825,8 @@
               "kind": "paragraph",
               "content": {
                 "kind": "message",
-                "id": "Y9rFZj",
-                "message": "Package status is <0>Current package</0>. Remix loader/action auth helpers, cookie session integration, and OAuth callback handler are implemented. A real IdP round-trip on production infrastructure is still pending manual verification.",
+                "id": "B_hlq3",
+                "message": "Package status is <0>Current package</0>. Remix loader/action auth helpers, server-side session integration, and OAuth callback handler are implemented. A real IdP round-trip on production infrastructure is still pending manual verification.",
                 "values": {},
                 "tags": {
                   "0": {
@@ -11858,7 +11849,7 @@
             {
               "kind": "code",
               "language": "ts",
-              "value": "// app/sessions.server.ts\nimport { createXidSessionStorage } from '@xid-kit/remix'\n\nexport const sessionStorage = createXidSessionStorage({\n  secret: process.env.SESSION_SECRET!, // required: cookie signing secret\n  // cookieName: '__xid_session', maxAge: 2592000, secure: true\n})",
+              "value": "// app/sessions.server.ts\nimport { createXidSessionStorage } from '@xid-kit/remix'\nimport { db } from '~/db.server'\n\nexport const sessionStorage = createXidSessionStorage({\n  secret: process.env.SESSION_SECRET!, // required: cookie signing secret\n  strategy: {\n    async createData(data, expires) {\n      const id = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url')\n      await db.sessions.insert({ id, data, expires })\n      return id\n    },\n    async readData(id) {\n      const row = await db.sessions.findLive(id)\n      return row?.data ?? null\n    },\n    async updateData(id, data, expires) {\n      const updated = await db.sessions.updateLive(id, { data, expires })\n      if (!updated) throw new Error('session record not found')\n    },\n    async deleteData(id) {\n      await db.sessions.delete(id)\n    },\n  },\n  // cookieName: '__xid_session', maxAge: 2592000, secure: true\n})",
               "sourcePosition": "apps/server/src/routes/docs/sdk-docs/remix.tsx:21"
             }
           ]
@@ -11876,8 +11867,8 @@
               "kind": "paragraph",
               "content": {
                 "kind": "message",
-                "id": "HNMeAY",
-                "message": "<0>getAuth</0> verifies a Bearer token, explicit application JWT cookie, optional same-origin Core exchange, or the configured Remix session JWT, then returns an <1>AuthResult</1>. <2>requireAuth</2> throws a 302 redirect to <3>redirectPath</3> when unauthenticated.",
+                "id": "mJN7bt",
+                "message": "<0>getAuth</0> verifies a Bearer token, optional same-origin Core exchange, or the JWT held in the configured Remix server-side session, then returns an <1>AuthResult</1>. <2>requireAuth</2> throws a 302 redirect to <3>redirectPath</3> when unauthenticated.",
                 "values": {},
                 "tags": {
                   "0": {
@@ -12026,8 +12017,8 @@
                   },
                   {
                     "kind": "message",
-                    "id": "lbaZ06",
-                    "message": "Remix cookie session storage for XID tokens",
+                    "id": "CON0R0",
+                    "message": "Remix server-side session storage for XID tokens",
                     "values": {},
                     "tags": {}
                   }
@@ -12200,14 +12191,17 @@
                 },
                 {
                   "kind": "message",
-                  "id": "AjUoaN",
-                  "message": "Access tokens are stored in <0>HttpOnly</0> session cookies; they are never written to <1>localStorage</1>.",
+                  "id": "qTsrqN",
+                  "message": "Access tokens are stored in the application's server-side session strategy; the browser holds only a signed <0>HttpOnly</0> session-ID cookie, and tokens are never written to <1>localStorage</1> or <2>sessionStorage</2>.",
                   "values": {},
                   "tags": {
                     "0": {
                       "kind": "inlineCode"
                     },
                     "1": {
+                      "kind": "inlineCode"
+                    },
+                    "2": {
                       "kind": "inlineCode"
                     }
                   }
@@ -13512,6 +13506,16 @@
                 "values": {},
                 "tags": {}
               }
+            },
+            {
+              "kind": "paragraph",
+              "content": {
+                "kind": "message",
+                "id": "1oxOyi",
+                "message": "The configured JWT cookie is a compatibility reader only for non-browser HTTP clients that set the Cookie header themselves. An ML-DSA-65 signature alone exceeds the 4,096-byte browser cookie limit, so a browser cannot store this JWT in a cookie; browser sessions use the opaque Core cookie exchange above.",
+                "values": {},
+                "tags": {}
+              }
             }
           ]
         },
@@ -13991,6 +13995,16 @@
                 "values": {},
                 "tags": {}
               }
+            },
+            {
+              "kind": "paragraph",
+              "content": {
+                "kind": "message",
+                "id": "1oxOyi",
+                "message": "The configured JWT cookie is a compatibility reader only for non-browser HTTP clients that set the Cookie header themselves. An ML-DSA-65 signature alone exceeds the 4,096-byte browser cookie limit, so a browser cannot store this JWT in a cookie; browser sessions use the opaque Core cookie exchange above.",
+                "values": {},
+                "tags": {}
+              }
             }
           ]
         },
@@ -14137,8 +14151,8 @@
                   },
                   {
                     "kind": "message",
-                    "id": "wi5Bor",
-                    "message": "Configure an application-owned JWT cookie name; disabled by default.",
+                    "id": "nxra5k",
+                    "message": "Configure an application-owned JWT cookie name for non-browser HTTP clients that set the Cookie header themselves; disabled by default.",
                     "values": {},
                     "tags": {}
                   }
@@ -14374,6 +14388,16 @@
                 "values": {},
                 "tags": {}
               }
+            },
+            {
+              "kind": "paragraph",
+              "content": {
+                "kind": "message",
+                "id": "1oxOyi",
+                "message": "The configured JWT cookie is a compatibility reader only for non-browser HTTP clients that set the Cookie header themselves. An ML-DSA-65 signature alone exceeds the 4,096-byte browser cookie limit, so a browser cannot store this JWT in a cookie; browser sessions use the opaque Core cookie exchange above.",
+                "values": {},
+                "tags": {}
+              }
             }
           ]
         },
@@ -14576,8 +14600,8 @@
                   },
                   {
                     "kind": "message",
-                    "id": "8R4NBY",
-                    "message": "Application-owned JWT cookie name; disabled unless explicitly configured",
+                    "id": "-B2MXj",
+                    "message": "Application-owned JWT cookie name for non-browser HTTP clients that set the Cookie header themselves; disabled unless explicitly configured",
                     "values": {},
                     "tags": {}
                   }
@@ -14798,6 +14822,16 @@
                 "kind": "message",
                 "id": "AJ2GJl",
                 "message": "Request authentication is Bearer-only by default. An application-owned JWT cookie is read only when its exact name is configured. The opaque __Host-xid.rt.* Core cookie is never scanned or verified locally; exchange it by forwarding the complete Cookie header to exact same-origin POST /v1/sessions/token with redirects disabled, and accept only a response containing the token field.",
+                "values": {},
+                "tags": {}
+              }
+            },
+            {
+              "kind": "paragraph",
+              "content": {
+                "kind": "message",
+                "id": "1oxOyi",
+                "message": "The configured JWT cookie is a compatibility reader only for non-browser HTTP clients that set the Cookie header themselves. An ML-DSA-65 signature alone exceeds the 4,096-byte browser cookie limit, so a browser cannot store this JWT in a cookie; browser sessions use the opaque Core cookie exchange above.",
                 "values": {},
                 "tags": {}
               }
@@ -15041,8 +15075,8 @@
                   },
                   {
                     "kind": "message",
-                    "id": "8R4NBY",
-                    "message": "Application-owned JWT cookie name; disabled unless explicitly configured",
+                    "id": "-B2MXj",
+                    "message": "Application-owned JWT cookie name for non-browser HTTP clients that set the Cookie header themselves; disabled unless explicitly configured",
                     "values": {},
                     "tags": {}
                   }
@@ -15166,6 +15200,16 @@
                 "kind": "message",
                 "id": "AJ2GJl",
                 "message": "Request authentication is Bearer-only by default. An application-owned JWT cookie is read only when its exact name is configured. The opaque __Host-xid.rt.* Core cookie is never scanned or verified locally; exchange it by forwarding the complete Cookie header to exact same-origin POST /v1/sessions/token with redirects disabled, and accept only a response containing the token field.",
+                "values": {},
+                "tags": {}
+              }
+            },
+            {
+              "kind": "paragraph",
+              "content": {
+                "kind": "message",
+                "id": "1oxOyi",
+                "message": "The configured JWT cookie is a compatibility reader only for non-browser HTTP clients that set the Cookie header themselves. An ML-DSA-65 signature alone exceeds the 4,096-byte browser cookie limit, so a browser cannot store this JWT in a cookie; browser sessions use the opaque Core cookie exchange above.",
                 "values": {},
                 "tags": {}
               }
@@ -15384,8 +15428,8 @@
                   },
                   {
                     "kind": "message",
-                    "id": "8R4NBY",
-                    "message": "Application-owned JWT cookie name; disabled unless explicitly configured",
+                    "id": "-B2MXj",
+                    "message": "Application-owned JWT cookie name for non-browser HTTP clients that set the Cookie header themselves; disabled unless explicitly configured",
                     "values": {},
                     "tags": {}
                   }
@@ -15616,6 +15660,16 @@
                 "kind": "message",
                 "id": "AJ2GJl",
                 "message": "Request authentication is Bearer-only by default. An application-owned JWT cookie is read only when its exact name is configured. The opaque __Host-xid.rt.* Core cookie is never scanned or verified locally; exchange it by forwarding the complete Cookie header to exact same-origin POST /v1/sessions/token with redirects disabled, and accept only a response containing the token field.",
+                "values": {},
+                "tags": {}
+              }
+            },
+            {
+              "kind": "paragraph",
+              "content": {
+                "kind": "message",
+                "id": "1oxOyi",
+                "message": "The configured JWT cookie is a compatibility reader only for non-browser HTTP clients that set the Cookie header themselves. An ML-DSA-65 signature alone exceeds the 4,096-byte browser cookie limit, so a browser cannot store this JWT in a cookie; browser sessions use the opaque Core cookie exchange above.",
                 "values": {},
                 "tags": {}
               }
@@ -16006,6 +16060,16 @@
                 "values": {},
                 "tags": {}
               }
+            },
+            {
+              "kind": "paragraph",
+              "content": {
+                "kind": "message",
+                "id": "1oxOyi",
+                "message": "The configured JWT cookie is a compatibility reader only for non-browser HTTP clients that set the Cookie header themselves. An ML-DSA-65 signature alone exceeds the 4,096-byte browser cookie limit, so a browser cannot store this JWT in a cookie; browser sessions use the opaque Core cookie exchange above.",
+                "values": {},
+                "tags": {}
+              }
             }
           ]
         },
@@ -16207,8 +16271,8 @@
                   },
                   {
                     "kind": "message",
-                    "id": "8R4NBY",
-                    "message": "Application-owned JWT cookie name; disabled unless explicitly configured",
+                    "id": "-B2MXj",
+                    "message": "Application-owned JWT cookie name for non-browser HTTP clients that set the Cookie header themselves; disabled unless explicitly configured",
                     "values": {},
                     "tags": {}
                   }
@@ -19304,8 +19368,8 @@
       "message": "configure() was not called"
     },
     {
-      "id": "HNMeAY",
-      "message": "<0>getAuth</0> verifies a Bearer token, explicit application JWT cookie, optional same-origin Core exchange, or the configured Remix session JWT, then returns an <1>AuthResult</1>. <2>requireAuth</2> throws a 302 redirect to <3>redirectPath</3> when unauthenticated."
+      "id": "mJN7bt",
+      "message": "<0>getAuth</0> verifies a Bearer token, optional same-origin Core exchange, or the JWT held in the configured Remix server-side session, then returns an <1>AuthResult</1>. <2>requireAuth</2> throws a 302 redirect to <3>redirectPath</3> when unauthenticated."
     },
     {
       "id": "09QTmO",
@@ -19744,8 +19808,8 @@
       "message": "Stored primary color value for management clients."
     },
     {
-      "id": "wQ1zE0",
-      "message": "Verify Bearer or explicit app JWT credentials, with optional same-origin Core session exchange"
+      "id": "hObtmr",
+      "message": "Verify Bearer JWT credentials, with optional same-origin Core session exchange"
     },
     {
       "id": "cmLRjC",
@@ -19996,8 +20060,8 @@
       "message": "Provider, hooks or composables, and prebuilt user and organization components."
     },
     {
-      "id": "AjUoaN",
-      "message": "Access tokens are stored in <0>HttpOnly</0> session cookies; they are never written to <1>localStorage</1>."
+      "id": "qTsrqN",
+      "message": "Access tokens are stored in the application's server-side session strategy; the browser holds only a signed <0>HttpOnly</0> session-ID cookie, and tokens are never written to <1>localStorage</1> or <2>sessionStorage</2>."
     },
     {
       "id": "dBt6I6",
@@ -20564,8 +20628,8 @@
       "message": "If using a custom URI scheme redirect rather than the WebView2 embedded window, forward the protocol activation URI to <0>HandleRedirectAsync</0>:"
     },
     {
-      "id": "tTmedD",
-      "message": "<0>createXidServerMiddleware</0> returns an H3 handler that verifies a Bearer or explicit application JWT and writes <1>event.context.xidAuth</1>. Configure same-origin Core sessions through <2>sessionTokenExchange</2>; H3 v1 relative URLs also require a trusted <3>requestOrigin</3>. Place the file in <4>server/middleware/</4> for global Nitro registration."
+      "id": "jFkpWP",
+      "message": "<0>createXidServerMiddleware</0> returns an H3 handler that verifies a Bearer JWT and writes <1>event.context.xidAuth</1>. Configure same-origin Core sessions through <2>sessionTokenExchange</2>; H3 v1 relative URLs also require a trusted <3>requestOrigin</3>. Place the file in <4>server/middleware/</4> for global Nitro registration."
     },
     {
       "id": "J5PWBe",
@@ -20592,8 +20656,8 @@
       "message": "Storage adapter contract: getToken, saveToken, deleteToken (all async)"
     },
     {
-      "id": "si4Spc",
-      "message": "<0>xidMiddleware()</0> verifies a Bearer or explicit application JWT on the Edge Runtime. For a same-origin Core session, it exchanges the opaque cookie through <1>/v1/sessions/token</1>, verifies the returned JWT, and injects auth state into downstream server request headers."
+      "id": "_nFBW3",
+      "message": "<0>xidMiddleware()</0> verifies a Bearer JWT on the Edge Runtime. For a same-origin Core session, it exchanges the opaque cookie through <1>/v1/sessions/token</1>, verifies the returned JWT, and injects auth state into downstream server request headers."
     },
     {
       "id": "Jbsogt",
@@ -21272,10 +21336,6 @@
       "message": "Social OAuth"
     },
     {
-      "id": "8R4NBY",
-      "message": "Application-owned JWT cookie name; disabled unless explicitly configured"
-    },
-    {
       "id": "SXuy95",
       "message": "Renderer process"
     },
@@ -21400,8 +21460,8 @@
       "message": "Google Workspace"
     },
     {
-      "id": "umk-kK",
-      "message": "Options for xidMiddleware: jwtKey, issuer, jwtCookieName, sessionTokenExchange, protectedRoutes, publicRoutes"
+      "id": "5zzEYF",
+      "message": "Options for xidMiddleware: jwtKey, issuer, sessionTokenExchange, protectedRoutes, publicRoutes"
     },
     {
       "id": "TxjA3g",
@@ -21644,8 +21704,8 @@
       "message": "SAML, OIDC, WS-Fed legacy baseline"
     },
     {
-      "id": "Y9rFZj",
-      "message": "Package status is <0>Current package</0>. Remix loader/action auth helpers, cookie session integration, and OAuth callback handler are implemented. A real IdP round-trip on production infrastructure is still pending manual verification."
+      "id": "B_hlq3",
+      "message": "Package status is <0>Current package</0>. Remix loader/action auth helpers, server-side session integration, and OAuth callback handler are implemented. A real IdP round-trip on production infrastructure is still pending manual verification."
     },
     {
       "id": "YF3TCE",
@@ -21728,8 +21788,8 @@
       "message": "Open an embedded WebView2 authorization window with PKCE S256. Returns XidSession on completion."
     },
     {
-      "id": "0YGZDs",
-      "message": "Options for authenticateRequest: jwtKey, issuer, audience, authorizedParties, clockToleranceSec, now, jwtCookieName, sessionTokenExchange"
+      "id": "x1i2Oh",
+      "message": "Options for authenticateRequest: jwtKey, issuer, audience, authorizedParties, clockToleranceSec, now, sessionTokenExchange"
     },
     {
       "id": "Zhjcrf",
@@ -22108,8 +22168,8 @@
       "message": "App Router: returns AuthObject with userId, orgId, orgRole"
     },
     {
-      "id": "tZbRiP",
-      "message": "Verify a Bearer or explicit application JWT from an incoming <0>Request</0>. A same-origin Core browser session is first exchanged through <1>/v1/sessions/token</1>; its opaque refresh cookie is never verified locally."
+      "id": "ugVcpA",
+      "message": "Verify a Bearer JWT from an incoming <0>Request</0>. A same-origin Core browser session is first exchanged through <1>/v1/sessions/token</1>; its opaque refresh cookie is never verified locally."
     },
     {
       "id": "eBkimW",
@@ -22440,10 +22500,6 @@
       "message": "Hooks"
     },
     {
-      "id": "wi5Bor",
-      "message": "Configure an application-owned JWT cookie name; disabled by default."
-    },
-    {
       "id": "jOI3_U",
       "message": "JWKS in-memory cache TTL in seconds"
     },
@@ -22572,8 +22628,8 @@
       "message": "Union of AuthObject and UnauthenticatedAuthObject"
     },
     {
-      "id": "lbaZ06",
-      "message": "Remix cookie session storage for XID tokens"
+      "id": "CON0R0",
+      "message": "Remix server-side session storage for XID tokens"
     },
     {
       "id": "GrqHZn",
@@ -23536,8 +23592,8 @@
       "message": "string constant"
     },
     {
-      "id": "z4Fyi2",
-      "message": "Remix loader and action server helpers, cookie session storage, and OAuth callback handler with React SDK re-exports."
+      "id": "nxd75m",
+      "message": "Remix loader and action server helpers, server-side session storage, and OAuth callback handler with React SDK re-exports."
     },
     {
       "id": "zG_WNz",
@@ -23902,23 +23958,35 @@
     {
       "id": "HpIfEn",
       "message": "Self-hosted XID has the same features as XID Cloud. Billing is off by default and turns on only when <0>STRIPE_SECRET_KEY</0>, <1>STRIPE_WEBHOOK_SECRET</1> and <2>STRIPE_METER_EVENT_NAME</2> are all set. <3>Pricing</3> explains how usage is counted."
+    },
+    {
+      "id": "1oxOyi",
+      "message": "The configured JWT cookie is a compatibility reader only for non-browser HTTP clients that set the Cookie header themselves. An ML-DSA-65 signature alone exceeds the 4,096-byte browser cookie limit, so a browser cannot store this JWT in a cookie; browser sessions use the opaque Core cookie exchange above."
+    },
+    {
+      "id": "nxra5k",
+      "message": "Configure an application-owned JWT cookie name for non-browser HTTP clients that set the Cookie header themselves; disabled by default."
+    },
+    {
+      "id": "-B2MXj",
+      "message": "Application-owned JWT cookie name for non-browser HTTP clients that set the Cookie header themselves; disabled unless explicitly configured"
     }
   ],
   "stats": {
     "documents": 41,
     "sections": 278,
-    "paragraphs": 156,
+    "paragraphs": 163,
     "listItems": 184,
     "tables": 72,
     "tableRows": 487,
     "codeBlocks": 125,
     "richTags": {
-      "inlineCode": 308,
+      "inlineCode": 309,
       "strong": 17,
       "link": 17
     },
     "staticValues": 3,
     "literalValues": 3,
-    "catalogMessages": 1173
+    "catalogMessages": 1174
   }
 }

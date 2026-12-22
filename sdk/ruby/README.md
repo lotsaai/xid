@@ -13,7 +13,7 @@ XID Identity Platform 的 Ruby 服务端 SDK。
 提供：
 
 - ML-DSA-65 access token verification. Requires an OpenSSL 3.5+ provider with one-shot verification.
-- HTTP 请求认证（默认 Bearer-only；可显式配置应用自有 JWT cookie）
+- HTTP 请求认证（默认 Bearer-only；可显式配置应用自有 JWT cookie, non-browser callers only）
 - Core opaque browser session -> short-lived JWT 显式 exchange
 - Webhook 签名验证（svix 风格，HMAC-SHA256，5 分钟时间窗防重放）
 
@@ -60,8 +60,12 @@ Xid.configure do |c|
 end
 ```
 
-默认不读取任何 cookie。只有设置 `c.cookie_name = "__Host-myapp.xid-jwt"` 时,请求认证才会
-读取这个应用自己持有的 JWT cookie。`__Host-xid.rt.*` 是 opaque Core browser session,
+默认不读取任何 cookie。只有设置 `c.cookie_name` 时,请求认证才会
+读取这个应用自己持有的 JWT cookie。
+Browsers send the JWT as `Authorization: Bearer` or use the same-origin Core exchange. The cookie
+option is compatibility input for non-browser callers that set the `Cookie` header themselves: an
+ML-DSA-65 signature alone exceeds 4,096 bytes, so a browser cannot hold the JWT in a cookie.
+`__Host-xid.rt.*` 是 opaque Core browser session,
 SDK 不会扫描或本地验证它。
 
 ### 2. 验证 access token
@@ -153,7 +157,7 @@ claims   = client_a.verify_token(token)
 | `leeway`            | Integer       | 60                | JWT clock skew 容忍秒数                       |
 | `webhook_secret`    | String \| nil | nil               | whsec\_ 前缀的 Webhook 签名密钥               |
 | `webhook_tolerance` | Integer       | 300               | Webhook 时间窗容忍秒数                        |
-| `cookie_name`       | String \| nil | nil               | 应用自有 JWT cookie 名;nil 禁用 fallback       |
+| `cookie_name`       | String \| nil | nil               | 应用自有 JWT cookie 名;nil 禁用 fallback; non-browser compatibility only |
 
 ---
 

@@ -14,7 +14,7 @@
 本 SDK 覆盖**服务端职责**:
 
 - **JWT verification:** accepts only ML-DSA-65 access tokens with public AKP keys from the trusted HTTPS issuer's `/jwks`. An exact issuer, resource audience, tenant claim and valid lifetime are required.
-- **请求认证**:默认只读取 `Authorization: Bearer`;仅在显式配置 `CookieName` 时读取应用自己持有的 JWT cookie。
+- **请求认证**:默认只读取 `Authorization: Bearer`;仅在显式配置 `CookieName` 时读取应用自己持有的 JWT cookie (non-browser callers only).
 - **Core session exchange**:将完整 `Cookie` header 只转发到 exact same-origin
   `POST /v1/sessions/token`,换取 short-lived JWT。不会扫描或本地验证
   `__Host-xid.rt.*` opaque Core browser session cookie。
@@ -83,14 +83,11 @@ if err != nil {
 fmt.Println(claims.Subject, claims.OrgID)
 ```
 
-### 显式使用应用自有 JWT cookie
+### Non-browser JWT cookie compatibility
 
-```go
-client, err := xid.NewClient(xid.ClientOptions{
-    Issuer:     "https://xid.dev",
-    CookieName: "__Host-myapp.xid-jwt",
-})
-```
+Browsers send the JWT as `Authorization: Bearer` or use the same-origin Core exchange. The cookie
+option is compatibility input for non-browser callers that set the `Cookie` header themselves: an
+ML-DSA-65 signature alone exceeds 4,096 bytes, so a browser cannot hold the JWT in a cookie.
 
 不配置 `CookieName` 时 cookie fallback 关闭。Core 的 `__Host-xid.rt.*` cookie 是 opaque
 session handle,不能作为 JWT 验证。
@@ -143,7 +140,7 @@ func webhookHandler(w http.ResponseWriter, r *http.Request) {
 | `WebhookSecret` | `string`        | 空                 | Webhook HMAC 签名密钥               |
 | `JWKSCacheTTL`  | `time.Duration` | 1h                 | JWKS 本地缓存有效期                 |
 | `HTTPClient`    | `*http.Client`  | 10s 超时默认客户端 | 拉取 JWKS 用的 HTTP 客户端          |
-| `CookieName`    | `string`        | 空                 | 应用自有 JWT cookie;空值禁用 fallback |
+| `CookieName`    | `string`        | 空                 | 应用自有 JWT cookie;空值禁用 fallback; non-browser compatibility only |
 
 ### `(*Client).VerifyAccessToken(ctx, tokenStr) (*Claims, error)`
 
@@ -152,7 +149,7 @@ func webhookHandler(w http.ResponseWriter, r *http.Request) {
 ### `(*Client).AuthenticateRequest(ctx, r) AuthState`
 
 默认从 Bearer header 提取并验证 token。只有显式配置 `CookieName` 时才读取该应用自有 JWT
-cookie。始终返回 `AuthState`,不 panic。
+cookie (non-browser callers only)。始终返回 `AuthState`,不 panic。
 
 `AuthState` 字段:
 

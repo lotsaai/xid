@@ -120,6 +120,8 @@
   "apps/server/src/routes/docs/sdk-docs/vue.tsx:56": "vue",
   "apps/site/src/content-source/docs/documents.json:enterprise-sso/two-directions": "mermaid",
   "apps/site/src/content-source/docs/documents.json:getting-started/authorization-request": "mermaid",
+  "apps/site/src/content-source/docs/documents.json:getting-started/start-on-xid-cloud/backend": "ts",
+  "apps/site/src/content-source/docs/documents.json:getting-started/start-on-xid-cloud/react": "tsx",
   "apps/site/src/content-source/docs/documents.json:hosted-auth/unified-flow": "mermaid",
   "apps/site/src/content-source/docs/documents.json:webhooks/retries-and-dead-letters": "mermaid"
 }

@@ -20,7 +20,11 @@ export type AuthenticateRequestOptions = {
   authorizedParties?: readonly string[]
   clockToleranceSec?: number
   now?: number
-  // 无默认 cookie 名,避免把 Core opaque refresh 误当 JWT。
+  /**
+   * @deprecated Non-browser callers that set `Cookie` themselves. No default; never a Core
+   * `__Host-xid.rt.*` name. An ML-DSA-65 signature alone exceeds 4,096 bytes, so browsers use
+   * Bearer, same-origin `sessionTokenExchange`, or a server-side session.
+   */
   jwtCookieName?: string
   // endpoint 必须解析到 request 的 exact origin。
   sessionTokenExchange?: SessionTokenExchangeOptions

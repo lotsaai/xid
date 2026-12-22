@@ -24,10 +24,12 @@ Security:
 - Does not store signing private keys.
 - Keeps webhook replay tolerance bounded by timestamp verification.
 
-`authenticateRequest()` accepts `Authorization: Bearer <jwt>` by default. An application-owned JWT
-cookie is accepted only when `jwtCookieName` is configured. For a same-origin Core deployment,
-configure `sessionTokenExchange: { endpoint: '/v1/sessions/token' }`; a separate-origin deployment
-must perform an explicit Bearer/JWT handoff. Pass a trusted public JWK or `parseJwks(jwks)` for
+`authenticateRequest()` accepts `Authorization: Bearer <jwt>` by default. `jwtCookieName` is
+deprecated and kept only for non-browser callers that set a `Cookie` header themselves: an ML-DSA-65
+signature alone is 4,412 base64url characters, over the 4,096-byte browser cookie limit. For a
+same-origin Core deployment, configure `sessionTokenExchange: { endpoint: '/v1/sessions/token' }`.
+A separate-origin deployment uses Bearer for requests that support it and an application server-side
+session with a small opaque ID for navigation; it never forwards Core refresh cookies across origins. Pass a trusted public JWK or `parseJwks(jwks)` for
 networkless verification, or keep one `new JwksCache({ issuer })` as `jwtKey` for discovery,
 rotation and expiration. A pinned imported key must include its exact `kid`.
 

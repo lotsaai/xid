@@ -74,6 +74,9 @@ else:
 
 Core 的 `__Host-xid.rt.*` cookie 是 opaque session handle,SDK 不会扫描或本地验证它。应用
 如需自己的 JWT cookie fallback,必须在构造时显式传入 `cookie_name`。
+Browsers send the JWT as `Authorization: Bearer` or use the same-origin Core exchange. The cookie
+option is compatibility input for non-browser callers that set the `Cookie` header themselves: an
+ML-DSA-65 signature alone exceeds 4,096 bytes, so a browser cannot hold the JWT in a cookie.
 
 ### 将 Core browser session 交换为 JWT
 
@@ -148,7 +151,7 @@ async def me(claims: TokenClaims = Depends(require_auth)):
 | tenant_id          | str / None                        | None                   | When set, require an exact signed tenant ID. |
 | jwks_ttl           | int                               | 3600                   | JWKS 内存缓存 TTL(秒)                               |
 | http_timeout       | float                             | 10.0                   | JWKS 拉取超时(秒)                                   |
-| cookie_name        | str / None                        | None                   | 应用自有 JWT cookie 名;None 时禁用 cookie fallback |
+| cookie_name        | str / None                        | None                   | 应用自有 JWT cookie 名;None 时禁用 cookie fallback; non-browser compatibility only |
 | leeway             | int                               | 0                      | JWT exp/iat 时钟偏差容忍(秒)                        |
 | nbf_leeway_seconds | int / None                        | None                   | nbf 独立 leeway;None 时与 `leeway` 相同             |
 | preset_jwks        | dict / None                       | None                   | 预置 JWKS 文档,跳过 HTTP 拉取                       |
@@ -167,7 +170,7 @@ Classical JWTs, ID tokens and sender-constrained tokens are not accepted.
 ### `await client.authenticate_request(headers, cookies, *, audience) -> AuthStatus`
 
 默认从 Bearer header 提取并验证 token。仅在显式配置 `cookie_name` 时读取该应用自有 JWT
-cookie。不抛异常,通过 `AuthStatus.authenticated` 判断。
+cookie (non-browser callers only)。不抛异常,通过 `AuthStatus.authenticated` 判断。
 
 ### `await client.exchange_session_token(*, incoming_request_url, cookie_header, endpoint, http_client) -> str`
 

@@ -13,7 +13,7 @@
 
 - **networkless JWT 验证**:从 `/jwks` 拉取 JWKS 后在本地验签(带内存缓存,TTL 1 小时),无需每次请求调用 XID API。
 - **请求认证**:默认只读取 `Authorization: Bearer`;只有显式调用
-  `with_session_cookie` 时才读取应用自己持有的 JWT cookie。
+  `with_session_cookie` 时才读取应用自己持有的 JWT cookie (non-browser callers only).
 - **Core session exchange**:将完整 `Cookie` header 只转发到 exact same-origin
   `POST /v1/sessions/token`,换取 short-lived JWT。不会扫描或本地验证
   `__Host-xid.rt.*` opaque Core browser session cookie。
@@ -90,12 +90,9 @@ async fn handle_request(client: &XidClient, raw_headers: Vec<(String, String)>) 
 }
 ```
 
-如需应用自有 JWT cookie fallback,显式配置:
-
-```rust
-let config = XidClientConfig::new("https://xid.dev")
-    .with_session_cookie("__Host-myapp.xid-jwt");
-```
+`with_session_cookie(name)` enables the application JWT cookie fallback. Browsers send the JWT as `Authorization: Bearer` or use the same-origin Core exchange. The cookie
+option is compatibility input for non-browser callers that set the `Cookie` header themselves: an
+ML-DSA-65 signature alone exceeds 4,096 bytes, so a browser cannot hold the JWT in a cookie.
 
 Core 的 `__Host-xid.rt.*` cookie 是 opaque session handle,不能作为 JWT 验证。
 
@@ -150,7 +147,7 @@ fn handle_webhook(headers: Vec<(String, String)>, body: &[u8]) {
 | --------------------------- | ----------------------------------- |
 | `new(issuer)`               | 最小构造,指定 XID issuer            |
 | `with_audience(aud)`        | 设置期望的 audience(aud claim 校验) |
-| `with_session_cookie(name)` | 显式设置应用自有 JWT cookie 名称;默认关闭 |
+| `with_session_cookie(name)` | 显式设置应用自有 JWT cookie 名称;默认关闭; non-browser compatibility only |
 | `with_leeway(seconds)`      | 设置 exp/nbf 宽松窗口(秒)           |
 
 ### `XidClient`

@@ -230,7 +230,7 @@ test('committed AST exhausts every audited contract without legacy source access
     path.join(SITE_ROOT, 'src/content-source/docs/message-descriptors.ts'),
     'utf8',
   )
-  assert.equal(committedDescriptors, renderMessageDescriptors(committed))
+  assert.equal(committedDescriptors, await renderMessageDescriptors(committed))
   assert.equal(committedDescriptors.match(/\/\*i18n\*\//g)?.length, committed.messageCatalog.length)
   assert.doesNotThrow(() => assertDocumentMessageIds(committed))
   for (const entry of committed.messageCatalog) {

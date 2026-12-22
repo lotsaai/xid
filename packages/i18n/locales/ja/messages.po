@@ -1348,8 +1348,8 @@ msgid "<0>Claims</0> embeds <1>jwt.RegisteredClaims</1> and adds <2>ClientID</2>
 msgstr "<0>Claims</0> は <1>jwt.RegisteredClaims</1> を埋め込み、<2>ClientID</2>、<3>Scope</3>、<4>AMR</4>、<5>ACR</5>、<6>OrgID</6>、<7>OrgSlug</7> を追加します。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "<0>createXidServerMiddleware</0> returns an H3 handler that verifies a Bearer or explicit application JWT and writes <1>event.context.xidAuth</1>. Configure same-origin Core sessions through <2>sessionTokenExchange</2>; H3 v1 relative URLs also require a trusted <3>requestOrigin</3>. Place the file in <4>server/middleware/</4> for global Nitro registration."
-msgstr "<0>createXidServerMiddleware</0> は Bearer または明示的なアプリケーション JWT を検証し、<1>event.context.xidAuth</1> に書き込む H3 ハンドラーを返します。同一オリジンの Core セッションは <2>sessionTokenExchange</2> で設定し、H3 v1 の相対 URL では信頼済みの <3>requestOrigin</3> も必要です。Nitro がグローバルミドルウェアとして登録するよう <4>server/middleware/</4> に配置してください。"
+msgid "<0>createXidServerMiddleware</0> returns an H3 handler that verifies a Bearer JWT and writes <1>event.context.xidAuth</1>. Configure same-origin Core sessions through <2>sessionTokenExchange</2>; H3 v1 relative URLs also require a trusted <3>requestOrigin</3>. Place the file in <4>server/middleware/</4> for global Nitro registration."
+msgstr "<0>createXidServerMiddleware</0> は Bearer JWT を検証し、<1>event.context.xidAuth</1> に書き込む H3 ハンドラーを返します。同一オリジンの Core セッションは <2>sessionTokenExchange</2> で設定し、H3 v1 の相対 URL では信頼済みの <3>requestOrigin</3> も必要です。Nitro がグローバルミドルウェアとして登録するよう <4>server/middleware/</4> に配置してください。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "<0>event.context.xidAuth</0> is server-side only and is never sent to the browser."
@@ -1364,8 +1364,8 @@ msgid "<0>GET /auth/config</0> returns the public Hosted Auth configuration for 
 msgstr "<0>GET /auth/config</0> は組織の公開 Hosted Auth 設定を返します。プロバイダーのシークレットと無効なプロバイダーはブラウザーに返されません。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "<0>getAuth</0> verifies a Bearer token, explicit application JWT cookie, optional same-origin Core exchange, or the configured Remix session JWT, then returns an <1>AuthResult</1>. <2>requireAuth</2> throws a 302 redirect to <3>redirectPath</3> when unauthenticated."
-msgstr "<0>getAuth</0> は Bearer トークン、明示的なアプリケーション JWT Cookie、任意の同一オリジン Core exchange、または設定済み Remix セッション JWT を検証し、<1>AuthResult</1> を返します。<2>requireAuth</2> は未認証時に <3>redirectPath</3> への 302 リダイレクトをスローします。"
+msgid "<0>getAuth</0> verifies a Bearer token, optional same-origin Core exchange, or the JWT held in the configured Remix server-side session, then returns an <1>AuthResult</1>. <2>requireAuth</2> throws a 302 redirect to <3>redirectPath</3> when unauthenticated."
+msgstr "<0>getAuth</0> は Bearer トークン、任意の同一オリジン Core exchange、または設定済み Remix サーバーサイドセッションに保持された JWT を検証し、<1>AuthResult</1> を返します。<2>requireAuth</2> は未認証時に <3>redirectPath</3> への 302 リダイレクトをスローします。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "<0>getToken()</0> returns a short-lived JWT (60 s) cached only in memory by <1>TokenManager</1> in <2>@xid-kit/core</2>."
@@ -1436,8 +1436,8 @@ msgid "<0>XidError</0> uses <1>thiserror</1> for structured error variants inclu
 msgstr "<0>XidError</0> は <1>thiserror</1> を使って <2>JwtValidation</2>、<3>JwksFetch</3>、<4>KeyNotFound</4>、<5>IssuerMismatch</5>、webhook 固有のバリアントを含む構造化エラーバリアントを定義します。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "<0>xidMiddleware()</0> verifies a Bearer or explicit application JWT on the Edge Runtime. For a same-origin Core session, it exchanges the opaque cookie through <1>/v1/sessions/token</1>, verifies the returned JWT, and injects auth state into downstream server request headers."
-msgstr "<0>xidMiddleware()</0> は Edge Runtime で Bearer または明示的なアプリケーション JWT を検証します。同一オリジンの Core セッションでは、opaque Cookie を <1>/v1/sessions/token</1> で交換し、返された JWT を検証して認証状態を下流のサーバーリクエストヘッダーに注入します。"
+msgid "<0>xidMiddleware()</0> verifies a Bearer JWT on the Edge Runtime. For a same-origin Core session, it exchanges the opaque cookie through <1>/v1/sessions/token</1>, verifies the returned JWT, and injects auth state into downstream server request headers."
+msgstr "<0>xidMiddleware()</0> は Edge Runtime で Bearer JWT を検証します。同一オリジンの Core セッションでは、opaque Cookie を <1>/v1/sessions/token</1> で交換し、返された JWT を検証して認証状態を下流のサーバーリクエストヘッダーに注入します。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "1 hour"
@@ -1730,8 +1730,8 @@ msgid "Access token lifetime in minutes"
 msgstr "アクセストークンの有効期間（分）"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Access tokens are stored in <0>HttpOnly</0> session cookies; they are never written to <1>localStorage</1>."
-msgstr "アクセストークンは <0>HttpOnly</0> セッション Cookie に保存されます。<1>localStorage</1> には書き込まれません。"
+msgid "Access tokens are stored in the application's server-side session strategy; the browser holds only a signed <0>HttpOnly</0> session-ID cookie, and tokens are never written to <1>localStorage</1> or <2>sessionStorage</2>."
+msgstr "アクセストークンはアプリケーションのサーバーサイドセッション戦略に保存されます。ブラウザーが保持するのは署名付きの <0>HttpOnly</0> セッション ID Cookie のみで、トークンが <1>localStorage</1> や <2>sessionStorage</2> に書き込まれることはありません。"
 
 #: apps/console/src/routes/org/AuthPolicySessionsSection.tsx
 msgid "Access tokens: 1 minute to 24 hours. Refresh tokens rotate on every use; reusing an old one signs out the whole chain. Leave a field empty to use the instance default."
@@ -2724,8 +2724,8 @@ msgid "Application type"
 msgstr "アプリケーションの種類"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Application-owned JWT cookie name; disabled unless explicitly configured"
-msgstr "アプリケーション所有の JWT cookie 名。明示的に設定した場合のみ有効"
+msgid "Application-owned JWT cookie name for non-browser HTTP clients that set the Cookie header themselves; disabled unless explicitly configured"
+msgstr "Cookie ヘッダーを自ら設定する非ブラウザー HTTP クライアント向けの、アプリケーション所有の JWT cookie 名。明示的に設定した場合のみ有効"
 
 #: apps/console/src/components/layout/ConsoleCommandMenu.tsx
 #: apps/console/src/components/layout/nav-data.ts
@@ -4020,8 +4020,8 @@ msgid "Configuration options"
 msgstr "設定オプション"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Configure an application-owned JWT cookie name; disabled by default."
-msgstr "アプリケーション所有の JWT cookie 名を設定します。デフォルトでは無効です。"
+msgid "Configure an application-owned JWT cookie name for non-browser HTTP clients that set the Cookie header themselves; disabled by default."
+msgstr "Cookie ヘッダーを自ら設定する非ブラウザー HTTP クライアント向けに、アプリケーション所有の JWT cookie 名を設定します。デフォルトでは無効です。"
 
 #: apps/console/src/routes/console/ConsoleEntryRoutes.tsx
 msgid "Configure authentication, provider connections, enterprise identity, and organization presentation."
@@ -10784,8 +10784,8 @@ msgid "Optional. Needs the app's signing certificate below."
 msgstr "任意。下のアプリ署名証明書が必要です。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Options for authenticateRequest: jwtKey, issuer, audience, authorizedParties, clockToleranceSec, now, jwtCookieName, sessionTokenExchange"
-msgstr "authenticateRequest のオプション: jwtKey、issuer、audience、authorizedParties、clockToleranceSec、now、jwtCookieName、sessionTokenExchange"
+msgid "Options for authenticateRequest: jwtKey, issuer, audience, authorizedParties, clockToleranceSec, now, sessionTokenExchange"
+msgstr "authenticateRequest のオプション: jwtKey、issuer、audience、authorizedParties、clockToleranceSec、now、sessionTokenExchange"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Options for getToken: skipCache, leewaySeconds, signal"
@@ -10804,8 +10804,8 @@ msgid "Options for xidClient"
 msgstr "xidClient のオプション"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Options for xidMiddleware: jwtKey, issuer, jwtCookieName, sessionTokenExchange, protectedRoutes, publicRoutes"
-msgstr "xidMiddleware のオプション：jwtKey、issuer、jwtCookieName、sessionTokenExchange、protectedRoutes、publicRoutes"
+msgid "Options for xidMiddleware: jwtKey, issuer, sessionTokenExchange, protectedRoutes, publicRoutes"
+msgstr "xidMiddleware のオプション：jwtKey、issuer、sessionTokenExchange、protectedRoutes、publicRoutes"
 
 #: apps/console/src/routes/org/BrandPreview.tsx
 #: apps/server/src/routes/sign-in/IdentifierStep.tsx
@@ -11072,8 +11072,8 @@ msgid "Package status is <0>Current package</0>. Main process app, contextBridge
 msgstr "パッケージステータス：<0>現行パッケージ</0>。メインプロセスアプリ、contextBridge プリロード、レンダラー側ブリッジが実装済みです。本番インフラでの実際の IdP ラウンドトリップはまだ手動検証待ちです。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Package status is <0>Current package</0>. Remix loader/action auth helpers, cookie session integration, and OAuth callback handler are implemented. A real IdP round-trip on production infrastructure is still pending manual verification."
-msgstr "パッケージステータス：<0>現行パッケージ</0>。Remix ローダー/アクション認証ヘルパー、Cookie セッション統合、OAuth コールバックハンドラーが実装済みです。本番インフラでの実際の IdP ラウンドトリップはまだ手動検証待ちです。"
+msgid "Package status is <0>Current package</0>. Remix loader/action auth helpers, server-side session integration, and OAuth callback handler are implemented. A real IdP round-trip on production infrastructure is still pending manual verification."
+msgstr "パッケージステータス：<0>現行パッケージ</0>。Remix ローダー/アクション認証ヘルパー、サーバーサイドセッション統合、OAuth コールバックハンドラーが実装済みです。本番インフラでの実際の IdP ラウンドトリップはまだ手動検証待ちです。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Package status is <0>Current package</0>. SolidJS context provider, signal-based primitives, and headless components are implemented. A real IdP round-trip on production infrastructure is still pending manual verification."
@@ -12515,12 +12515,12 @@ msgid "Remix"
 msgstr "Remix"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Remix cookie session storage for XID tokens"
-msgstr "XID トークン用の Remix Cookie セッションストレージ"
+msgid "Remix loader and action server helpers, server-side session storage, and OAuth callback handler with React SDK re-exports."
+msgstr "Remix ローダーとアクションサーバーヘルパー、サーバーサイドセッションストレージ、React SDK の再エクスポートを含む OAuth コールバックハンドラー。"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Remix loader and action server helpers, cookie session storage, and OAuth callback handler with React SDK re-exports."
-msgstr "Remix ローダーとアクションサーバーヘルパー、Cookie セッションストレージ、React SDK の再エクスポートを含む OAuth コールバックハンドラー。"
+msgid "Remix server-side session storage for XID tokens"
+msgstr "XID トークン用の Remix サーバーサイドセッションストレージ"
 
 #: apps/console/src/routes/org/OrgRoles.tsx
 #: apps/console/src/routes/org/OrgSocialProviders.tsx
@@ -15978,6 +15978,10 @@ msgstr "コードは {minutes} 分で期限切れになります。"
 msgid "The condition must be a JSON object."
 msgstr "条件は JSON オブジェクトである必要があります。"
 
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "The configured JWT cookie is a compatibility reader only for non-browser HTTP clients that set the Cookie header themselves. An ML-DSA-65 signature alone exceeds the 4,096-byte browser cookie limit, so a browser cannot store this JWT in a cookie; browser sessions use the opaque Core cookie exchange above."
+msgstr "設定された JWT Cookie は、Cookie ヘッダーを自ら設定する非ブラウザー HTTP クライアント向けの互換リーダーにすぎません。ML-DSA-65 署名だけでブラウザーの Cookie 上限である 4,096 バイトを超えるため、ブラウザーはこの JWT を Cookie に保存できません。ブラウザーセッションでは前述の opaque Core Cookie 交換を使用します。"
+
 #: packages/i18n/src/messages.ts
 msgid "The cryptographic signature could not be verified."
 msgstr "暗号署名を検証できませんでした。"
@@ -18011,8 +18015,8 @@ msgid "Verify {domain}"
 msgstr "{domain} を確認"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Verify a Bearer or explicit application JWT from an incoming <0>Request</0>. A same-origin Core browser session is first exchanged through <1>/v1/sessions/token</1>; its opaque refresh cookie is never verified locally."
-msgstr "受信 <0>Request</0> の Bearer または明示的なアプリケーション JWT を検証します。同一オリジンの Core ブラウザーセッションは最初に <1>/v1/sessions/token</1> で交換され、opaque refresh Cookie がローカルで検証されることはありません。"
+msgid "Verify a Bearer JWT from an incoming <0>Request</0>. A same-origin Core browser session is first exchanged through <1>/v1/sessions/token</1>; its opaque refresh cookie is never verified locally."
+msgstr "受信 <0>Request</0> の Bearer JWT を検証します。同一オリジンの Core ブラウザーセッションは最初に <1>/v1/sessions/token</1> で交換され、opaque refresh Cookie がローカルで検証されることはありません。"
 
 #: apps/console/src/routes/platform/AuditChainVerifyPanel.tsx
 msgid "Verify a chain"
@@ -18028,8 +18032,8 @@ msgid "Verify and continue"
 msgstr "確認して続行"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Verify Bearer or explicit app JWT credentials, with optional same-origin Core session exchange"
-msgstr "Bearer または明示的なアプリケーション JWT credential を検証し、任意で同一オリジン Core セッションを交換します"
+msgid "Verify Bearer JWT credentials, with optional same-origin Core session exchange"
+msgstr "Bearer JWT credential を検証し、任意で同一オリジン Core セッションを交換します"
 
 #: apps/console/src/routes/platform/AuditChainVerifyPanel.tsx
 msgid "Verify chain"

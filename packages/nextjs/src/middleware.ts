@@ -73,7 +73,11 @@ export type XidMiddlewareOptions = {
   publicRoutes?: readonly string[]
   supportedLocales?: readonly string[]
   defaultLocale?: string
-  // 应用 short-lived JWT cookie；Core 的 opaque refresh cookie 不得填这里。
+  /**
+   * @deprecated Non-browser callers that set `Cookie` themselves. No default; never a Core
+   * `__Host-xid.rt.*` name. An ML-DSA-65 signature alone exceeds 4,096 bytes, so browsers use
+   * Bearer, same-origin `sessionTokenExchange`, or a server-side session.
+   */
   jwtCookieName?: string
   // 同源 Core cookie -> JWT exchange；endpoint 须与当前请求 exact same-origin。
   sessionTokenExchange?: SessionTokenExchangeOptions

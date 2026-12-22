@@ -1,4 +1,4 @@
-<!-- xid-translation source=docs/design/05-users-sessions.md source-commit=working-tree source-blob=fe0d2e02702a34d962ad1428b7c792c15a489a24 -->
+<!-- xid-translation source=docs/design/05-users-sessions.md source-commit=working-tree source-blob=66d985d4367f5f6ef9f957a00ea713c42e5d824e -->
 
 > Translation of `docs/design/05-users-sessions.md` at commit `5d55b0c`. The English version is authoritative.
 > 本文是 [`docs/design/05-users-sessions.md`](../../design/05-users-sessions.md) 的中文翻译,英文版为准。两版不一致时以英文版为准。
@@ -379,8 +379,9 @@ __Host-xid.rt.01HZ9K3T = {refresh_token_B}; Path=/; Secure; HttpOnly; SameSite=L
 4. `POST /v1/sessions/active` 接收 `{sessionId}`，校验对应的浏览器 refresh cookie 后更新 `__Host-xid.active`。SDK 清理派生 token 与 organization cache，再重拉 `/v1/me`。
 5. `POST /v1/sessions/token` 始终使用 active 且已校验的 cookie session，返回 `{token}`。`POST /auth/sign-out` 撤销该 session，清理对应 refresh cookie 和 active pointer；随后 `/v1/me` 会选择剩余的有效浏览器 session。
 6. Server/framework SDK 绝不把 `__Host-xid.rt.*` 当成 JWT。同源部署把 Cookie header 交给
-   Core session-token endpoint,并只验签返回的 short-lived JWT。不同源应用必须使用显式
-   Bearer 或应用自有 JWT cookie handoff,永远不接收 Core opaque refresh token。
+   Core session-token endpoint,并只验签返回的 short-lived JWT。不同源应用以
+   `Authorization: Bearer` 发送 JWT,永远不接收 Core opaque refresh token。签名后的 ML-DSA-65 JWT
+   不能作为浏览器 cookie 值:仅签名就超过 4,096 字节。
 
 **Org 上下文切换（同 session 内切 active_org）：**
 

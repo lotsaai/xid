@@ -61,8 +61,12 @@ $xid = new XidClient([
 ```
 
 默认不读取任何 cookie。只有显式设置
-`'cookie_name' => '__Host-myapp.xid-jwt'` 时,请求认证才会读取这个应用自己持有的 JWT
-cookie。`__Host-xid.rt.*` 是 opaque Core browser session,SDK 不会扫描或本地验证它。
+`'cookie_name'` 时,请求认证才会读取这个应用自己持有的 JWT
+cookie。
+Browsers send the JWT as `Authorization: Bearer` or use the same-origin Core exchange. The cookie
+option is compatibility input for non-browser callers that set the `Cookie` header themselves: an
+ML-DSA-65 signature alone exceeds 4,096 bytes, so a browser cannot hold the JWT in a cookie.
+`__Host-xid.rt.*` 是 opaque Core browser session,SDK 不会扫描或本地验证它。
 
 ### 2. 验证 JWT access token
 
@@ -186,7 +190,7 @@ new XidClient(array $config)
 | `cache`        | CacheInterface\|null | 否   | null            | PSR-16 缓存实现             |
 | `jwks_ttl`     | int                  | 否   | 3600            | JWKS 缓存 TTL(秒)           |
 | `clock_leeway` | int                  | 否   | 0               | JWT 时钟偏差容忍(秒)        |
-| `cookie_name`  | string\|null          | 否   | null            | 应用自有 JWT cookie;null 禁用 fallback |
+| `cookie_name`  | string\|null          | 否   | null            | 应用自有 JWT cookie;null 禁用 fallback; non-browser compatibility only |
 | `http_client`  | ClientInterface\|null | 否  | null            | PSR-18 HTTP client(JWKS)    |
 | `request_factory` | RequestFactoryInterface\|null | 否 | null     | 与 http_client 配套         |
 | `logger`       | LoggerInterface\|null | 否  | null            | JWKS 失败时记录 warning     |

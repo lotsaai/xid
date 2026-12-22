@@ -35,6 +35,11 @@ type AuthenticateRequestFn = (
     issuer: string
     audience: string
     authorizedParties?: readonly string[]
+    /**
+     * @deprecated Non-browser callers that set `Cookie` themselves. No default; never a Core
+     * `__Host-xid.rt.*` name. An ML-DSA-65 signature alone exceeds 4,096 bytes, so browsers use
+     * Bearer, same-origin `sessionTokenExchange`, or a server-side session.
+     */
     jwtCookieName?: string
     sessionTokenExchange?: {
       endpoint?: string
@@ -50,7 +55,11 @@ export type HandleXidOptions = {
   issuer: string
   audience: string
   authorizedParties?: readonly string[]
-  // 应用侧 short-lived JWT cookie，无库内默认名
+  /**
+   * @deprecated Non-browser callers that set `Cookie` themselves. No default; never a Core
+   * `__Host-xid.rt.*` name. An ML-DSA-65 signature alone exceeds 4,096 bytes, so browsers use
+   * Bearer, same-origin `sessionTokenExchange`, or a server-side session.
+   */
   jwtCookieName?: string
   // 同源 Core opaque cookie 换 short-lived JWT
   sessionTokenExchange?: {

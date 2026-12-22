@@ -80,7 +80,7 @@ describe('authenticateRequest', () => {
     expect(state).toEqual({ isSignedIn: false, reason: 'no_token' })
   })
 
-  it('honors an explicitly configured application JWT cookie', async () => {
+  it('honors the deprecated jwtCookieName for a non-browser synthetic Cookie header', async () => {
     const key = await makeMlDsaKey('kid_1')
     const token = await mintToken(key, payload())
     const request = new Request('https://app.example.com/api', {
@@ -96,7 +96,7 @@ describe('authenticateRequest', () => {
     expect(state.isSignedIn).toBe(true)
   })
 
-  it('prefers the Authorization header over the application JWT cookie', async () => {
+  it('prefers the Authorization header over the deprecated non-browser JWT cookie', async () => {
     const headerKey = await makeMlDsaKey('kid_header')
     const cookieKey = await makeMlDsaKey('kid_cookie')
     const headerToken = await mintToken(headerKey, payload({ sub: 'header_user' }))
@@ -123,6 +123,9 @@ describe('authenticateRequest', () => {
   it('exchanges an opaque Core cookie at an exact same-origin endpoint before verifying', async () => {
     const key = await makeMlDsaKey('kid_exchange')
     const token = await mintToken(key, payload({ sub: 'exchanged_user' }))
+    // The signature alone exceeds the 4,096-byte browser cookie limit, so browsers use exchange or Bearer.
+    const signature = token.split('.')[2] ?? ''
+    expect(new TextEncoder().encode(signature).byteLength).toBeGreaterThan(4096)
     const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       expect(String(input)).toBe('https://app.example.com/v1/sessions/token')
       expect(init?.method).toBe('POST')
@@ -148,6 +151,7 @@ describe('authenticateRequest', () => {
       },
     })
 
+    expect(request.headers.get('cookie')).not.toContain(signature)
     expect(state.isSignedIn).toBe(true)
     if (state.isSignedIn) {
       expect(state.userId).toBe('exchanged_user')

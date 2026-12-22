@@ -13,7 +13,7 @@ XID Identity Platform 的 .NET 服务端 SDK。目标运行时 net8.0。
 职责范围:
 
 - ML-DSA-65 access token verification with a trusted HTTPS JWKS cache
-- 请求认证(默认 Authorization: Bearer;应用自有 JWT cookie 必须显式配置)
+- 请求认证(默认 Authorization: Bearer;应用自有 JWT cookie 必须显式配置, non-browser callers only)
 - Core opaque browser session -> short-lived JWT 显式 exchange
 - webhook 验证(svix 风格 HMAC-SHA256 + 5 分钟时间窗防重放)
 
@@ -52,7 +52,11 @@ builder.Services.AddXid(options =>
 ```
 
 默认不读取任何 cookie。只有设置
-`SessionCookieName = "__Host-myapp.xid-jwt"` 时才读取应用自己持有的 JWT cookie。
+`SessionCookieName` 时才读取应用自己持有的 JWT cookie。
+Browsers send the JWT as `Authorization: Bearer` or use the same-origin Core exchange. The cookie
+option is compatibility input for non-browser callers that set the `Cookie` header themselves: an
+ML-DSA-65 signature alone exceeds 4,096 bytes, so a browser cannot hold the JWT in a cookie.
+
 `__Host-xid.rt.*` 是 opaque Core browser session,SDK 不会扫描或本地验证它。
 
 ```csharp
@@ -154,7 +158,7 @@ app.MapPost("/webhooks/xid", async (HttpRequest req, XidClient xid) =>
 | `Audience`               | `string?`  | null        | Required resource audience for access token verification.             |
 | `JwksUri`                | `string?`  | null        | 自定义 JWKS endpoint;null 时自动构造为 `{Issuer}/jwks` |
 | `JwksTtl`                | `TimeSpan` | 1 小时      | JWKS 内存缓存有效期                                    |
-| `SessionCookieName`      | `string?`  | null        | 应用自有 JWT cookie;null 禁用 fallback                 |
+| `SessionCookieName`      | `string?`  | null        | 应用自有 JWT cookie;null 禁用 fallback; non-browser compatibility only |
 | `ClockSkew`              | `TimeSpan` | 5 分钟      | JWT exp/nbf 时钟偏差容忍                               |
 | `WebhookToleranceWindow` | `TimeSpan` | 5 分钟      | Webhook 时间窗防重放                                   |
 

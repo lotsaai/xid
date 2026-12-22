@@ -70,8 +70,11 @@ This quickstart assumes the application and Core session-token route share an or
 `POST /v1/sessions/token` on that same origin and verifies only the returned short-lived JWT.
 
 If the application is on another origin, hand a short-lived JWT to the server as
-`Authorization: Bearer <token>`, or use an application-owned JWT cookie with `jwtCookieName`. Never
-copy a Core refresh cookie to the application origin.
+`Authorization: Bearer <token>`. For browser navigation, keep the application's own opaque
+server-side session (a small session-ID cookie) and attach the JWT from it on the server. Never
+copy a Core refresh cookie to the application origin. Do not
+store the JWT in a browser cookie: an ML-DSA-65 signature alone exceeds 4,096 bytes. The deprecated
+`jwtCookieName` option remains only for non-browser callers that set a `Cookie` header themselves.
 
 ## Quickstart: App Router
 
@@ -107,7 +110,7 @@ export const getServerSideProps = async (ctx) => {
 | Export                 | Kind     | Description                                                                                                                                   |
 | ---------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | `xidMiddleware`        | function | Edge Runtime middleware: verifies session JWT networklessly, injects auth state into request headers for server components and route handlers |
-| `XidMiddlewareOptions` | type     | Options include jwtKey, issuer, route protection, jwtCookieName, and same-origin sessionTokenExchange                                         |
+| `XidMiddlewareOptions` | type     | Options include jwtKey, issuer, route protection, same-origin sessionTokenExchange, and deprecated non-browser jwtCookieName                  |
 
 ### Server helpers
 
