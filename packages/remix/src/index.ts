@@ -57,6 +57,8 @@ export type {
   XidSession,
   XidSessionStorage,
   XidSessionStorageOptions,
+  XidSessionData,
+  XidSessionIdStorageStrategy,
   PaginationParams,
   PaginatedResponse,
 } from './types'
