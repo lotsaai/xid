@@ -1,4 +1,4 @@
-<!-- xid-translation source=docs/design/03-oidc-oauth.md source-commit=934d4a0 source-blob=c4db2901d6e205a9aec9e1f570eb8cb529eb5932 -->
+<!-- xid-translation source=docs/design/03-oidc-oauth.md source-commit=656fb9c source-blob=53b095c1c982a22b5b2e4e73a2eeb934fac6381b -->
 
 > Translation of `docs/design/03-oidc-oauth.md` at commit `5d55b0c`. The English version is authoritative.
 > 本文是 [`docs/design/03-oidc-oauth.md`](../../design/03-oidc-oauth.md) 的中文翻译,英文版为准。两版不一致时以英文版为准。
@@ -168,7 +168,7 @@ logout_token 恒含 sid(另含 sub),签名用与 ID token 相同的 active ML-DS
 
 # 实现规格(可编码级)
 
-以下章节把第 1-8 节的架构决策落到逐步流程、字段、错误码、状态机、字节级规格。读者无需追问即可写出可上线、合规的代码。所有流程默认已通过中间件拿到 TenantContext(见 tenant-context rule),后文出现的 `ctx` 即 TenantContext,持有 `tenantId / issuer / signingKeys / rpId / policy`。
+以下章节把第 1-8 节的架构决策落到逐步流程、字段、错误码、状态机、字节级规格。读者无需追问即可写出可上线、合规的代码。所有流程默认已通过中间件拿到 TenantContext(见 tenant-context rule),后文出现的 `ctx` 即 TenantContext,持有 `tenantId / issuer / pqSigningKeys / rpId / policy`。
 
 ## 9. /token 端点实现规格
 
