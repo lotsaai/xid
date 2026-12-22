@@ -52,7 +52,7 @@ function cookieHeader(setCookie: string): string {
   return setCookie.split(';')[0] as string
 }
 
-function stubTokenEndpoint(accessToken: string): void {
+function stubTokenEndpoint(accessToken: string, refreshToken?: string | null): void {
   vi.stubGlobal(
     'fetch',
     vi.fn().mockResolvedValue(
@@ -61,7 +61,7 @@ function stubTokenEndpoint(accessToken: string): void {
           access_token: accessToken,
           token_type: 'Bearer',
           expires_in: 3600,
-          refresh_token: 'rt_opaque_refresh',
+          ...(refreshToken === null ? {} : { refresh_token: refreshToken ?? 'rt_opaque_refresh' }),
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
       ),
@@ -69,8 +69,11 @@ function stubTokenEndpoint(accessToken: string): void {
   )
 }
 
-async function startSignIn(storage: ReturnType<typeof createXidSessionStorage>): Promise<string> {
-  const session = await storage.getSession(null)
+async function startSignIn(
+  storage: ReturnType<typeof createXidSessionStorage>,
+  cookie: string | null = null,
+): Promise<string> {
+  const session = await storage.getSession(cookie)
   session.set('xid:oauth_state', 'state_rt')
   session.set('xid:code_verifier', 'verifier_rt')
   session.set('xid:return_to', '/orders')
@@ -256,5 +259,81 @@ describe('createXidSessionStorage with a server-side strategy', () => {
       data: {},
     }
     await expect(storage.commitSession(foreign)).rejects.toThrow(TypeError)
+  })
+
+  it('re-login without a new refresh token drops the previous tokens and keeps app state', async () => {
+    const key = await makeMlDsaKey('kid_relogin')
+    const oldToken = await mintAccessToken(key)
+    const newToken = await mintAccessToken(key)
+    expect(newToken).not.toBe(oldToken)
+
+    const strategy = makeTestStrategy()
+    const storage = createXidSessionStorage({ secret: SECRET, strategy })
+    const existing = await storage.getSession(null)
+    existing.set(XID_SESSION_ACCESS_TOKEN_KEY, oldToken)
+    existing.set(XID_SESSION_REFRESH_TOKEN_KEY, 'rt_previous')
+    const oldCookie = cookieHeader(await storage.commitSession(existing))
+    const oldId = [...strategy.records.keys()][0] as string
+
+    const prelogin = await startSignIn(storage, oldCookie)
+    expect(prelogin).toBe(oldCookie)
+    stubTokenEndpoint(newToken, null)
+
+    const result = await handleCallback(callbackRequest(prelogin), {
+      clientId: 'client_test',
+      redirectUri: REDIRECT_URI,
+      sessionStorage: storage,
+    })
+    expect(result.ok).toBe(true)
+
+    expect(strategy.records.has(oldId)).toBe(false)
+    expect(strategy.records.size).toBe(1)
+    const [, record] = [...strategy.records.entries()][0] as [string, TestRecord]
+    expect(record.data).toEqual({
+      'app:theme': 'dark',
+      [XID_SESSION_ACCESS_TOKEN_KEY]: newToken,
+    })
+  })
+
+  it('rejects a real session issued by another storage instance on commit and destroy', async () => {
+    const strategyA = makeTestStrategy()
+    const strategyB = makeTestStrategy()
+    const storageA = createXidSessionStorage({ secret: SECRET, strategy: strategyA })
+    const storageB = createXidSessionStorage({ secret: SECRET, strategy: strategyB })
+
+    const fresh = await storageA.getSession(null)
+    fresh.set('app:theme', 'dark')
+    await expect(storageB.commitSession(fresh)).rejects.toThrow(TypeError)
+
+    const cookie = cookieHeader(await storageA.commitSession(fresh))
+    const stored = await storageA.getSession(cookie)
+    const storedId = [...strategyA.records.keys()][0] as string
+    await expect(storageB.commitSession(stored)).rejects.toThrow(TypeError)
+    await expect(storageB.destroySession(stored)).rejects.toThrow(TypeError)
+
+    expect(strategyB.records.size).toBe(0)
+    expect(strategyA.records.has(storedId)).toBe(true)
+    await storageA.destroySession(stored)
+    expect(strategyA.records.size).toBe(0)
+  })
+
+  it.each([
+    ['an empty secret array', []],
+    ['an empty secret', ''],
+    ['a whitespace secret', '   '],
+    ['a blank secret among valid ones', [SECRET, ' ']],
+  ])('rejects %s at construction', (_label, secret) => {
+    expect(() =>
+      createXidSessionStorage({
+        secret: secret as string | string[],
+        strategy: makeTestStrategy(),
+      }),
+    ).toThrow(/non-blank secret/)
+  })
+
+  it('rejects a missing strategy at construction', () => {
+    expect(() =>
+      createXidSessionStorage({ secret: SECRET } as Parameters<typeof createXidSessionStorage>[0]),
+    ).toThrow(/server-side strategy/)
   })
 })

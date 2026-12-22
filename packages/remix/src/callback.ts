@@ -1,6 +1,10 @@
 // OAuth callback：强制 state（CSRF）与 PKCE code_verifier；return_to 仅允许相对路径防开放重定向；公开客户端 token 请求不含 client_secret。
 
-import { XID_SESSION_RETURN_TO_KEY } from './types'
+import {
+  XID_SESSION_ACCESS_TOKEN_KEY,
+  XID_SESSION_REFRESH_TOKEN_KEY,
+  XID_SESSION_RETURN_TO_KEY,
+} from './types'
 import type { XidSessionStorage } from './types'
 import { setTokensInSession } from './session'
 
@@ -112,9 +116,11 @@ export async function handleCallback(
   session.unset(XID_SESSION_RETURN_TO_KEY)
 
   // Rotate the session ID on sign-in to prevent fixation: carry the remaining state into a new
-  // record, then delete the pre-login record before persisting the tokens.
+  // record, then delete the pre-login record before persisting the tokens. Previous tokens are never
+  // carried over, so a response without refresh_token cannot pair a new access token with an old one.
   const authenticated = await options.sessionStorage.getSession(null)
   for (const [key, value] of Object.entries(session.data)) {
+    if (key === XID_SESSION_ACCESS_TOKEN_KEY || key === XID_SESSION_REFRESH_TOKEN_KEY) continue
     authenticated.set(key, value)
   }
   setTokensInSession(authenticated, {

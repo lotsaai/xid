@@ -50,7 +50,19 @@ async function getRemixNode(): Promise<RemixNodeModule> {
 // 首次 getSession/commit/destroy 时才动态 import Remix（peerDep 运行时满足）。
 export function createXidSessionStorage(options: XidSessionStorageOptions): XidSessionStorage {
   const secrets = Array.isArray(options.secret) ? options.secret : [options.secret as string]
+  // Remix serializes the cookie unsigned when there are no secrets, so fail before any request.
+  if (
+    secrets.length === 0 ||
+    secrets.some((value) => typeof value !== 'string' || value.trim() === '')
+  ) {
+    throw new TypeError('createXidSessionStorage requires at least one non-blank secret')
+  }
   const { strategy } = options
+  if (!strategy) {
+    throw new TypeError('createXidSessionStorage requires a server-side strategy')
+  }
+  // Remix's isSession is structural; only sessions issued by this instance may be committed here.
+  const issued = new WeakSet<object>()
 
   let runtime: {
     remix: RemixNodeModule
@@ -86,7 +98,7 @@ export function createXidSessionStorage(options: XidSessionStorageOptions): XidS
 
   async function nativeSession(session: XidSession): Promise<RemixSession> {
     const { remix } = await ensureRuntime()
-    if (!remix.isSession(session)) {
+    if (!remix.isSession(session) || !issued.has(session)) {
       throw new TypeError('Session was not created by this session storage')
     }
     return session
@@ -100,7 +112,9 @@ export function createXidSessionStorage(options: XidSessionStorageOptions): XidS
       const data = id ? await strategy.readData(id) : null
       // Remix keeps the cookie's ID when no record exists; drop it so a commit never writes a
       // missing, expired or attacker-chosen ID and always creates a fresh record instead.
-      return data ? remix.createSession(data, id) : remix.createSession({}, '')
+      const session = data ? remix.createSession(data, id) : remix.createSession({}, '')
+      issued.add(session)
+      return session
     },
 
     async commitSession(session) {
