@@ -43,7 +43,8 @@ type ClientOptions struct {
 	// Defaults to 60 seconds, consistent with @xid-kit/backend.
 	ClockToleranceSec int
 
-	// CookieName is an application-owned short-lived JWT cookie name.
+	// CookieName reads the JWT from a Cookie header sent by a non-browser caller.
+	// ML-DSA-65 access JWTs exceed browser per-cookie limits: never use it as a browser transport.
 	// Empty disables cookie fallback; Authorization: Bearer is the only default.
 	CookieName string
 

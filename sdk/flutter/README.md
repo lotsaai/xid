@@ -5,6 +5,8 @@
 
 **Status: implemented (verified locally)**
 
+> **Incompatible with XID-issued ID tokens (deferred).** XID signs ID tokens with ML-DSA-65 only. This SDK still verifies ID tokens with ES256 only, so sign-in with an ID token fails. ML-DSA-65 support is deferred; see [docs/design/11-native-pq-verification.md](../../docs/design/11-native-pq-verification.md).
+
 本包是 XID 身份平台的 Flutter/Dart SDK。代码结构和核心流程完整,本机 `flutter test` 全部 PASS(见 `docs/sdks/platform-matrix.md`)。真实 IdP round-trip(L4)尚未验证,在集成到生产项目前必须完成该验证。
 
 ---

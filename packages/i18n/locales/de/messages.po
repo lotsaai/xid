@@ -3039,6 +3039,10 @@ msgstr "Authenticator-Code"
 msgid "Authorization"
 msgstr "Autorisierung"
 
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Authorization code (the only supported response type), PKCE S256, refresh rotation, PAR, DPoP proof and <0>dpop_jkt</0> binding, dynamic client registration, ID tokens, userinfo, signed JAR request objects, signed JARM responses, RAR <1>resource_access</1> authorization details, token exchange, mTLS client authentication, front-channel and back-channel logout, Device Flow, Session Management, CIBA, Browser-Based Apps profile gates, and FAPI 2.0 profile gates."
+msgstr "Autorisierungscode (der einzige unterstützte Antworttyp), PKCE S256, Aktualisierungsrotation, PAR, DPoP-Proof und <0>dpop_jkt</0>-Bindung, dynamische Client-Registrierung, ID-Tokens, Benutzerinformationen, signierte JAR-Anforderungsobjekte, signierte JARM-Antworten, RAR-<1>resource_access</1>-Autorisierungsdetails, Token-Austausch, mTLS-Client-Authentifizierung, Front-Channel- und Back-Channel-Abmeldung, Gerätefluss, Sitzungsverwaltung, CIBA, Profil-Gates für browserbasierte Apps und FAPI 2.0-Profiltore."
+
 #: apps/site/src/lib/home-surface.ts
 msgid "Authorization code flow: verified locally with protocol clients. SDKs are distributed as source in the XID repository."
 msgstr "Autorisierungscode-Flow: lokal mit Protokoll-Clients verifiziert. Die SDKs werden als Quellcode im XID-Repository verteilt."
@@ -3062,10 +3066,6 @@ msgstr "Autorisierungscode mit PKCE S256."
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Authorization code with server side token exchange."
 msgstr "Autorisierungscode mit serverseitigem Tokenaustausch."
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Authorization code, PKCE S256, refresh rotation, PAR, DPoP proof and <0>dpop_jkt</0> binding, dynamic client registration, ID tokens, userinfo, hybrid response types, signed JAR request objects, signed JARM responses, RAR <1>resource_access</1> authorization details, token exchange, mTLS client authentication, front-channel and back-channel logout, Device Flow, Session Management, CIBA, Browser-Based Apps profile gates, and FAPI 2.0 profile gates."
-msgstr "Autorisierungscode, PKCE S256, Aktualisierungsrotation, PAR, DPoP-Proof und <0>dpop_jkt</0>-Bindung, dynamische Client-Registrierung, ID-Tokens, Benutzerinformationen, Hybrid-Antworttypen, signierte JAR-Anforderungsobjekte, signierte JARM-Antworten, RAR-<1>resource_access</1>-Autorisierungsdetails, Token-Austausch, mTLS-Client-Authentifizierung, Front-Channel- und Back-Channel-Abmeldung, Gerätefluss, Sitzungsverwaltung, CIBA, Profil-Gates für browserbasierte Apps und FAPI 2.0-Profiltore."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Authorization code, refresh token, client credentials, device code, and token exchange."
@@ -5264,10 +5264,6 @@ msgid "Depends on <0>pyjwt[crypto] >=2.8</0> and <1>httpx >=0.27</1>. Python 3.1
 msgstr "Setzt <0>pyjwt[crypto] >=2.8</0> und <1>httpx >=0.27</1> voraus. Python3.10+ erforderlich."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Depends on the <0>jwt</0> gem (ES256/RS256 support). Ruby 3.1+ required."
-msgstr "Setzt das <0>jwt</0>-Gem (ES256/RS256-Unterstützung) voraus. Ruby 3.1+erforderlich."
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Deploy the same three Workers to your own Cloudflare account."
 msgstr "Dieselben drei Workers im eigenen Cloudflare-Konto bereitstellen."
 
@@ -6290,14 +6286,6 @@ msgstr "Fehlerantworten"
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Error types"
 msgstr "Fehlertypen"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "ES256 is the primary algorithm; RS256 is supported for compatibility. ES384 and ES512 are not yet implemented."
-msgstr "ES256 ist der primäre Algorithmus; RS256 wird zur Kompatibilitätunterstützt. ES384 und ES512 sind noch nicht implementiert."
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "ES256 is the primary algorithm; RS256 is supported. PS256 support is planned. ES384/ES512 are not yet implemented."
-msgstr "ES256 ist der primäre Algorithmus; RS256 wird unterstützt.PS256-Unterstützung ist geplant. ES384/ES512 sind noch nichtimplementiert."
 
 #: packages/web-ui/src/components/ui/CommandMenu.tsx
 msgid "Esc to close"
@@ -7696,6 +7684,18 @@ msgstr "Sitzungs-ID (sid) in das Logout-Token aufnehmen"
 msgid "Included"
 msgstr "Enthalten"
 
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Incompatible with XID-issued ID tokens today. ID token verification accepts only ES256, but XID signs every ID token with ML-DSA-65 only. ML-DSA-65 verification is deferred. Nonce validation and persisted state-keyed PKCE are implemented and locally tested."
+msgstr "Derzeit inkompatibel mit von XID ausgestellten ID-Token. Die ID-Token-Prüfung akzeptiert nur ES256, XID signiert jedoch jedes ID-Token ausschließlich mit ML-DSA-65. Die ML-DSA-65-Prüfung ist zurückgestellt. Nonce-Validierung und persistiertes, per state zugeordnetes PKCE sind implementiert und lokal getestet."
+
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Incompatible with XID-issued ID tokens today. ID token verification accepts only ES256, RS256, and PS256, but XID signs every ID token with ML-DSA-65 only. ML-DSA-65 verification is deferred. End_session logout is implemented but not locally tested."
+msgstr "Derzeit nicht mit von XID ausgestellten ID-Token kompatibel. Die ID-Token-Verifizierung akzeptiert nur ES256, RS256 und PS256, XID signiert jedoch jedes ID-Token ausschließlich mit ML-DSA-65. Die ML-DSA-65-Verifizierung ist zurückgestellt. Der end_session-Logout ist implementiert, aber nicht lokal getestet."
+
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Incompatible with XID-issued ID tokens today. ID token verification accepts only ES256, RS256, and PS256, but XID signs every ID token with ML-DSA-65 only. ML-DSA-65 verification is deferred. Nonce validation is implemented and locally tested. End_session logout is implemented but not locally tested."
+msgstr "Derzeit nicht mit von XID ausgestellten ID-Token kompatibel. Die ID-Token-Verifizierung akzeptiert nur ES256, RS256 und PS256, XID signiert jedoch jedes ID-Token ausschließlich mit ML-DSA-65. Die ML-DSA-65-Verifizierung ist zurückgestellt. Die Nonce-Validierung ist implementiert und lokal getestet. Der end_session-Logout ist implementiert, aber nicht lokal getestet."
+
 #: apps/console/src/routes/platform/PlatformAnnouncements.tsx
 msgid "Information"
 msgstr "Informationen"
@@ -7781,10 +7781,6 @@ msgstr "Instanzmanager konnten nicht geladen werden"
 #: apps/console/src/routes/platform/PlatformSettings.tsx
 msgid "Instance name"
 msgstr "Instanzname"
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Instance public signing keys with active and rotating kids."
-msgstr "Öffentliche Signaturschlüssel der Instanz mit aktiven und rotierenden Schlüsselkennungen."
 
 #: apps/console/src/routes/platform/PlatformSettings.tsx
 msgid "Instance settings"
@@ -8073,28 +8069,16 @@ msgid "JWKS URI"
 msgstr "JWKS-URI"
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "JWKS-backed ES256 ID token verification, nonce validation, and persisted state-keyed PKCE are implemented and locally tested. Real device and IdP validation are still required before L4 support."
-msgstr "JWKS-gestützte ES256-ID-Token-Verifizierung, Nonce-Validierung und persistiertes, State-gebundenes PKCE sind implementiert und lokal getestet. Vor L4-Unterstützung sind weiterhin Validierungen mit einem echten Gerät und IdP erforderlich."
+msgid "JWKS-backed ID token verification accepts only ML-DSA-65 and binds the authorization nonce on login and restore. End_session sign-out is implemented. Real Windows WebView2, DPAPI, and IdP round-trip validation is still required before L4 support."
+msgstr "Die JWKS-gestützte ID-Token-Prüfung akzeptiert nur ML-DSA-65 und bindet die Autorisierungs-Nonce bei Anmeldung und Wiederherstellung. Die end_session-Abmeldung ist implementiert. Für L4 sind noch echte Windows-WebView2-, DPAPI- und IdP-Roundtrip-Tests erforderlich."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "JWKS-backed ES256/RS256 ID token verification and end_session logout are implemented and locally tested. Real macOS Keychain and IdP round-trip validation is still required before L4 support."
-msgstr "Die JWKS-gestützte ES256/RS256-ID-Token-Prüfung und die end_session-Abmeldung sind implementiert und lokal getestet. Für L4 sind noch echte macOS-Keychain- und IdP-Tests erforderlich."
+msgid "JWKS-backed ID token verification accepts only ML-DSA-65, verifies signatures with public AKP keys through the Bouncy Castle lightweight API, and validates the nonce. It is locally unit-tested. Android device or emulator and real IdP validation are still required before L4 support."
+msgstr "Die JWKS-gestützte ID-Token-Verifizierung akzeptiert ausschließlich ML-DSA-65, prüft Signaturen mit öffentlichen AKP-Schlüsseln über die Lightweight-API von Bouncy Castle und validiert die Nonce. Sie ist lokal per Unit-Tests getestet. Validierung auf einem Android-Gerät oder Emulator und mit einem echten IdP ist vor L4-Unterstützung weiterhin erforderlich."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "JWKS-backed ES256/RS256 ID token verification, nonce validation, and end_session logout are implemented and locally tested. A real IdP round-trip on an iOS device or simulator is still required before L4 support."
-msgstr "JWKS-gestützte ES256/RS256-ID-Token-Verifizierung, Nonce-Validierung und end_session-Abmeldung sind implementiert und lokal getestet. Vor L4-Unterstützung ist weiterhin ein echter IdP-Roundtrip auf einem iOS-Gerät oder -Simulator erforderlich."
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "JWKS-backed ID token verification and end_session sign-out are implemented and locally tested. Real Windows WebView2, DPAPI, and IdP round-trip validation is still required before L4 support."
-msgstr "JWKS-gestützte ID-Token-Prüfung und end_session-Abmeldung sind implementiert und lokal getestet. Für L4 sind noch echte Windows-WebView2-, DPAPI- und IdP-Tests erforderlich."
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "JWKS-backed ID token verification is implemented and locally unit-tested. Android device or emulator and real IdP validation are still required before L4 support."
-msgstr "Die JWKS-gestützte ID-Token-Prüfung ist implementiert und lokal unit-getestet. Für L4 sind noch Android-Geräte- oder Emulator- und echte IdP-Tests erforderlich."
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "JWKS-backed ID token verification, nonce validation, and JWKS cache renewal are implemented and locally tested. A desktop Secret Service and real IdP round-trip are still required before L4 support."
-msgstr "JWKS-gestützte ID-Token-Verifizierung, Nonce-Validierung und JWKS-Cache-Erneuerung sind implementiert und lokal getestet. Vor L4-Unterstützung sind weiterhin ein Desktop Secret Service und ein echter IdP-Roundtrip erforderlich."
+msgid "JWKS-backed ML-DSA-65 ID token verification, nonce validation, and JWKS cache renewal are implemented and locally tested. A desktop Secret Service and real IdP round-trip are still required before L4 support."
+msgstr "JWKS-gestützte ML-DSA-65-ID-Token-Prüfung, Nonce-Validierung und JWKS-Cache-Erneuerung sind implementiert und lokal getestet. Für L4 sind noch ein Secret Service auf dem Desktop und ein echter IdP-Roundtrip erforderlich."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "JWT bearer and SAML bearer assertion grants are not enabled. Registration rejects assertion grant metadata until a trust root exists."
@@ -12054,6 +12038,10 @@ msgstr "Öffentliche Clients speichern niemals Client-Geheimnisse."
 #: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Public clients use Authorization Code with PKCE S256. No client secret is stored."
 msgstr "Öffentliche Clients verwenden Authorization Code mit PKCE S256. Es wirdkein Client-Secret gespeichert."
+
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Public keys for the instance's next, active, and retiring ML-DSA-65 signing keys, published as AKP JWKs with their key IDs."
+msgstr "Öffentliche Schlüssel der next-, active- und retiring-ML-DSA-65-Signaturschlüssel der Instanz, veröffentlicht als AKP-JWKs mit ihren Schlüssel-IDs."
 
 #: apps/console/src/routes/users/tabs/ProfileTab.tsx
 msgid "public metadata"
@@ -17789,18 +17777,6 @@ msgid "Users, settings and audit history are kept. Resume restores sign-in right
 msgstr "Benutzer, Einstellungen und Audit-Verlauf bleiben erhalten. Beim Fortsetzen ist die Anmeldung sofort wieder möglich."
 
 #: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Uses <0>firebase/php-jwt</0> for ES256/RS256 verification. HS256 and <1>none</1> alg are rejected."
-msgstr "Verwendet <0>firebase/php-jwt</0> für ES256/RS256-Prüfung. HS256 und<1>none</1>-Algorithmus werden abgelehnt."
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Uses <0>Microsoft.IdentityModel.Tokens</0> and <1>System.IdentityModel.Tokens.Jwt</1> 8.x. ES256 is primary; RS256 and PS256 are supported."
-msgstr "Verwendet <0>Microsoft.IdentityModel.Tokens</0> und<1>System.IdentityModel.Tokens.Jwt</1> 8.x. ES256 ist primär; RS256 undPS256 werden unterstützt."
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
-msgid "Uses <0>nimbus-jose-jwt</0> for JWT/JWKS parsing. ES256 is primary; RS256 and PS256 are supported."
-msgstr "Verwendet <0>nimbus-jose-jwt</0> für JWT/JWKS-Parsing. ES256 ist primär;RS256 und PS256 werden unterstützt."
-
-#: apps/site/src/content-source/docs/message-descriptors.ts
 msgid "Uses public JWKS only. Never loads instance signing private keys."
 msgstr "Verwendet ausschließlich öffentliche JWKS. Lädt niemals private Instanz-Signaturschlüssel."
 
@@ -17971,6 +17947,30 @@ msgstr "Prüft ältere Token."
 #: apps/console/src/routes/platform/SigningKeysSection.tsx
 msgid "Verifies older tokens. Leaves JWKS on {leaves}."
 msgstr "Prüft ältere Token. Verlässt JWKS am {leaves}."
+
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Verifies only ML-DSA-65 access tokens, using public AKP keys and <0>BouncyCastle.Cryptography</0> 2.7.0. Classical algorithms are rejected."
+msgstr "Verifiziert ausschließlich ML-DSA-65-Zugriffstoken mit öffentlichen AKP-Schlüsseln und <0>BouncyCastle.Cryptography</0> 2.7.0. Klassische Algorithmen werden abgelehnt."
+
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Verifies only ML-DSA-65 access tokens, using public AKP keys and <0>cloudflare/circl</0>. ES256, RS256, and every other classical algorithm are rejected."
+msgstr "Verifiziert ausschließlich ML-DSA-65-Zugriffstoken mit öffentlichen AKP-Schlüsseln und <0>cloudflare/circl</0>. ES256, RS256 und alle anderen klassischen Algorithmen werden abgelehnt."
+
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Verifies only ML-DSA-65 access tokens, using public AKP keys and the RustCrypto <0>ml-dsa</0> crate. ES256, RS256, PS256, and every other classical algorithm are rejected."
+msgstr "Verifiziert ausschließlich ML-DSA-65-Zugriffstoken mit öffentlichen AKP-Schlüsseln und dem RustCrypto-Crate <0>ml-dsa</0>. ES256, RS256, PS256 und alle anderen klassischen Algorithmen werden abgelehnt."
+
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Verifies only ML-DSA-65 access tokens, using public AKP keys. Verification requires <0>ext-openssl</0> linked to OpenSSL 3.5 or later with no-digest ML-DSA-65 support. Classical algorithms, HS256, and <1>none</1> are rejected."
+msgstr "Verifiziert ausschließlich ML-DSA-65-Zugriffstoken mit öffentlichen AKP-Schlüsseln. Die Verifizierung erfordert <0>ext-openssl</0>, gelinkt gegen OpenSSL 3.5 oder neuer mit ML-DSA-65-Unterstützung ohne Digest. Klassische Algorithmen, HS256 und <1>none</1> werden abgelehnt."
+
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Verifies only ML-DSA-65 access tokens, using public AKP keys. Verification requires an installed JCA provider with <0>ML-DSA-65</0> <1>KeyFactory</1> and <2>Signature</2> support. If no installed provider supports ML-DSA-65, verification fails. Classical algorithms are rejected."
+msgstr "Verifiziert ausschließlich ML-DSA-65-Zugriffstoken mit öffentlichen AKP-Schlüsseln. Die Verifizierung erfordert einen installierten JCA-Provider mit Unterstützung für <0>ML-DSA-65</0> <1>KeyFactory</1> und <2>Signature</2>. Unterstützt kein installierter Provider ML-DSA-65, schlägt die Verifizierung fehl. Klassische Algorithmen werden abgelehnt."
+
+#: apps/site/src/content-source/docs/message-descriptors.ts
+msgid "Verifies only ML-DSA-65 access tokens, using public AKP keys. Verification requires Ruby OpenSSL linked to OpenSSL 3.5 or later with one-shot ML-DSA-65 support. Classical algorithms are rejected."
+msgstr "Verifiziert ausschließlich ML-DSA-65-Zugriffstoken mit öffentlichen AKP-Schlüsseln. Die Verifizierung erfordert Ruby OpenSSL, gelinkt gegen OpenSSL 3.5 oder neuer mit One-Shot-Unterstützung für ML-DSA-65. Klassische Algorithmen werden abgelehnt."
 
 #: apps/server/src/routes/mfa/CodeChallenges.tsx
 msgid "Verify"

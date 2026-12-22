@@ -4,6 +4,8 @@
 > Add `sdk/ios` as a Swift Package Manager local package from a checkout.
 
 > **Status: implemented (verified locally)**
+
+> **Incompatible with XID-issued ID tokens (deferred).** XID signs ID tokens with ML-DSA-65 only. This SDK still verifies ID tokens with ES256/RS256/PS256 only, so sign-in with an ID token fails. ML-DSA-65 support is deferred; see [docs/design/11-native-pq-verification.md](../../docs/design/11-native-pq-verification.md).
 > 本机 `swift test` 全部 PASS(macOS 编译,模拟 iOS 目标,见 `docs/sdks/platform-matrix.md`)。
 > 真实 IdP round-trip(L4)尚未验证,生产集成前请完成下方"后续增强"项。
 

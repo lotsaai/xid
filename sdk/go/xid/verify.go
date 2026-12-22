@@ -224,7 +224,7 @@ func uniqueObject(data []byte) (map[string]json.RawMessage, error) {
 //
 // Token lookup order:
 //  1. Authorization: Bearer <token>
-//  2. Application-owned JWT cookie named by an explicit CookieName
+//  2. The cookie named by CookieName, if set (non-browser Cookie header compatibility only)
 //
 // Always returns AuthState; authentication failures are captured in Reason rather than
 // returned as an error, so the caller can serve a 401 without a second error check.

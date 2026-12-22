@@ -181,7 +181,7 @@ function mergeSessionPolicyPatch(
 }
 
 // tokenPolicy tri-state merge: as above, the four fields merge with existing values field by field
-// and are stored in snake_case; the ML-DSA-65 opt-in is preserved as is.
+// and are stored in snake_case.
 function mergeTokenPolicyPatch(
   patch: v.InferOutput<typeof tokenPolicyPatchSchema>,
   existing: unknown,

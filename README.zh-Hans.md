@@ -40,7 +40,7 @@ WebAuthn RP ID 和策略全部从单一 `TenantContext` 解析,因此同一份�
 
 - OIDC 与 OAuth 2.x 授权服务器提供 discovery、JWKS、protected-resource metadata、`/authorize`、
   `/token`、`/userinfo`、`/introspect`、`/revoke`、`/end_session`、PAR、Device Flow、Dynamic Client
-  Registration、CIBA、hybrid response,以及 front-channel、back-channel 和 session-management logout。
+  Registration、CIBA,以及 front-channel、back-channel 和 session-management logout。
 - Authorization code 强制 PKCE S256,支持 client credentials、带 family 重放撤销的 refresh token
   轮换与 RFC 8693 token exchange。Resource Indicators、DPoP、mTLS、JAR、JARM、RAR,以及本地
   Browser-Based Apps 与 FAPI 2.0 policy profile 均已实现。
@@ -200,7 +200,7 @@ curl -X POST https://<your-domain>/admin/bootstrap \
   --data '{"primaryDomain":"<your-domain>","mode":"multi_tenant","adminEmail":"<you@example.com>"}'
 ```
 
-Bootstrap 会创建 instance、默认 organization、instance ES256 签名密钥,以及第一个 `instance_manager`
+Bootstrap 会创建 instance、默认 organization、instance ML-DSA-65 签名密钥,以及第一个 `instance_manager`
 用户;它拒绝执行第二次。完整说明(含本地 D1 迁移、seeding、3 Worker 发布顺序与回滚)见
 [`docs/zh-Hans/deployment.md`](docs/zh-Hans/deployment.md)。自托管发布必须同时部署 Core、Console 与
 Site:Site 负责 apex 官网、8 locale 文档、SEO、Pagefind、agent surfaces 与 `www` 308;Console 负责
@@ -256,7 +256,7 @@ public runtime kernel 是 `protocol`、`crypto` 与 `types`;private implementati
 | 领域                                                              | 支持情况 | 最高证据等级                  | 说明                                                        |
 | ----------------------------------------------------------------- | -------- | ----------------------------- | ----------------------------------------------------------- |
 | OAuth 2.x 核心(code、PKCE S256、client credentials、refresh 轮换) | 已实现   | 本地协议客户端                | implicit 与 password grant 被拒绝,并配有负路径测试          |
-| OIDC 核心(ID token、userinfo、logout、session management、hybrid) | 已实现   | 本地协议客户端                | 包含 front-channel 与 back-channel logout profile           |
+| OIDC 核心(ID token、userinfo、logout、session management)         | 已实现   | 本地协议客户端                | 包含 front-channel 与 back-channel logout profile           |
 | PAR、DPoP、Device Flow                                            | 已实现   | 本地协议客户端                | DPoP nonce challenge 未实现                                 |
 | Browser-Based Apps 与 FAPI 2.0 enforcement profile                | 已实现   | Workers 运行时集成            | 只有本地 policy 证据,不声称通过生产 conformance             |
 | JAR、JARM、RAR、mTLS、token exchange、DCR、CIBA                   | 已实现   | Workers 运行时集成            | 不声称支持 JWE、远程 request-object 拉取与 `form_post.jwt`  |

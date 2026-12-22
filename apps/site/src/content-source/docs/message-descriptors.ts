@@ -176,11 +176,6 @@ export const docsMessageDescriptors = [
   /*i18n*/ { id: '2SsvaS', message: 'Reading auth state' },
   /*i18n*/ { id: '2XN6Kf', message: 'Platform setup' },
   /*i18n*/ {
-    id: '2a1mgh',
-    message:
-      'Uses <0>firebase/php-jwt</0> for ES256/RS256 verification. HS256 and <1>none</1> alg are rejected.',
-  },
-  /*i18n*/ {
     id: '2aWz3i',
     message:
       'Exception hierarchy: <0>XidException</0> -> <1>TokenException</1>, <2>JwksException</2>, <3>WebhookException</3>.',
@@ -474,11 +469,6 @@ export const docsMessageDescriptors = [
   },
   /*i18n*/ { id: 'ACjxWW', message: 'Zoom' },
   /*i18n*/ {
-    id: 'M9ixKA',
-    message:
-      'JWKS-backed ID token verification, nonce validation, and JWKS cache renewal are implemented and locally tested. A desktop Secret Service and real IdP round-trip are still required before L4 support.',
-  },
-  /*i18n*/ {
     id: 'AHusDa',
     message: 'Low-level access token verification: signature, exp, nbf, iss, aud, azp',
   },
@@ -587,7 +577,6 @@ export const docsMessageDescriptors = [
   },
   /*i18n*/ { id: 'CTxeMc', message: 'Add to pubspec.yaml and run flutter pub get:' },
   /*i18n*/ { id: 'IIpZUS', message: 'Stored accent color value for management clients.' },
-  /*i18n*/ { id: 'CV8_ph', message: 'Instance public signing keys with active and rotating kids.' },
   /*i18n*/ {
     id: 'CXB65V',
     message: 'Clear Keychain tokens. Pass true to call the end_session endpoint via the browser.',
@@ -706,11 +695,6 @@ export const docsMessageDescriptors = [
     id: 'W6zmAe',
     message:
       'Stored light-theme logo URL. Uploading an organization logo is a separate R2-backed endpoint.',
-  },
-  /*i18n*/ {
-    id: '0tbuvl',
-    message:
-      'JWKS-backed ES256/RS256 ID token verification, nonce validation, and end_session logout are implemented and locally tested. A real IdP round-trip on an iOS device or simulator is still required before L4 support.',
   },
   /*i18n*/ {
     id: 'FkYqNZ',
@@ -1132,10 +1116,6 @@ export const docsMessageDescriptors = [
     message:
       'Call <0>useProtectedRoute</0> in a layout component. It reads <1>isLoaded</1>/<2>isSignedIn</2> from <3>useAuth</3> and calls <4>replace</4> from Expo Router inside a <5>useEffect</5>.',
   },
-  /*i18n*/ {
-    id: 'PekfR3',
-    message: 'Depends on the <0>jwt</0> gem (ES256/RS256 support). Ruby 3.1+ required.',
-  },
   /*i18n*/ { id: 'PlloH2', message: 'Authenticate a PSR-7 request' },
   /*i18n*/ {
     id: 'PqBeR3',
@@ -1405,11 +1385,6 @@ export const docsMessageDescriptors = [
   },
   /*i18n*/ { id: 'W9R6UD', message: 'Edge Runtime middleware: verifies JWT, injects auth headers' },
   /*i18n*/ { id: 'WGkamy', message: 'User avatar image with fallback initials' },
-  /*i18n*/ {
-    id: 'WHST4Q',
-    message:
-      'JWKS-backed ID token verification is implemented and locally unit-tested. Android device or emulator and real IdP validation are still required before L4 support.',
-  },
   /*i18n*/ { id: 'WJV6IO', message: 'Build client with default reqwest HTTP client.' },
   /*i18n*/ { id: 'WMSrMM', message: 'Step-up authentication hook' },
   /*i18n*/ { id: 'QY5ugb', message: 'Stored page background value for management clients.' },
@@ -1591,11 +1566,6 @@ export const docsMessageDescriptors = [
   /*i18n*/ {
     id: '_F5OIB',
     message: 'Logging via SLF4J facade; bring your own implementation (Logback, Log4j2).',
-  },
-  /*i18n*/ {
-    id: '_HleLY',
-    message:
-      'JWKS-backed ID token verification and end_session sign-out are implemented and locally tested. Real Windows WebView2, DPAPI, and IdP round-trip validation is still required before L4 support.',
   },
   /*i18n*/ { id: '_MDqwR', message: 'Entry points' },
   /*i18n*/ { id: '_NpJiP', message: 'ACS endpoint for signed or encrypted SAML responses.' },
@@ -1832,11 +1802,6 @@ export const docsMessageDescriptors = [
     message:
       'XML security prechecks, a recursive structural schema allowlist, and the signature/reference structure allowlist are implemented and verified locally. The structural allowlist validates the SAML Response before signature verification and each decrypted Assertion again; it is a closed grammar for the consumed SAML profile, not a general XSD engine. Inbound and outbound SAML Single Logout is covered locally at L1/L2. The Slack profile is excluded because Slack does not support SLO, and real provider L4 evidence remains UNKNOWN.',
   },
-  /*i18n*/ {
-    id: 'lYqMwy',
-    message:
-      'JWKS-backed ES256 ID token verification, nonce validation, and persisted state-keyed PKCE are implemented and locally tested. Real device and IdP validation are still required before L4 support.',
-  },
   /*i18n*/ { id: 'eNUpzQ', message: 'Connect enterprise identity providers using SAML 2.0.' },
   /*i18n*/ {
     id: 'eSHEpl',
@@ -2053,11 +2018,6 @@ export const docsMessageDescriptors = [
     message: 'Registers XID_CLIENT singleton and APP_INITIALIZER; accepts ProvideXidOptions',
   },
   /*i18n*/ { id: 'jVITbw', message: 'Known limitations' },
-  /*i18n*/ {
-    id: 'jXX-hA',
-    message:
-      'JWKS-backed ES256/RS256 ID token verification and end_session logout are implemented and locally tested. Real macOS Keychain and IdP round-trip validation is still required before L4 support.',
-  },
   /*i18n*/ { id: 'jbRBAL', message: 'List, create, update role, and remove members.' },
   /*i18n*/ {
     id: 'jba0ca',
@@ -2403,11 +2363,6 @@ export const docsMessageDescriptors = [
     message:
       'OAuth redirect callback handler: reloads session state and redirects to afterSignInUrl or calls onSuccess',
   },
-  /*i18n*/ {
-    id: 'rlFkZ7',
-    message:
-      'ES256 is the primary algorithm; RS256 is supported for compatibility. ES384 and ES512 are not yet implemented.',
-  },
   /*i18n*/ { id: 'ru17dk', message: 'component' },
   /*i18n*/ { id: 'rvPGei', message: 'Configure your identity provider with the base URL' },
   /*i18n*/ { id: 's-MGs7', message: 'Resources' },
@@ -2440,11 +2395,6 @@ export const docsMessageDescriptors = [
     id: 's_PhLS',
     message:
       'Native public clients use authorization code with PKCE S256. Implicit flow and password grant are not supported.',
-  },
-  /*i18n*/ {
-    id: 'sao-6r',
-    message:
-      'Uses <0>Microsoft.IdentityModel.Tokens</0> and <1>System.IdentityModel.Tokens.Jwt</1> 8.x. ES256 is primary; RS256 and PS256 are supported.',
   },
   /*i18n*/ {
     id: 'x_1PFZ',
@@ -2620,11 +2570,6 @@ export const docsMessageDescriptors = [
     id: 'xC2c0C',
     message: 'Provider-ready with local outbound SAML baseline; real Atlassian admin L4 missing.',
   },
-  /*i18n*/ {
-    id: 'xDUyY6',
-    message:
-      'ES256 is the primary algorithm; RS256 is supported. PS256 support is planned. ES384/ES512 are not yet implemented.',
-  },
   /*i18n*/ { id: 'xF4FDb', message: 'Redirects to /sign-in when user is not signed in' },
   /*i18n*/ { id: 'xHe_7h', message: 'Dependencies' },
   /*i18n*/ { id: 'xI-mQI', message: 'hook' },
@@ -2666,11 +2611,6 @@ export const docsMessageDescriptors = [
   /*i18n*/ {
     id: 'y3y9rk',
     message: 'Networkless JWT verification, request authentication, and webhook verification.',
-  },
-  /*i18n*/ {
-    id: 'y5gu2s',
-    message:
-      'Uses <0>nimbus-jose-jwt</0> for JWT/JWKS parsing. ES256 is primary; RS256 and PS256 are supported.',
   },
   /*i18n*/ {
     id: 'y6Y4hA',
@@ -2840,11 +2780,6 @@ export const docsMessageDescriptors = [
     message:
       'The Management API uses cursor pagination and shared API-key or organization-manager guards. It does not reuse end-user business routes.',
   },
-  /*i18n*/ {
-    id: 'b--gro',
-    message:
-      'Authorization code, PKCE S256, refresh rotation, PAR, DPoP proof and <0>dpop_jkt</0> binding, dynamic client registration, ID tokens, userinfo, hybrid response types, signed JAR request objects, signed JARM responses, RAR <1>resource_access</1> authorization details, token exchange, mTLS client authentication, front-channel and back-channel logout, Device Flow, Session Management, CIBA, Browser-Based Apps profile gates, and FAPI 2.0 profile gates.',
-  },
   /*i18n*/ { id: 'iO__yq', message: 'Minimal implementation' },
   /*i18n*/ {
     id: 'V8UfAK',
@@ -2980,4 +2915,74 @@ export const docsMessageDescriptors = [
       'Construct the client. <0>Issuer</0> is required, and token verification also requires <1>Audience</1>; other fields are optional.',
   },
   /*i18n*/ { id: 'CUFTEP', message: 'Expected aud claim; required for token verification' },
+  /*i18n*/ {
+    id: '_VTCXF',
+    message:
+      "Public keys for the instance's next, active, and retiring ML-DSA-65 signing keys, published as AKP JWKs with their key IDs.",
+  },
+  /*i18n*/ {
+    id: 'on1now',
+    message:
+      'Verifies only ML-DSA-65 access tokens, using public AKP keys and <0>cloudflare/circl</0>. ES256, RS256, and every other classical algorithm are rejected.',
+  },
+  /*i18n*/ {
+    id: 'NcDF4B',
+    message:
+      'Verifies only ML-DSA-65 access tokens, using public AKP keys and the RustCrypto <0>ml-dsa</0> crate. ES256, RS256, PS256, and every other classical algorithm are rejected.',
+  },
+  /*i18n*/ {
+    id: 'PC-ug8',
+    message:
+      'Verifies only ML-DSA-65 access tokens, using public AKP keys. Verification requires Ruby OpenSSL linked to OpenSSL 3.5 or later with one-shot ML-DSA-65 support. Classical algorithms are rejected.',
+  },
+  /*i18n*/ {
+    id: 'TO5r1w',
+    message:
+      'Verifies only ML-DSA-65 access tokens, using public AKP keys. Verification requires <0>ext-openssl</0> linked to OpenSSL 3.5 or later with no-digest ML-DSA-65 support. Classical algorithms, HS256, and <1>none</1> are rejected.',
+  },
+  /*i18n*/ {
+    id: '-EtT12',
+    message:
+      'Verifies only ML-DSA-65 access tokens, using public AKP keys. Verification requires an installed JCA provider with <0>ML-DSA-65</0> <1>KeyFactory</1> and <2>Signature</2> support. If no installed provider supports ML-DSA-65, verification fails. Classical algorithms are rejected.',
+  },
+  /*i18n*/ {
+    id: '_ZtsqS',
+    message:
+      'Verifies only ML-DSA-65 access tokens, using public AKP keys and <0>BouncyCastle.Cryptography</0> 2.7.0. Classical algorithms are rejected.',
+  },
+  /*i18n*/ {
+    id: 'jt_VSa',
+    message:
+      'Incompatible with XID-issued ID tokens today. ID token verification accepts only ES256, RS256, and PS256, but XID signs every ID token with ML-DSA-65 only. ML-DSA-65 verification is deferred. Nonce validation is implemented and locally tested. End_session logout is implemented but not locally tested.',
+  },
+  /*i18n*/ {
+    id: 'Pllro4',
+    message:
+      'JWKS-backed ID token verification accepts only ML-DSA-65, verifies signatures with public AKP keys through the Bouncy Castle lightweight API, and validates the nonce. It is locally unit-tested. Android device or emulator and real IdP validation are still required before L4 support.',
+  },
+  /*i18n*/ {
+    id: 'VKhLuT',
+    message:
+      'Incompatible with XID-issued ID tokens today. ID token verification accepts only ES256, but XID signs every ID token with ML-DSA-65 only. ML-DSA-65 verification is deferred. Nonce validation and persisted state-keyed PKCE are implemented and locally tested.',
+  },
+  /*i18n*/ {
+    id: '6st9D9',
+    message:
+      'Incompatible with XID-issued ID tokens today. ID token verification accepts only ES256, RS256, and PS256, but XID signs every ID token with ML-DSA-65 only. ML-DSA-65 verification is deferred. End_session logout is implemented but not locally tested.',
+  },
+  /*i18n*/ {
+    id: 'yodm80',
+    message:
+      'JWKS-backed ML-DSA-65 ID token verification, nonce validation, and JWKS cache renewal are implemented and locally tested. A desktop Secret Service and real IdP round-trip are still required before L4 support.',
+  },
+  /*i18n*/ {
+    id: 'y08ErM',
+    message:
+      'Authorization code (the only supported response type), PKCE S256, refresh rotation, PAR, DPoP proof and <0>dpop_jkt</0> binding, dynamic client registration, ID tokens, userinfo, signed JAR request objects, signed JARM responses, RAR <1>resource_access</1> authorization details, token exchange, mTLS client authentication, front-channel and back-channel logout, Device Flow, Session Management, CIBA, Browser-Based Apps profile gates, and FAPI 2.0 profile gates.',
+  },
+  /*i18n*/ {
+    id: 'PNwkhY',
+    message:
+      'JWKS-backed ID token verification accepts only ML-DSA-65 and binds the authorization nonce on login and restore. End_session sign-out is implemented. Real Windows WebView2, DPAPI, and IdP round-trip validation is still required before L4 support.',
+  },
 ] as const

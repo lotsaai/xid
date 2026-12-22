@@ -14,7 +14,7 @@
     { "pattern": "*/*", "zone_name": "xid.dev" },
   ],
   "compatibility_date": "2025-04-08",
-  // webcrypto_modern_algorithms: native ML-DSA-65 for the opt-in PQ client_credentials lane.
+  // webcrypto_modern_algorithms: native ML-DSA-65, the only algorithm XID signs and verifies its own tokens with.
   "compatibility_flags": ["nodejs_compat", "webcrypto_modern_algorithms"],
   "assets": {
     "binding": "ASSETS",

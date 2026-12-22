@@ -46,7 +46,7 @@ single-tenant deployment or a multi-tenant instance, by configuration rather tha
 
 - OIDC and OAuth 2.x authorization server with discovery, JWKS, protected-resource metadata,
   `/authorize`, `/token`, `/userinfo`, `/introspect`, `/revoke`, `/end_session`, PAR, Device Flow,
-  Dynamic Client Registration, CIBA, hybrid responses, and front-channel, back-channel, and
+  Dynamic Client Registration, CIBA, and front-channel, back-channel, and
   session-management logout paths.
 - Authorization code with mandatory PKCE S256, client credentials, rotating refresh tokens with
   family replay revocation, and RFC 8693 token exchange. Resource Indicators, DPoP, mTLS, JAR,
@@ -226,7 +226,7 @@ curl -X POST https://<your-domain>/admin/bootstrap \
   --data '{"primaryDomain":"<your-domain>","mode":"multi_tenant","adminEmail":"<you@example.com>"}'
 ```
 
-Bootstrap creates the instance, the default organization, the instance ES256 signing key, and the
+Bootstrap creates the instance, the default organization, the instance ML-DSA-65 signing key, and the
 first `instance_manager` user; it refuses to run twice. Full instructions, including local D1
 migration, seeding, three-Worker release ordering, and rollback are in
 [`docs/deployment.md`](docs/deployment.md). A self-hosted release is incomplete unless Core,
@@ -287,7 +287,7 @@ Every row maps to files and tests in [`docs/protocols/source-map.md`](docs/proto
 | Area                                                                   | Support     | Highest evidence                | Notes                                                                      |
 | ---------------------------------------------------------------------- | ----------- | ------------------------------- | -------------------------------------------------------------------------- |
 | OAuth 2.x core (code, PKCE S256, client credentials, refresh rotation) | implemented | local protocol client           | Implicit and password grants are rejected with negative tests              |
-| OIDC core (ID token, userinfo, logout, session management, hybrid)     | implemented | local protocol client           | Front-channel and back-channel logout profiles included                    |
+| OIDC core (ID token, userinfo, logout, session management)             | implemented | local protocol client           | Front-channel and back-channel logout profiles included                    |
 | PAR, DPoP, Device Flow                                                 | implemented | local protocol client           | DPoP nonce challenge is not implemented                                    |
 | Browser-Based Apps and FAPI 2.0 enforcement profiles                   | implemented | Workers runtime integration     | Local policy coverage only; no production conformance claim                |
 | JAR, JARM, RAR, mTLS, token exchange, DCR, CIBA                        | implemented | Workers runtime integration     | JWE, remote request-object fetch, and `form_post.jwt` are not claimed      |

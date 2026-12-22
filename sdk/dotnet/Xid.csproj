@@ -36,7 +36,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- JWT 验证核心库:支持 ES256/RS256/PS256,与 XID 协议约定对齐 -->
+    <!-- ML-DSA-65 JWT verification provider; XID-issued tokens use no other algorithm. -->
     <PackageReference Include="BouncyCastle.Cryptography" Version="[2.7.0]" />
     <Compile Include="../shared/dotnet/*.cs" Link="Pq/%(Filename)%(Extension)" />
     <!-- IHttpClientBuilder / IHttpClientFactory 位于此包 -->

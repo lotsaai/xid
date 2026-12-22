@@ -44,7 +44,7 @@ Durable Object が直列化し、JWKS は KV にキャッシュされるので r
 
 - OIDC/OAuth 2.x authorization server は discovery、JWKS、protected-resource metadata、
   `/authorize`、`/token`、`/userinfo`、`/introspect`、`/revoke`、`/end_session`、PAR、Device Flow、
-  Dynamic Client Registration、CIBA、hybrid response、front-channel、back-channel、
+  Dynamic Client Registration、CIBA、front-channel、back-channel、
   session-management logout を提供する。
 - PKCE S256 必須の authorization code、client credentials、family replay を検知して失効する refresh token
   rotation、RFC 8693 token exchange を実装している。Resource Indicators、DPoP、mTLS、JAR、JARM、
@@ -214,7 +214,7 @@ curl -X POST https://<your-domain>/admin/bootstrap \
   --data '{"primaryDomain":"<your-domain>","mode":"multi_tenant","adminEmail":"<you@example.com>"}'
 ```
 
-bootstrap は instance、既定の organization、instance の ES256 署名鍵、そして最初の `instance_manager`
+bootstrap は instance、既定の organization、instance の ML-DSA-65 署名鍵、そして最初の `instance_manager`
 ユーザーを作成する。二度目の実行は拒否される。ローカルでの D1 migration、seeding、3 Worker の release
 順序と rollback を含む完全な手順は [`docs/deployment.md`](docs/deployment.md) にある。self-host release
 では Core、Console、Site をすべて deploy する。Site は apex、8 locale docs、SEO、Pagefind、agent
@@ -272,7 +272,7 @@ XML-DSig は `xmldsigjs` に委譲する。その間にある protocol とビジ
 | 領域                                                                   | サポート | 最上位の証跡                        | 備考                                                              |
 | ---------------------------------------------------------------------- | -------- | ----------------------------------- | ----------------------------------------------------------------- |
 | OAuth 2.x コア (code、PKCE S256、client credentials、refresh rotation) | 実装済み | ローカル protocol client            | implicit と password grant は拒否し、negative test を用意している |
-| OIDC コア (ID token、userinfo、logout、session management、hybrid)     | 実装済み | ローカル protocol client            | front-channel と back-channel の logout profile を含む            |
+| OIDC コア (ID token、userinfo、logout、session management)             | 実装済み | ローカル protocol client            | front-channel と back-channel の logout profile を含む            |
 | PAR、DPoP、Device Flow                                                 | 実装済み | ローカル protocol client            | DPoP nonce challenge は未実装                                     |
 | Browser-Based Apps と FAPI 2.0 enforcement profile                     | 実装済み | Workers runtime 統合テスト          | ローカル policy 証跡のみ。production conformance は主張しない     |
 | JAR、JARM、RAR、mTLS、token exchange、DCR、CIBA                        | 実装済み | Workers runtime 統合テスト          | JWE、remote request-object fetch、`form_post.jwt` は対象外        |

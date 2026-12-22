@@ -1,3 +1,4 @@
+// Generic classical (ES256/RS256/PS256) key helpers. XID issuer-signed tokens use ML-DSA-65 keys, not these.
 // 签名密钥:私钥信封加密后落库,明文仅在 isolate 短暂存在并清零;算法默认 ES256。
 
 import type {

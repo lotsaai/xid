@@ -48,7 +48,7 @@ multi-tenant, según la configuración y no según un flag de build.
 
 - El servidor de autorización OIDC y OAuth 2.x ofrece discovery, JWKS, protected-resource metadata,
   `/authorize`, `/token`, `/userinfo`, `/introspect`, `/revoke`, `/end_session`, PAR, Device Flow,
-  Dynamic Client Registration, CIBA, respuestas hybrid y rutas de logout front-channel,
+  Dynamic Client Registration, CIBA y rutas de logout front-channel,
   back-channel y session management.
 - Authorization code exige PKCE S256 y admite client credentials, rotación de refresh tokens con
   revocación de la familia ante replay e intercambio de tokens RFC 8693. Resource Indicators,
@@ -225,7 +225,7 @@ curl -X POST https://<your-domain>/admin/bootstrap \
   --data '{"primaryDomain":"<your-domain>","mode":"multi_tenant","adminEmail":"<you@example.com>"}'
 ```
 
-El bootstrap crea la instancia, la organización por defecto, la clave de firma ES256 de la instancia
+El bootstrap crea la instancia, la organización por defecto, la clave de firma ML-DSA-65 de la instancia
 y el primer usuario `instance_manager`; se niega a ejecutarse dos veces. Las instrucciones
 completas, incluidas la migración local de D1, el seeding, el orden de release de los tres Workers y
 el rollback, están en [`docs/deployment.md`](docs/deployment.md). Un release autoalojado debe
@@ -288,7 +288,7 @@ Cada fila se corresponde con archivos y tests en
 | Área                                                                           | Soporte      | Evidencia máxima                     | Notas                                                                          |
 | ------------------------------------------------------------------------------ | ------------ | ------------------------------------ | ------------------------------------------------------------------------------ |
 | Núcleo de OAuth 2.x (code, PKCE S256, client credentials, rotación de refresh) | implementado | cliente de protocolo local           | Los grants implicit y password se rechazan con tests negativos                 |
-| Núcleo de OIDC (ID token, userinfo, logout, gestión de sesión, hybrid)         | implementado | cliente de protocolo local           | Incluye los perfiles de logout front-channel y back-channel                    |
+| Núcleo de OIDC (ID token, userinfo, logout, gestión de sesión)                 | implementado | cliente de protocolo local           | Incluye los perfiles de logout front-channel y back-channel                    |
 | PAR, DPoP, Device Flow                                                         | implementado | cliente de protocolo local           | El nonce challenge de DPoP no está implementado                                |
 | Perfiles de enforcement Browser-Based Apps y FAPI 2.0                          | implementado | integración en el runtime de Workers | Solo evidencia local de policy; sin afirmar conformance en producción          |
 | JAR, JARM, RAR, mTLS, token exchange, DCR, CIBA                                | implementado | integración en el runtime de Workers | No se afirma soporte de JWE, remote request-object fetch ni `form_post.jwt`    |

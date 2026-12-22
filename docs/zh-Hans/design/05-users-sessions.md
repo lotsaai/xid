@@ -1,4 +1,4 @@
-<!-- xid-translation source=docs/design/05-users-sessions.md source-commit=working-tree source-blob=66d985d4367f5f6ef9f957a00ea713c42e5d824e -->
+<!-- xid-translation source=docs/design/05-users-sessions.md source-commit=working-tree source-blob=184a486ddb330545a7f4f6cb79a90356d8235b21 -->
 
 > Translation of `docs/design/05-users-sessions.md` at commit `5d55b0c`. The English version is authoritative.
 > 本文是 [`docs/design/05-users-sessions.md`](../../design/05-users-sessions.md) 的中文翻译,英文版为准。两版不一致时以英文版为准。
@@ -202,7 +202,7 @@ guest 转正(见 01 章 8)是原地 link,不是合并:guest session(provisioned_
 
 ### 8.1 Access Token JWT 完整 claims 规格
 
-本节是 OAuth access token 的 claims 规格。默认算法 ES256，TTL 三层链解析：application(`access_token_ttl_sec`，可空，NULL=继承）-> org token_policy -> instance token_policy，默认 3600s（边界 60-86400，见 03 章第 3 节）。签名密钥 kid 从 TenantContext 取当前 active kid（见 signing-keys rule）。
+本节是 OAuth access token 的 claims 规格。签名算法固定为 ML-DSA-65(见 10 章)，TTL 三层链解析：application(`access_token_ttl_sec`，可空，NULL=继承）-> org token_policy -> instance token_policy，默认 3600s（边界 60-86400，见 03 章第 3 节）。签名密钥 kid 从 TenantContext 取当前 active kid（见 signing-keys rule）。
 
 另有一层 Hosted session token：`POST /v1/sessions/token` 用 cookie session 换 short-lived JWT（sessionTokenTtlSec，默认 60s，边界 30-300，org/instance 可配），供 SDK networkless 验证；claims 为本表子集（sub/aud=issuer/azp/client_id=issuer/scope=openid/sid/tenant_id），不含 org 上下文与 profile claims。两层 token 用途不同，TTL 互不影响。
 

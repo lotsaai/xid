@@ -92,6 +92,12 @@ session rotation, update, logout, replay and storage failure. A real-IdP L4 roun
 | iOS (Swift)      | `sdk/ios`               | implemented | `swift test` (compiled on macOS; the Keychain runner needs Xcode) | ASWebAuthenticationSession, Keychain, state + nonce PKCE, JWKS verify and refresh single-flight |
 | Android (Kotlin) | `sdk/android`           | implemented | `gradle testDebugUnitTest` (JVM unit tests)                       | Custom Tabs, state + nonce PKCE, JWKS verify, RP-initiated logout and Keystore storage          |
 
+**ML-DSA-65 compatibility:** XID signs every ID token with ML-DSA-65 only. The Flutter, iOS and
+macOS SDKs still verify ID tokens with classical algorithms only (ES256, and RS256/PS256 on Apple),
+so they reject XID-issued ID tokens and are incompatible with XID today. Their migration is deferred
+(see [../design/11-native-pq-verification.md](../design/11-native-pq-verification.md)). Android
+verifies ML-DSA-65 only.
+
 `@xid-kit/react-native` and `@xid-kit/expo` require React 19 but do not reuse the web-cookie
 runtime from `@xid-kit/react` or `@xid-kit/core`. Native-only consumers do not install
 `react-dom`.

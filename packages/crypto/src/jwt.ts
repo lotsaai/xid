@@ -1,3 +1,4 @@
+// Generic classical JWT primitives, such as the ES256 Apple client_secret. XID issuer-signed tokens use ML-DSA-65 only.
 // JWT 签验自研;ES256 使用 Web Crypto 原生 JOSE P1363 签名,无需 DER。可预期失败返回 Result,格式损坏才 throw。
 
 import type { Result, SigningAlg } from '@xid-kit/types'

@@ -10,7 +10,7 @@ An SDK runtime without native ML-DSA-65 cannot verify these JWTs. Do not restore
 
 ## Native SDK boundary
 
-All 13 SDKs under `sdk/` have independent XID issuer verification. Some also delegate token exchange or user-info requests; those remote calls do not replace the local signature checks.
+All 13 SDKs under `sdk/` have local JWT verifiers. Ten of them verify XID-issued JWTs with ML-DSA-65 only. The other three, Flutter, iOS and macOS, currently verify ID tokens with classical algorithms only, so they reject XID-issued ID tokens until their migration lands ([11-native-pq-verification.md](11-native-pq-verification.md)). Some SDKs also delegate token exchange or user-info requests; those remote calls do not replace the local signature checks.
 
 | JWT consumed locally | SDK verification entry points                                                                                                                                                                                                                      |
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -25,9 +25,9 @@ Use JCA `KeyFactory` and `Signature` for `ML-DSA-65`. Wrap the canonical 1,952-b
 
 Java verifies access JWTs only. Require `at+jwt` or `application/at+jwt`, an exact issuer, a configured resource audience, and valid signed XID access claims. Bearer and application-cookie request authentication reject any `cnf` because the SDK does not verify sender proofs. Exchange and webhook APIs keep their existing behavior.
 
-Java keeps its existing Java 17 bytecode target. JWT verification requires a runtime provider exposing both ML-DSA-65 services; a missing provider fails closed. The offline suite needs an ML-DSA-capable JDK, such as JDK 25 or Temurin 21.0.13.1 with the backported provider. Go and Python remain pending: Voltaire's Go 1.24.2 has no standard ML-DSA-65 implementation and the SDK's pinned `golang-jwt/jwt/v5` is not cached. Python has `cryptography` 46.0.5 without the `mldsa` API; the SDK pins 50.x and its HTTP/test packages are absent. Revisit with a supported Go implementation and cached modules, or the Python SDK's pinned environment. Do not bridge through a subprocess or fall back to classical signatures.
+Java keeps its existing Java 17 bytecode target. JWT verification requires a runtime provider exposing both ML-DSA-65 services; a missing provider fails closed. The offline suite needs an ML-DSA-capable JDK, such as JDK 25 or Temurin 21.0.13.1 with the backported provider. Go verifies with `cloudflare/circl` `mldsa65` and Python with the pinned `cryptography` 50.0.0. Their offline suites require each SDK's supported, pinned environment. Do not bridge through a subprocess or fall back to classical signatures.
 
-The prior TypeScript slice needs native Web Crypto ML-DSA-65 **and** RFC 9964 AKP JWK import. Node 24.24.0 is the local baseline, not a claim about the workspace's Node 22 minimum, CI's Node 24.15.0, browsers, Tauri WebViews or React Native/Hermes. PKCE support does not imply ML-DSA-65 support.
+The TypeScript SDK needs native Web Crypto ML-DSA-65 **and** RFC 9964 AKP JWK import. Its tests ran on Node 24.15.0 and 24.24.0. Support follows those runtime capabilities, not a Node version: the workspace's Node 22 minimum, browsers, Tauri WebViews and React Native/Hermes are not claimed. PKCE support does not imply ML-DSA-65 support.
 
 ## Remote JWKS cache concurrency
 

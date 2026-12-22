@@ -6,6 +6,8 @@ access-token expiry handling and in-memory storage. ES256 uses the `cryptography
 on Android, iOS and macOS; that platform channel, secure storage, browser callback and a real-IdP
 L4 round trip still require device evidence.
 
+> **Incompatible with XID-issued ID tokens (deferred).** XID signs ID tokens with ML-DSA-65 only. This SDK still verifies ID tokens with ES256 only, so sign-in with an ID token fails. ML-DSA-65 support is deferred; see [docs/design/11-native-pq-verification.md](../design/11-native-pq-verification.md).
+
 ## What is implemented
 
 - `XidClient.configure` / `signIn` / `handleRedirect` / `getSession` / `getAccessToken` / `signOut` / `setTokenStorage`

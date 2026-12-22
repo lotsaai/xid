@@ -44,7 +44,7 @@ mvn install
 </dependency>
 ```
 
-No runtime dependencies beyond the JDK. Run `bash compile.sh` from `sdk/java` with a JDK that provides ML-DSA-65 for offline tests.
+No third-party runtime dependencies. JWT verification needs a JDK whose provider exposes ML-DSA-65 `KeyFactory` and `Signature`; without one, verification fails closed. Run `bash compile.sh` from `sdk/java` with a JDK that provides ML-DSA-65 for offline tests.
 
 ---
 

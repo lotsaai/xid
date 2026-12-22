@@ -48,7 +48,7 @@ Konfiguration statt per Build-Flag.
 
 - Der OIDC- und OAuth-2.x-Authorization-Server bietet Discovery, JWKS, Protected Resource Metadata,
   `/authorize`, `/token`, `/userinfo`, `/introspect`, `/revoke`, `/end_session`, PAR, Device Flow,
-  Dynamic Client Registration, CIBA, Hybrid Responses sowie Front-Channel-, Back-Channel- und
+  Dynamic Client Registration, CIBA sowie Front-Channel-, Back-Channel- und
   Session-Management-Logout-Pfade.
 - Authorization Code erzwingt PKCE S256 und unterstützt Client Credentials, Refresh-Token-Rotation
   mit Family-Widerruf bei Replay sowie Token Exchange nach RFC 8693. Resource Indicators, DPoP,
@@ -227,7 +227,7 @@ curl -X POST https://<your-domain>/admin/bootstrap \
   --data '{"primaryDomain":"<your-domain>","mode":"multi_tenant","adminEmail":"<you@example.com>"}'
 ```
 
-Der Bootstrap legt die Instanz, die Standardorganisation, den ES256-Signaturschlüssel der Instanz
+Der Bootstrap legt die Instanz, die Standardorganisation, den ML-DSA-65-Signaturschlüssel der Instanz
 und den ersten `instance_manager`-Benutzer an; ein zweiter Durchlauf wird verweigert. Die
 vollständige Anleitung inklusive lokaler D1-Migration, Seeding, Release-Reihenfolge der drei Worker
 und Rollback steht in [`docs/deployment.md`](docs/deployment.md). Ein Self-Hosting-Release muss
@@ -290,7 +290,7 @@ Jede Zeile verweist auf Dateien und Tests in
 | Bereich                                                                | Unterstützung | Höchste Evidenz                   | Anmerkungen                                                                   |
 | ---------------------------------------------------------------------- | ------------- | --------------------------------- | ----------------------------------------------------------------------------- |
 | OAuth-2.x-Kern (Code, PKCE S256, Client Credentials, Refresh-Rotation) | implementiert | lokaler Protokoll-Client          | Implicit- und Password-Grant werden abgelehnt, mit negativen Tests            |
-| OIDC-Kern (ID Token, Userinfo, Logout, Session Management, Hybrid)     | implementiert | lokaler Protokoll-Client          | Front-Channel- und Back-Channel-Logout-Profile enthalten                      |
+| OIDC-Kern (ID Token, Userinfo, Logout, Session Management)             | implementiert | lokaler Protokoll-Client          | Front-Channel- und Back-Channel-Logout-Profile enthalten                      |
 | PAR, DPoP, Device Flow                                                 | implementiert | lokaler Protokoll-Client          | DPoP-Nonce-Challenge ist nicht implementiert                                  |
 | Browser-Based-Apps- und FAPI-2.0-Enforcement-Profile                   | implementiert | Workers-Runtime-Integration       | Nur lokale Policy-Evidenz, kein produktiver Conformance-Anspruch              |
 | JAR, JARM, RAR, mTLS, Token Exchange, DCR, CIBA                        | implementiert | Workers-Runtime-Integration       | JWE, Remote Request Object Fetch und `form_post.jwt` werden nicht beansprucht |

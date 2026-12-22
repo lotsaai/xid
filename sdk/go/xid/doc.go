@@ -4,8 +4,8 @@
 // Package xid is the Go server-side SDK for the XID identity platform (https://xid.dev).
 //
 // Responsibilities (server-side only):
-//   - Networkless JWT verification (ES256 primary, RS256 compatible), with local JWKS cache.
-//   - HTTP request authentication (extracts token from Authorization header or session cookie).
+//   - Networkless access JWT verification (ML-DSA-65 only), with local JWKS cache.
+//   - HTTP request authentication (Authorization: Bearer; opt-in Cookie header for non-browser callers).
 //   - Webhook signature verification (svix-compatible HMAC-SHA256, 5-minute replay window).
 //
 // OAuth authorization flows (PKCE, authorization_code, device_code, etc.) are NOT implemented

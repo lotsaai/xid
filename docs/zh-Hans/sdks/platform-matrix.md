@@ -1,4 +1,4 @@
-<!-- xid-translation source=docs/sdks/platform-matrix.md source-commit=working-tree source-blob=2d6cb768dad26e49b6faddaedf067f894a10aed6 -->
+<!-- xid-translation source=docs/sdks/platform-matrix.md source-commit=working-tree source-blob=26f8a23981d152c4eb8fd10fc5b0cc1a1a8f08d0 -->
 
 > Translation of `docs/sdks/platform-matrix.md`. The English version is authoritative.
 > 本文是 [`docs/sdks/platform-matrix.md`](../../sdks/platform-matrix.md) 的中文翻译,英文版为准。两版不一致时以英文版为准。
@@ -91,6 +91,11 @@ URL 分支、PKCE、state、session 持久化、错误处理与 redirect 安全�
 | Flutter          | `sdk/flutter`           | implemented | `flutter test`                                         | Hosted redirect、state + nonce PKCE、secure storage adapter、原生 backend ES256 验签       |
 | iOS (Swift)      | `sdk/ios`               | implemented | `swift test`(macOS 编译;Keychain runner 需 Xcode 环境) | ASWebAuthenticationSession、Keychain、state + nonce PKCE、JWKS 验签、refresh single-flight |
 | Android (Kotlin) | `sdk/android`           | implemented | `gradle testDebugUnitTest`(JVM 单测)                   | Custom Tabs、state + nonce PKCE、JWKS 验签、RP-initiated logout、Keystore storage          |
+
+**ML-DSA-65 兼容性:** XID 只用 ML-DSA-65 签发 ID token。Flutter、iOS 与 macOS SDK 仍只用 classical
+算法(ES256,Apple 另含 RS256/PS256)验签 ID token,因此会拒绝 XID 签发的 ID token,当前与 XID 不兼容。
+其迁移已推迟(见 [../../design/11-native-pq-verification.md](../../design/11-native-pq-verification.md))。
+Android 只接受 ML-DSA-65。
 
 `@xid-kit/react-native` 与 `@xid-kit/expo` 要求 React 19,但不复用
 `@xid-kit/react` / `@xid-kit/core` 的 web-cookie runtime。纯 native consumer 不安装
