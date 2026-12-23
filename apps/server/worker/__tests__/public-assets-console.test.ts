@@ -45,14 +45,18 @@ describe('Core /console fallback', () => {
     expect(res.headers.get('location')).toBe('/account')
   })
 
-  it('delegates /console on a self-hosted instance domain to the Console Worker', async () => {
-    resolveTenantContext.mockResolvedValue({ ok: true, value: { tenantId: 'org_1' } })
+  // xid.lotsa.ai is the Lotsa single-host target: Console has no public route there.
+  it.each(['https://id.example.com', 'https://xid.lotsa.ai'])(
+    'delegates /console on self-hosted instance domain %s to the Console Worker',
+    async (origin) => {
+      resolveTenantContext.mockResolvedValue({ ok: true, value: { tenantId: 'org_1' } })
 
-    const res = await makeApp().request('https://id.example.com/console/org?orgId=org_1', {}, env)
+      const res = await makeApp().request(`${origin}/console/org?orgId=org_1`, {}, env)
 
-    expect(res.status).toBe(200)
-    expect(await res.text()).toBe('console:https://id.example.com/console/org?orgId=org_1')
-  })
+      expect(res.status).toBe(200)
+      expect(await res.text()).toBe(`console:${origin}/console/org?orgId=org_1`)
+    },
+  )
 
   it('does not delegate a Console mutation that reaches Core', async () => {
     resolveTenantContext.mockResolvedValue({ ok: true, value: { tenantId: 'org_1' } })

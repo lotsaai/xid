@@ -4,7 +4,6 @@ import {
   productionBaseUrl,
   productionSurfaceBaseUrl,
   productionTenantBaseUrl,
-  productionWildcardProbeBaseUrl,
   productionD1Args,
   workerFilter,
   dbBinding,
@@ -30,77 +29,56 @@ afterEach(() => {
 describe('production auth D1 target', () => {
   it('rejects production host overrides', () => {
     expect(() => productionBaseUrl({ XID_PRODUCTION_BASE_URL: 'https://example.invalid' })).toThrow(
-      'production base URL override is forbidden; use https://xid.dev',
+      'production base URL override is forbidden; use https://xid.lotsa.ai',
     )
-    expect(productionBaseUrl({})).toBe('https://xid.dev')
+    expect(productionBaseUrl({})).toBe('https://xid.lotsa.ai')
   })
 
-  it('resolves isolated Worker origins and defaults each one to production', () => {
-    expect(productionSurfaceBaseUrl('XID_PRODUCTION_SITE_BASE_URL', {})).toBe('https://xid.dev')
-    expect(
-      productionSurfaceBaseUrl('XID_PRODUCTION_SITE_BASE_URL', {
-        XID_PRODUCTION_SITE_BASE_URL: 'https://site-preview.example/',
-      }),
-    ).toBe('https://site-preview.example')
-    expect(
-      productionSurfaceBaseUrl('XID_PRODUCTION_CONSOLE_BASE_URL', {
-        XID_PRODUCTION_CONSOLE_BASE_URL: 'http://127.0.0.1:8788',
-      }),
-    ).toBe('http://127.0.0.1:8788')
-    expect(
-      productionSurfaceBaseUrl('XID_PRODUCTION_CORE_BASE_URL', {
-        XID_PRODUCTION_CORE_BASE_URL: 'https://core-preview.example',
-      }),
-    ).toBe('https://core-preview.example')
-    expect(productionTenantBaseUrl({})).toBe('https://default.xid.dev')
-    expect(
-      productionTenantBaseUrl({
-        XID_PRODUCTION_TENANT_BASE_URL: 'https://tenant-preview.example/',
-      }),
-    ).toBe('https://tenant-preview.example')
-  })
-
-  it('rejects surface URLs that are not HTTP origins', () => {
-    for (const value of [
-      'xid.dev',
-      'ftp://xid.dev',
-      'https://user@example.com',
-      'https://xid.dev/path',
-      'https://xid.dev?preview=1',
-      'https://xid.dev#preview',
+  it('pins every Worker surface to the exact host', () => {
+    for (const name of [
+      'XID_PRODUCTION_SITE_BASE_URL',
+      'XID_PRODUCTION_CONSOLE_BASE_URL',
+      'XID_PRODUCTION_CORE_BASE_URL',
     ]) {
-      expect(() =>
-        productionSurfaceBaseUrl('XID_PRODUCTION_SITE_BASE_URL', {
-          XID_PRODUCTION_SITE_BASE_URL: value,
-        }),
-      ).toThrow('XID_PRODUCTION_SITE_BASE_URL must be an absolute HTTP(S) origin')
+      expect(productionSurfaceBaseUrl(name, {})).toBe('https://xid.lotsa.ai')
+      expect(productionSurfaceBaseUrl(name, { [name]: '  ' })).toBe('https://xid.lotsa.ai')
     }
   })
 
-  it('derives a unique wildcard probe origin from the tenant DNS suffix', () => {
-    expect(productionWildcardProbeBaseUrl({}, '123e4567-e89b-12d3-a456-426614174000')).toBe(
-      'https://xid-preflight-123e4567e89b12d3a456426614174000.xid.dev',
-    )
-    expect(
-      productionWildcardProbeBaseUrl(
-        {
-          XID_PRODUCTION_TENANT_BASE_URL: 'http://default.localhost.test:8787',
-        },
-        'probe-1',
-      ),
-    ).toBe('http://xid-preflight-probe1.localhost.test:8787')
+  it('pins the single tenant to the exact instance host and forbids tenant origins', () => {
+    expect(productionTenantBaseUrl({})).toBe('https://xid.lotsa.ai')
+    for (const value of [
+      'https://default.xid.lotsa.ai',
+      'https://xid.lotsa.ai',
+      'https://xid.dev',
+    ]) {
+      expect(() => productionTenantBaseUrl({ XID_PRODUCTION_TENANT_BASE_URL: value })).toThrow(
+        'XID_PRODUCTION_TENANT_BASE_URL is forbidden on the single-host target; use https://xid.lotsa.ai',
+      )
+    }
   })
 
-  it('rejects a non-DNS wildcard probe target or an empty nonce', () => {
+  it('refuses any surface override, including the default host and loopback', () => {
+    for (const value of [
+      'https://xid.lotsa.ai',
+      'https://site-preview.example/',
+      'http://127.0.0.1:8788',
+      'https://auth.lotsa.ai',
+      'xid.dev',
+    ]) {
+      expect(() =>
+        productionSurfaceBaseUrl('XID_PRODUCTION_CORE_BASE_URL', {
+          XID_PRODUCTION_CORE_BASE_URL: value,
+        }),
+      ).toThrow(
+        'XID_PRODUCTION_CORE_BASE_URL is forbidden on the single-host target; use https://xid.lotsa.ai',
+      )
+    }
     expect(() =>
-      productionWildcardProbeBaseUrl(
-        { XID_PRODUCTION_TENANT_BASE_URL: 'http://127.0.0.1:8787' },
-        'probe-1',
-      ),
-    ).toThrow('XID_PRODUCTION_TENANT_BASE_URL must use a DNS hostname')
-    expect(() => productionWildcardProbeBaseUrl({}, '---')).toThrow(
-      'wildcard route probe nonce must contain a letter or digit',
-    )
+      productionSurfaceBaseUrl('XID_PRODUCTION_SITE_BASE_URL', {
+        XID_PRODUCTION_BASE_URL: 'https://example.invalid',
+      }),
+    ).toThrow('production base URL override is forbidden')
   })
 
   it('uses the verified production Worker, DB binding and wrangler config', () => {

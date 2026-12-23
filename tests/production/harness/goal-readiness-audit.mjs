@@ -7,6 +7,7 @@ import {
   EVIDENCE_KEYS,
   EVIDENCE_MARKERS,
   productionEvidenceReady,
+  productionGithubRepo,
   readProductionEvidenceFile,
 } from './production-evidence.mjs'
 import { productionBaseUrl } from './production-auth.mjs'
@@ -27,31 +28,16 @@ import {
   readRemoteQueueNames,
   reconcileQueueNames,
 } from '../../../scripts/setup-cloudflare-queues.mjs'
-import { llmsFullOk, llmsOk, llmsSectionOk } from './public-content-checks.mjs'
-import { docsAuthActionsOk, docsLocaleMetadataOk } from './public-doc-html.mjs'
+import { defaultAuthConfigOk } from './hosted-auth-config-checks.mjs'
 import { webRouteOwnerMatches } from './web-route-owner.mjs'
-import { runWildcardRouteProbe } from './wildcard-route-probe.mjs'
+import { runSingleHostRouteProbe } from './single-host-route-probe.mjs'
 
 const baseUrl = productionBaseUrl()
-const repo = process.env['XID_GITHUB_REPO'] ?? 'StringKe/xid'
+const repo = productionGithubRepo()
 const DB_BINDING = 'DB'
 const WORKER_FILTER = '@xid-kit/server'
 // 包管理器入口只能来自环境变量或 PATH:仓库里写死开发机绝对路径会让 CI 直接崩。
 const configuredPackageManager = process.env['XID_L3_PACKAGE_MANAGER']?.trim()
-
-// 含已下线内部文档 slug:线上产物永远不得出现这些路径,防止复用同名 slug 时静默泄露。
-const INTERNAL_DOCS_MARKERS = [
-  'docs/design',
-  'docs/goal',
-  'docs/verification',
-  'docs/deployment',
-  'docs/api-contracts',
-  'docs/current-gap-audit',
-  'docs/implementation-status',
-  'docs/soft-delete',
-  '完整功能设计',
-  '设计真相源',
-]
 
 const WHATSAPP_PROVIDER_REFS = {
   twilio: ['TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN'],
@@ -156,6 +142,23 @@ export function cloudflareSecurityRulesReadinessGaps(state) {
   return state?.deploymentState === 'RECONCILED'
     ? []
     : [`${CLOUDFLARE_SECURITY_RULES_GAP}: deploymentState=${state?.deploymentState ?? 'UNKNOWN'}`]
+}
+
+export const DEFAULT_AUTH_CONFIG_GAP =
+  'default /auth/config is not the closed single-tenant config served directly by Core'
+
+// Initial closed posture only: a Core-owned 200 (redirects are not followed) whose body passes the
+// same predicate as the read-only smoke. Optional SMS/WhatsApp channel readiness is audited apart.
+export function defaultAuthConfigReadiness(res, text) {
+  let config = null
+  try {
+    config = JSON.parse(text)
+  } catch {
+    config = null
+  }
+  const ok =
+    res.status === 200 && webRouteOwnerMatches(res.headers, 'core') && defaultAuthConfigOk(config)
+  return { config, gaps: ok ? [] : [`${DEFAULT_AUTH_CONFIG_GAP}: http=${String(res.status)}`] }
 }
 
 export function remoteD1MigrationReadinessGaps(pending) {
@@ -536,15 +539,6 @@ function p0ProductionBrowserEvidenceReady(evidence, context) {
   )
 }
 
-function publicDocsBrowserEvidenceReady(evidence, context) {
-  return productionEvidenceReady(
-    evidence,
-    EVIDENCE_KEYS.publicDocsBrowser,
-    context,
-    EVIDENCE_MARKERS.publicDocsBrowser,
-  )
-}
-
 function phoneOtpFullEvidenceReady(channel, evidence, context) {
   return productionEvidenceReady(
     evidence,
@@ -706,12 +700,14 @@ function auditCloudflareQueueReadiness(incomplete) {
   }
 }
 
-async function readAuthConfig() {
-  const res = await fetch(`${baseUrl}/auth/config`, { headers: { accept: 'application/json' } })
-  const text = await res.text()
-  if (res.status !== 200) throw new Error(`/auth/config failed http=${res.status}`)
-  const config = parseJson(text, '/auth/config')
-  print('PASS', 'default auth config', `url=${baseUrl}/auth/config`)
+async function readAuthConfig(incomplete) {
+  const res = await fetch(`${baseUrl}/auth/config`, {
+    redirect: 'manual',
+    headers: { accept: 'application/json' },
+  })
+  const { config, gaps } = defaultAuthConfigReadiness(res, await res.text())
+  if (gaps.length > 0) incomplete.push(...gaps)
+  else print('PASS', 'default auth config closed single-tenant', `url=${baseUrl}/auth/config`)
   return config
 }
 
@@ -729,7 +725,7 @@ function auditDefaultAuthConfig(config, incomplete) {
     incomplete.push(`default auth exposes unexpected methods ${unexpected.join(',')}`)
   else print('PASS', 'default auth restricted methods')
 
-  const socialCount = Array.isArray(config.socialProviders) ? config.socialProviders.length : 0
+  const socialCount = Array.isArray(config?.socialProviders) ? config.socialProviders.length : 0
   if (socialCount !== 0) incomplete.push(`default auth exposes ${socialCount} social providers`)
   else print('PASS', 'default social providers hidden')
 }
@@ -759,170 +755,9 @@ async function fetchProduction(path, options = {}) {
   }
 }
 
-function bodyBlocksInternalDocs(body) {
-  return !INTERNAL_DOCS_MARKERS.some((marker) => body.includes(marker))
-}
-
-function bodyIsNimbusDocs(body) {
-  return (
-    body.includes('XID') &&
-    body.includes('data-ai-agent-directive') &&
-    body.includes('data-nb-sidebar') &&
-    body.includes('data-search-dialog') &&
-    !body.includes('Sign in to XID') &&
-    bodyBlocksInternalDocs(body)
-  )
-}
-
-function bodyIsProductHomepage(body) {
-  return (
-    body.includes('XID') &&
-    body.includes('data-ai-agent-directive') &&
-    body.includes('data-pagefind-body') &&
-    body.includes('data-home-section="hero"') &&
-    body.includes('data-search-dialog') &&
-    !body.includes('data-nb-sidebar') &&
-    !body.includes('Sign in to XID') &&
-    bodyBlocksInternalDocs(body)
-  )
-}
-
 async function auditProductionHttpReadiness(incomplete) {
-  const home = await fetchProduction('/')
-  if (
-    home.res.status === 200 &&
-    webRouteOwnerMatches(home.res.headers, 'site') &&
-    bodyIsProductHomepage(home.text) &&
-    docsAuthActionsOk(home.text, 'en') &&
-    docsLocaleMetadataOk(home.text, {
-      language: 'en',
-      ogLocale: 'en_US',
-      canonicalUrl: 'https://xid.dev/',
-      llmsIndexUrl: 'https://xid.dev/en/llms.txt',
-    })
-  ) {
-    print('PASS', 'production HTTP product root', 'path=/ auth_actions=true seo_geo=true')
-  } else {
-    incomplete.push(`production product root invalid http=${home.res.status}`)
-  }
-
-  const docs = await fetchProduction('/docs')
-  if (
-    docs.res.status === 200 &&
-    webRouteOwnerMatches(docs.res.headers, 'site') &&
-    bodyIsNimbusDocs(docs.text) &&
-    docsAuthActionsOk(docs.text, 'en') &&
-    docsLocaleMetadataOk(docs.text, {
-      language: 'en',
-      ogLocale: 'en_US',
-      canonicalUrl: 'https://xid.dev/docs',
-      llmsIndexUrl: 'https://xid.dev/en/llms.txt',
-    })
-  ) {
-    print('PASS', 'production HTTP docs hub', 'path=/docs auth_actions=true seo_geo=true')
-  } else {
-    incomplete.push(`production docs hub invalid http=${docs.res.status}`)
-  }
-
-  const docsScim = await fetchProduction('/scim')
-  if (
-    docsScim.res.status === 200 &&
-    webRouteOwnerMatches(docsScim.res.headers, 'site') &&
-    bodyIsNimbusDocs(docsScim.text)
-  ) {
-    print('PASS', 'production HTTP docs scim route', 'path=/scim')
-  } else {
-    incomplete.push(`production /scim route invalid http=${docsScim.res.status}`)
-  }
-
-  const localizedDocsScim = await fetchProduction('/zh-hans/scim')
-  if (
-    localizedDocsScim.res.status === 200 &&
-    webRouteOwnerMatches(localizedDocsScim.res.headers, 'site') &&
-    bodyIsNimbusDocs(localizedDocsScim.text) &&
-    docsAuthActionsOk(localizedDocsScim.text, 'zh-Hans') &&
-    docsLocaleMetadataOk(localizedDocsScim.text, {
-      language: 'zh-Hans',
-      ogLocale: 'zh_CN',
-      canonicalUrl: 'https://xid.dev/zh-hans/scim',
-      llmsIndexUrl: 'https://xid.dev/zh-hans/llms.txt',
-    })
-  ) {
-    print(
-      'PASS',
-      'production HTTP localized docs scim route',
-      'path=/zh-hans/scim auth_actions=true seo_geo=true',
-    )
-  } else {
-    incomplete.push(`production /zh-hans/scim route invalid http=${localizedDocsScim.res.status}`)
-  }
-
-  const agentSurfaces = [
-    {
-      path: '/llms.txt',
-      contentType: 'text/plain',
-      valid: llmsOk,
-    },
-    {
-      path: '/llms-full.txt',
-      contentType: 'text/plain',
-      valid: llmsFullOk,
-    },
-    {
-      path: '/zh-hans/llms.txt',
-      contentType: 'text/plain',
-      valid: (body) => llmsSectionOk(body, 'zh-hans'),
-    },
-    {
-      path: '/index.md',
-      contentType: 'text/markdown',
-      valid: (body) =>
-        body.includes('Source: https://xid.dev/index.mdx') &&
-        body.includes('Fetch the relevant documentation index at: https://xid.dev/en/llms.txt'),
-    },
-    {
-      path: '/index.mdx',
-      contentType: 'text/markdown',
-      valid: (body) =>
-        body.startsWith('---\n') &&
-        body.includes('title: "One identity product for your app and your customers"') &&
-        !body.includes('Source: https://xid.dev/index.mdx'),
-    },
-  ]
-  for (const surface of agentSurfaces) {
-    const result = await fetchProduction(surface.path, { accept: surface.contentType })
-    if (
-      result.res.status === 200 &&
-      webRouteOwnerMatches(result.res.headers, 'site') &&
-      result.res.headers.get('content-type')?.includes(surface.contentType) &&
-      surface.valid(result.text)
-    ) {
-      print('PASS', 'production agent surface', `path=${surface.path}`)
-    } else {
-      incomplete.push(`production agent surface ${surface.path} invalid http=${result.res.status}`)
-    }
-  }
-
-  for (const path of [
-    '/docs/design',
-    '/docs/goal',
-    '/docs/verification',
-    '/docs/deployment',
-    '/docs/sdlc',
-  ]) {
-    const internalDocs = await fetchProduction(path)
-    if (
-      internalDocs.res.status === 404 &&
-      webRouteOwnerMatches(internalDocs.res.headers, 'site') &&
-      !internalDocs.text.includes('<div id="root"') &&
-      !internalDocs.text.includes('Sign in to XID')
-    ) {
-      print('PASS', 'production HTTP internal docs route', `path=${path}`)
-    } else {
-      incomplete.push(`production ${path} route invalid http=${internalDocs.res.status}`)
-    }
-  }
-
+  // Site (marketing and docs) has no public route on the single-host target; its content stays
+  // covered by local tests. Hosted readiness checks Core and Console only.
   const unknownPath = `/__xid-readiness-missing-${crypto.randomUUID()}`
   const unknown = await fetchProduction(unknownPath)
   if (
@@ -953,8 +788,8 @@ async function auditProductionHttpReadiness(incomplete) {
   }
 }
 
-async function auditWildcardRouteReadiness(incomplete) {
-  const results = await runWildcardRouteProbe()
+async function auditSingleHostRouteReadiness(incomplete) {
+  const results = await runSingleHostRouteProbe()
   for (const result of results) {
     if (result.status === 'PASS') {
       print(
@@ -984,14 +819,6 @@ async function auditRecordedP0Evidence({ evidence, context, incomplete }) {
   } else {
     incomplete.push(
       'production browser P0 evidence missing for current HEAD and all three active Worker versions',
-    )
-  }
-
-  if (publicDocsBrowserEvidenceReady(evidence, context)) {
-    print('PASS', 'public docs browser evidence present')
-  } else {
-    incomplete.push(
-      'public docs browser evidence missing for current HEAD and all three active Worker versions',
     )
   }
 }
@@ -1204,13 +1031,13 @@ export async function runGoalReadinessAudit() {
   const productionVars = await readProductionConfigVars()
   const secretSet = await readSecretSet(target)
   auditCloudflareQueueReadiness(incomplete)
-  const config = await readAuthConfig()
+  const config = await readAuthConfig(incomplete)
   const providerState = await readProviderReadinessState()
   const passwordResetReady = passwordResetFullEvidenceReady(evidence, evidenceContext)
   auditDefaultAuthConfig(config, incomplete)
   auditTurnstileReadiness(config, secretSet, incomplete)
   await auditProductionHttpReadiness(incomplete)
-  await auditWildcardRouteReadiness(incomplete)
+  await auditSingleHostRouteReadiness(incomplete)
   await auditRecordedP0Evidence({ evidence, context: evidenceContext, incomplete })
   auditOperationalEvidence({ evidence, context: evidenceContext, incomplete })
   await auditExternalInputs({

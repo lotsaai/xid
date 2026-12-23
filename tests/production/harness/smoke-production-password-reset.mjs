@@ -35,6 +35,7 @@ import {
   waitForLatestAuthTokenIssued,
   waitForLatestNotificationSent,
   waitForLatestPasswordResetToken,
+  refuseFixtureSuite,
 } from './production-auth.mjs'
 import {
   beginProductionEvidence,
@@ -744,6 +745,7 @@ async function verifyBrowserPasswordReset(input) {
 }
 
 export async function runProductionPasswordResetSmoke() {
+  refuseFixtureSuite('smoke-production-password-reset')
   const preSmokeContext = await beginProductionEvidence()
   const providedUrl = await readProvidedResetUrl()
   if (providedUrl && sendOnly) {

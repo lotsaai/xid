@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   CLOUDFLARE_SECURITY_RULES_GAP,
   cloudflareSecurityRulesReadinessGaps,
+  DEFAULT_AUTH_CONFIG_GAP,
+  defaultAuthConfigReadiness,
   remoteD1MigrationReadinessGaps,
   TURNSTILE_PUBLIC_KEY_GAP,
   TURNSTILE_SECRET_GAP,
@@ -103,5 +105,85 @@ describe('goal readiness production configuration contract', () => {
     expect(docsAuthActionsOk(html.replace('intent=sign-up', 'intent=sign-in'), 'zh-Hans')).toBe(
       false,
     )
+  })
+})
+
+describe('goal readiness default /auth/config gate', () => {
+  const off = { enabled: false, allowLogin: false, allowUserCreation: false }
+  const login = { enabled: true, allowLogin: true, allowUserCreation: false }
+  const hidden = 'hidden'
+  const closed = {
+    resolution: { status: 'ready' },
+    guest: null,
+    passkeyEntry: { identifierRequired: false, reregistrationRequired: false },
+    identifierMode: 'email',
+    requireVerifiedEmail: true,
+    allowedEmailDomains: [],
+    blockedEmailDomains: [],
+    forceSso: false,
+    allowUserCreation: false,
+    allowExistingUserLogin: true,
+    turnstileSiteKey: null,
+    profileFields: {
+      email: 'required',
+      username: hidden,
+      phone: hidden,
+      name: hidden,
+      givenName: hidden,
+      familyName: hidden,
+    },
+    methods: {
+      magicLink: login,
+      emailOtp: login,
+      password: off,
+      whatsappOtp: off,
+      smsOtp: off,
+      passkey: off,
+      enterpriseSso: {
+        enabled: false,
+        allowLogin: false,
+        allowJitUserCreation: false,
+        domainDiscovery: false,
+      },
+    },
+    socialProviders: [],
+  }
+  const response = (status, headers = {}) => ({ status, headers: new Headers(headers) })
+
+  it('accepts the closed single-tenant config served by Core', () => {
+    expect(defaultAuthConfigReadiness(response(200), JSON.stringify(closed))).toEqual({
+      config: closed,
+      gaps: [],
+    })
+  })
+
+  it.each([
+    ['public creation open', response(200), { ...closed, allowUserCreation: true }],
+    [
+      'unresolved multi_tenant root',
+      response(200),
+      {
+        ...closed,
+        guest: { capabilityToken: 't' },
+        passkeyEntry: { identifierRequired: true, reregistrationRequired: false },
+      },
+    ],
+    ['Site-owned response', response(200, { 'x-xid-route-owner': 'site' }), closed],
+    [
+      'unfollowed redirect',
+      response(302, { location: 'https://evil.example/auth/config' }),
+      closed,
+    ],
+  ])('reports a gap for %s without echoing the response', (_name, res, body) => {
+    const { gaps } = defaultAuthConfigReadiness(res, JSON.stringify(body))
+    expect(gaps).toEqual([`${DEFAULT_AUTH_CONFIG_GAP}: http=${String(res.status)}`])
+    expect(gaps.join()).not.toContain('evil.example')
+  })
+
+  it('treats invalid JSON as a gap, not a crash', () => {
+    expect(defaultAuthConfigReadiness(response(200), '<html>')).toEqual({
+      config: null,
+      gaps: [`${DEFAULT_AUTH_CONFIG_GAP}: http=200`],
+    })
   })
 })

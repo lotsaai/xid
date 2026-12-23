@@ -705,6 +705,7 @@ Behaviour:
 - Must run against an empty D1 database.
 - Returns `409 already_initialized` when any `instances` row already exists; it never creates a second one.
 - Once `BOOTSTRAP_TOKEN` is configured, the request must carry `X-Bootstrap-Token`.
+- Once the optional var `BOOTSTRAP_INSTANCE_MODE` (`single_tenant` or `multi_tenant`) is set, a request whose `mode` (default `single_tenant`) differs returns `400 validation_failed`, and an unrecognized configured value returns `503 temporarily_unavailable`. Both are refused before any row is written. Unset, either mode is accepted.
 - The first run creates the instance, the default organization, the instance ML-DSA-65 signing key, the initial super admin user, and an `instance_manager` manager assignment.
 - Those relational resources are committed in one D1 batch transaction. Any statement failure rolls back the complete bootstrap, so the same request can be retried instead of being blocked by a partial `instances` row.
 - The initial super admin user's `users.primary_email_id` must point at a `user_emails` row with `is_primary=1`.
@@ -742,10 +743,13 @@ Production initialization request:
 curl -X POST https://<your-domain>/admin/bootstrap \
   -H 'content-type: application/json' \
   -H 'X-Bootstrap-Token: <BOOTSTRAP_TOKEN>' \
-  --data '{"primaryDomain":"<your-domain>","mode":"multi_tenant","adminEmail":"<admin@your-domain>"}'
+  --data '{"primaryDomain":"<your-domain>","mode":"single_tenant","adminEmail":"<admin@your-domain>"}'
 ```
 
-For a single-tenant self-hosted deployment, set `mode` to `single_tenant`.
+This is the single-tenant payload, which the Lotsa target requires (`docs/deployment/lotsa-target.md`).
+An omitted `mode` also means `single_tenant`. Set `"mode":"multi_tenant"` only for an instance that
+serves Organizations on `<slug>.<your-domain>` subdomains. Bootstrap runs once: a later request
+returns 409 `already_initialized`, so a wrong `mode` cannot be corrected by sending it again.
 
 ## Build and deploy
 
@@ -899,6 +903,12 @@ the hosted Cloudflare targets, while D1 probes target Core. Running them against
 means changing those pins to your own three Workers first, then pointing
 `XID_PRODUCTION_TENANT_ID` at your default organization and `XID_PRODUCTION_EMAIL` at a mailbox you
 control.
+
+This fork pins the Lotsa single-host target (`docs/deployment/lotsa-target.md`). There, every
+`pnpm smoke:production*` suite refuses at entry, before any request or subprocess, because each one
+creates fixtures, mutates production data or cleans up; no flag overrides this, and the harness
+runs remote D1 only as a single `SELECT`. Hosted checks use the GET-only
+`pnpm smoke:lotsa:readonly` instead. It is not login, recovery or production P0 evidence.
 
 `pnpm smoke:production` covers Core health, Nimbus public docs, internal docs 404, exact Site and
 Console routes with query strings, wildcard tenant-host DNS and routing, the Hosted Auth entry, the

@@ -720,6 +720,37 @@ describe('POST /auth/otp/email/send', () => {
     expect(persistAndSendOtp).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ['global creation off, method creation on', true],
+    ['Lotsa bootstrap shape: global and method creation off', false],
+  ])(
+    'closed creation (%s): unknown target gets 200 without account or code; existing user still gets a code',
+    async (_name, methodCreation) => {
+      const tenant = tenantWithEmailOtpCreation()
+      tenant.policy.hostedAuth.allowUserCreation = false
+      tenant.policy.hostedAuth.emailOtp.allowUserCreation = methodCreation
+      vi.mocked(createTenantDb).mockReturnValue(sessionDb())
+      const app = makeApp(registerSessionAuthRoutes, { tenant: tenant as never })
+
+      vi.mocked(resolveTargetUserId).mockResolvedValueOnce(null)
+      const unknown = await post(app, makeEnv(), '/auth/otp/email/send', {
+        email: 'stranger@example.com',
+        turnstileToken: null,
+      })
+      expect(unknown.status).toBe(200)
+      expect(provisionAccountAtomically).not.toHaveBeenCalled()
+      expect(persistAndSendOtp).not.toHaveBeenCalled()
+
+      vi.mocked(resolveTargetUserId).mockResolvedValueOnce('user-1')
+      const existing = await post(app, makeEnv(), '/auth/otp/email/send', {
+        email: 'admin@example.com',
+        turnstileToken: null,
+      })
+      expect(existing.status).toBe(200)
+      expect(persistAndSendOtp).toHaveBeenCalledOnce()
+    },
+  )
+
   it('uses one combined OTP rate-limit reservation before delivery', async () => {
     vi.mocked(resolveTargetUserId).mockResolvedValue('user-1')
     vi.mocked(createTenantDb).mockReturnValue(sessionDb())

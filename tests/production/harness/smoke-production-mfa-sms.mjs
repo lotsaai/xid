@@ -12,6 +12,7 @@ import {
   runCleanupSteps,
   sqlString,
   waitForLatestNotificationSent,
+  refuseFixtureSuite,
 } from './production-auth.mjs'
 import {
   beginProductionEvidence,
@@ -140,6 +141,7 @@ async function runVerify(cookie, code, tokenId) {
 }
 
 export async function runProductionMfaSmsSmoke() {
+  refuseFixtureSuite('smoke-production-mfa-sms')
   const preSmokeContext = await beginProductionEvidence()
   const cookie = await requireFileInputValue('XID_PRODUCTION_MFA_SMS_COOKIE')
   const { res, text } = await fetchText('/v1/me', { cookie })

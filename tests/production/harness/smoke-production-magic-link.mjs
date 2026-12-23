@@ -27,6 +27,7 @@ import {
   verifyMagicLinkConsumedByHash,
   verifyMeForEmail,
   waitForLatestNotificationSent,
+  refuseFixtureSuite,
 } from './production-auth.mjs'
 import {
   beginProductionEvidence,
@@ -463,6 +464,7 @@ async function verifyMagicLinkFromEmail(url, preSmokeContext, session) {
 }
 
 export async function runProductionMagicLinkSmoke() {
+  refuseFixtureSuite('smoke-production-magic-link')
   const magicLinkUrl = await readProvidedMagicLinkUrl()
 
   if (magicLinkUrl && sendOnly) {

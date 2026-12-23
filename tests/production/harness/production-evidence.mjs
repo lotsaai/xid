@@ -14,7 +14,16 @@ import {
 import { baseUrl, run } from './production-auth.mjs'
 
 const DEFAULT_EVIDENCE_PATH = '.xid/production-evidence.json'
-const DEFAULT_REPO = 'StringKe/xid'
+export const PRODUCTION_GITHUB_REPO = 'lotsaai/xid'
+
+// Evidence from another repository cannot prove this deployment; a different override fails closed.
+export function productionGithubRepo(environment = process.env) {
+  const configured = environment['XID_GITHUB_REPO']?.trim()
+  if (configured && configured !== PRODUCTION_GITHUB_REPO) {
+    throw new Error(`XID_GITHUB_REPO must be ${PRODUCTION_GITHUB_REPO}; got ${configured}`)
+  }
+  return PRODUCTION_GITHUB_REPO
+}
 const WORKER_FILTER = '@xid-kit/server'
 const PRODUCTION_EVIDENCE_SCHEMA_VERSION = 3
 
@@ -25,7 +34,6 @@ export const EVIDENCE_KEYS = {
   magicLinkFull: 'magic-link-full-l4',
   passwordResetFull: 'password-reset-full-l4',
   productionBrowserP0: 'production-browser-p0-l4',
-  publicDocsBrowser: 'public-docs-browser-l4',
   phoneOtpWhatsappFull: 'phone-otp-whatsapp-full-l4',
   phoneOtpSmsFull: 'phone-otp-sms-full-l4',
   socialOauthFull: 'social-oauth-full-l4',
@@ -72,14 +80,11 @@ export const EVIDENCE_MARKERS = {
   ],
   productionBrowserP0: [
     'email_otp_console',
-    'docs_root',
-    'public_docs',
     'console_routes',
     'sdk_browser',
     'mfa_provider_gate',
     'cleanup',
   ],
-  publicDocsBrowser: ['docs_root_public', 'docs_scim_public', 'docs_localized_public'],
   phoneOtpFull: [
     'notification_sent',
     'verify_session',
@@ -98,7 +103,7 @@ function evidencePath() {
 }
 
 function repo() {
-  return process.env['XID_GITHUB_REPO']?.trim() || DEFAULT_REPO
+  return productionGithubRepo()
 }
 
 function assertSafeMarker(value) {

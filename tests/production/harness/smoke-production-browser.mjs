@@ -32,6 +32,7 @@ import {
   verifyMeForEmail,
   verifyTokenConsumed,
   waitForLatestNotificationSent,
+  refuseFixtureSuite,
 } from './production-auth.mjs'
 import {
   beginProductionEvidence,
@@ -39,7 +40,6 @@ import {
   EVIDENCE_MARKERS,
   recordProductionEvidence,
 } from './production-evidence.mjs'
-import { docsAuthActionsOk, docsLocaleMetadataOk } from './public-doc-html.mjs'
 import { webRouteOwnerMatches } from './web-route-owner.mjs'
 import {
   INSTANCE_CONSOLE_ROUTE_CHECKS,
@@ -64,20 +64,6 @@ const forbiddenText = [
   'Choose one from the organization switcher to see its overview.',
   'class="e=>n',
   'e=>n(',
-]
-
-// 含已下线内部文档 slug:公开页面永远不得出现这些路径,防止复用同名 slug 时静默泄露。
-const forbiddenPublicDocsText = [
-  'docs/design',
-  'docs/goal',
-  'docs/verification',
-  'docs/deployment',
-  'docs/api-contracts',
-  'docs/current-gap-audit',
-  'docs/implementation-status',
-  'docs/soft-delete',
-  '完整功能设计',
-  '设计真相源',
 ]
 
 function delay(ms) {
@@ -1099,19 +1085,6 @@ function assertNoRouteApiErrors(page, name) {
   }
 }
 
-async function checkWebManifestHttp() {
-  const { res, text } = await fetchText('/site.webmanifest')
-  if (res.status !== 200) throw new Error(`/site.webmanifest failed http=${res.status}`)
-  const manifest = parseJson(text, '/site.webmanifest')
-  if (manifest.name !== 'XID' || manifest.short_name !== 'XID') {
-    throw new Error(`/site.webmanifest brand mismatch: ${text}`)
-  }
-  if (!Array.isArray(manifest.icons) || manifest.icons.length < 4) {
-    throw new Error(`/site.webmanifest icons missing: ${text}`)
-  }
-  printResult('PASS', 'production web manifest HTTP', `icons=${manifest.icons.length}`)
-}
-
 async function checkDefaultProfileFields(page) {
   const result = await page.evaluate(`(() => {
     const isVisible = (node) => {
@@ -1284,6 +1257,12 @@ async function checkSignInEmailOtpFlow(page) {
     15_000,
     'email otp input',
   )
+  // Lotsa bootstrap closes public creation: plain sign-in must not offer the Create account switch.
+  const offersSignUp = await page.evaluate(
+    `document.querySelector('a[href*="intent=sign-up"]') !== null`,
+  )
+  if (offersSignUp)
+    throw new Error('sign-in offered Create account while public creation is closed')
   const hasHostedAuthInput = await page.evaluate(`(() => {
     const isVisible = (node) => {
       if (node.closest('[aria-hidden="true"],[inert]')) return false;
@@ -2141,91 +2120,6 @@ async function checkPasskeyRegistrationAndSignInFlow(page, organizationId, userI
   return { cookie }
 }
 
-async function checkDocs(
-  page,
-  {
-    path,
-    expectedLanguage,
-    expectedCanonical,
-    expectedMarkdown,
-    expectedOgLocale,
-    expectedLlmsIndex,
-    expectNimbusSidebar = true,
-  },
-) {
-  const ownerResponse = await fetch(`${baseUrl}${path}`, {
-    redirect: 'manual',
-    headers: { accept: 'text/html' },
-  })
-  const ownerBody = await ownerResponse.text()
-  if (ownerResponse.status !== 200 || !webRouteOwnerMatches(ownerResponse.headers, 'site')) {
-    const actualOwner = ownerResponse.headers.get('x-xid-route-owner') ?? 'missing'
-    throw new Error(
-      `${path} docs response mismatch: http=${ownerResponse.status} owner=${actualOwner}`,
-    )
-  }
-  if (!docsAuthActionsOk(ownerBody, expectedLanguage)) {
-    throw new Error(`${path} missing localized Sign in or Sign up action`)
-  }
-  if (
-    !docsLocaleMetadataOk(ownerBody, {
-      language: expectedLanguage,
-      ogLocale: expectedOgLocale,
-      canonicalUrl: expectedCanonical,
-      llmsIndexUrl: expectedLlmsIndex,
-    })
-  ) {
-    throw new Error(`${path} localized SEO, GEO, or agent metadata mismatch`)
-  }
-
-  await page.navigate(path)
-  try {
-    await page.waitFor(
-      Function(
-        `return ${expectNimbusSidebar ? "document.querySelector('[data-nb-sidebar]') !== null" : 'true'} &&
-          document.querySelector('[data-search-dialog]') !== null &&
-          document.querySelector('[data-ai-agent-directive]') !== null`,
-      ),
-      15_000,
-      `${path} Nimbus docs shell`,
-    )
-  } catch (error) {
-    const snapshot = await page.snapshot()
-    throw new Error(
-      `${path} Nimbus docs shell timed out path=${snapshot.pathname} sidebar=${snapshot.hasNimbusSidebar} search=${snapshot.hasNimbusSearch} agent=${snapshot.hasAgentDirective}`,
-      { cause: error },
-    )
-  }
-  const snapshot = await page.snapshot()
-  if (snapshot.pathname !== path) throw new Error(`${path} pathname mismatch: ${snapshot.href}`)
-  if (snapshot.text.includes('Sign in to XID')) throw new Error(`${path} rendered sign-in`)
-  if (!snapshot.text.includes('XID')) throw new Error(`${path} missing XID docs content`)
-  if (snapshot.lang !== expectedLanguage) {
-    throw new Error(`${path} language mismatch: ${snapshot.lang}`)
-  }
-  if (snapshot.canonicalHref !== expectedCanonical) {
-    throw new Error(`${path} canonical mismatch: ${snapshot.canonicalHref}`)
-  }
-  if (snapshot.markdownHref !== expectedMarkdown) {
-    throw new Error(`${path} markdown alternate mismatch: ${snapshot.markdownHref}`)
-  }
-  if (
-    (expectNimbusSidebar && !snapshot.hasNimbusSidebar) ||
-    !snapshot.hasNimbusSearch ||
-    !snapshot.hasAgentDirective
-  ) {
-    throw new Error(`${path} missing Nimbus docs shell`)
-  }
-  assertTextAbsent(snapshot, path, forbiddenPublicDocsText)
-  if (snapshot.hasPlaceholderHref) throw new Error(`${path} has placeholder href`)
-  assertNoConsoleErrors(page, path)
-  printResult(
-    'PASS',
-    `browser ${path}`,
-    `nimbus=true sidebar=${snapshot.hasNimbusSidebar} lang=${snapshot.lang}`,
-  )
-}
-
 async function checkConsoleRoute(page, path, expectedPathPrefix, expectedText) {
   const ownerResponse = await fetch(`${baseUrl}${path}`, {
     redirect: 'manual',
@@ -2982,6 +2876,7 @@ function smokeCleanupSteps(state) {
 }
 
 export async function runProductionBrowserSmoke() {
+  refuseFixtureSuite('smoke-production-browser')
   const preSmokeContext = await beginProductionEvidence()
   const state = { cookie: null, smokeUserId: null, passwordOrganizationId: null }
   let primaryError = null
@@ -3005,36 +2900,10 @@ export async function runProductionBrowserSmoke() {
     await cleanupSmokeUser(passwordSmokeEmail)
     state.passwordOrganizationId = await seedPasswordSmokeOrganization()
     await withChrome(async (page) => {
-      await checkWebManifestHttp()
       await checkSignUpUnifiedEntry(page)
       const result = await checkSignInEmailOtpFlow(page)
       state.cookie = result.cookie
       me = result.me
-      await checkDocs(page, {
-        path: '/',
-        expectNimbusSidebar: false,
-        expectedLanguage: 'en',
-        expectedCanonical: 'https://xid.dev/',
-        expectedMarkdown: 'https://xid.dev/index.md',
-        expectedOgLocale: 'en_US',
-        expectedLlmsIndex: 'https://xid.dev/en/llms.txt',
-      })
-      await checkDocs(page, {
-        path: '/scim',
-        expectedLanguage: 'en',
-        expectedCanonical: 'https://xid.dev/scim',
-        expectedMarkdown: 'https://xid.dev/scim/index.md',
-        expectedOgLocale: 'en_US',
-        expectedLlmsIndex: 'https://xid.dev/en/llms.txt',
-      })
-      await checkDocs(page, {
-        path: '/zh-hans/scim',
-        expectedLanguage: 'zh-Hans',
-        expectedCanonical: 'https://xid.dev/zh-hans/scim',
-        expectedMarkdown: 'https://xid.dev/zh-hans/scim/index.md',
-        expectedOgLocale: 'zh_CN',
-        expectedLlmsIndex: 'https://xid.dev/zh-hans/llms.txt',
-      })
       await checkInstanceConsoleRoutes(page)
       await checkAccountCompatibilityRoute(
         page,
@@ -3088,13 +2957,7 @@ export async function runProductionBrowserSmoke() {
       EVIDENCE_MARKERS.productionBrowserP0,
       preSmokeContext,
     )
-    await recordProductionEvidence(
-      EVIDENCE_KEYS.publicDocsBrowser,
-      EVIDENCE_MARKERS.publicDocsBrowser,
-      preSmokeContext,
-    )
     printResult('PASS', 'production evidence recorded', EVIDENCE_KEYS.productionBrowserP0)
-    printResult('PASS', 'production evidence recorded', EVIDENCE_KEYS.publicDocsBrowser)
   } catch (error) {
     primaryError = error
   } finally {

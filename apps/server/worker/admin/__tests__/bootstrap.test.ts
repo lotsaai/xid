@@ -17,12 +17,14 @@ import {
 import { DEFAULT_HOSTED_AUTH_POLICY, type EnvelopeEncryptedKey } from '@xid-kit/types'
 import { registerBootstrapRoute } from '../bootstrap'
 import { registerHostedAuthConfigRoutes } from '../../auth/config'
+import { assertMethodAllowed, isHostedAuthPolicyError } from '../../auth/hosted-policy'
 import { registerDiscoveryRoutes } from '../../oidc/discovery'
 import { registerJwksRoutes } from '../../oidc/jwks'
 import { i18nMiddleware } from '../../middleware/i18n'
 import { tenantMiddleware } from '../../middleware/tenant'
 import type { XidHonoEnv } from '../../lib/types'
 import { makeFakeKv } from '../../oidc/__tests__/helpers'
+import { defaultAuthConfigOk } from '../../../../../tests/production/harness/hosted-auth-config-checks.mjs'
 
 // Descriptor ids stand in for compiled Lingui messages; the node pool has no macro transform.
 vi.mock('@xid-kit/i18n', () => ({
@@ -314,6 +316,7 @@ function makeEnv(over: {
   CACHE?: KVNamespace
   BOOTSTRAP_TOKEN?: string
   ENVIRONMENT?: string
+  BOOTSTRAP_INSTANCE_MODE?: string
 }): Env {
   return asUnknown<Env>({
     DB: over.DB,
@@ -321,6 +324,7 @@ function makeEnv(over: {
     CACHE: over.CACHE ?? makeFakeKv(),
     BOOTSTRAP_TOKEN: over.BOOTSTRAP_TOKEN,
     ENVIRONMENT: over.ENVIRONMENT ?? 'development',
+    BOOTSTRAP_INSTANCE_MODE: over.BOOTSTRAP_INSTANCE_MODE,
   })
 }
 
@@ -633,6 +637,128 @@ describe('bootstrap idempotency + gating', () => {
     }
     expect(store['instances'] ?? []).toEqual([])
     expect(store['instance_signing_keys'] ?? []).toEqual([])
+  })
+
+  describe('BOOTSTRAP_INSTANCE_MODE pin', () => {
+    function pinnedEnv(store: Store, pin: string | undefined): Env {
+      return makeEnv({
+        DB: makeStatefulD1(store),
+        KEK: makeKekB64(),
+        BOOTSTRAP_TOKEN: 's3cret',
+        ENVIRONMENT: 'production',
+        BOOTSTRAP_INSTANCE_MODE: pin,
+      })
+    }
+    const token = { 'x-bootstrap-token': 's3cret' }
+
+    function expectNoRows(store: Store): void {
+      for (const table of [
+        'instances',
+        'organizations',
+        'instance_signing_keys',
+        'users',
+        'user_emails',
+        'memberships',
+        'manager_assignments',
+      ]) {
+        expect(store[table] ?? [], table).toEqual([])
+      }
+    }
+
+    it.each([
+      ['omitted', {}],
+      ['explicit single_tenant', { mode: 'single_tenant' }],
+    ])('single_tenant pin, %s request mode -> 201 single_tenant', async (_label, mode) => {
+      const store: Store = {}
+      const res = await callBootstrap(
+        makeBootstrapApp(),
+        pinnedEnv(store, 'single_tenant'),
+        { primaryDomain: 'xid.test', ...mode },
+        token,
+      )
+      expect(res.status).toBe(201)
+      expect(store['instances']?.map((row) => row['mode'])).toEqual(['single_tenant'])
+    })
+
+    it('single_tenant pin rejects multi_tenant with 400 and writes nothing', async () => {
+      const store: Store = {}
+      const env = pinnedEnv(store, 'single_tenant')
+      const res = await callBootstrap(
+        makeBootstrapApp(),
+        env,
+        { primaryDomain: 'xid.test', mode: 'multi_tenant' },
+        token,
+      )
+      expect(res.status).toBe(400)
+      expect(await res.json()).toEqual({
+        code: 'validation_failed',
+        message: 'Invalid request body: mode.',
+      })
+      expectNoRows(store)
+
+      const retry = await callBootstrap(
+        makeBootstrapApp(),
+        env,
+        { primaryDomain: 'xid.test' },
+        token,
+      )
+      expect(retry.status).toBe(201)
+    })
+
+    it('multi_tenant pin rejects an omitted mode (default single_tenant) with no writes', async () => {
+      const store: Store = {}
+      const res = await callBootstrap(
+        makeBootstrapApp(),
+        pinnedEnv(store, 'multi_tenant'),
+        { primaryDomain: 'xid.test' },
+        token,
+      )
+      expect(res.status).toBe(400)
+      expectNoRows(store)
+    })
+
+    it.each(['', 'Single_Tenant', 'single'])(
+      'malformed pin %j -> 503 temporarily_unavailable, no writes',
+      async (pin) => {
+        const store: Store = {}
+        const res = await callBootstrap(
+          makeBootstrapApp(),
+          pinnedEnv(store, pin),
+          { primaryDomain: 'xid.test', mode: 'single_tenant' },
+          token,
+        )
+        expect(res.status).toBe(503)
+        expect(await res.json()).toEqual({
+          code: 'temporarily_unavailable',
+          message: 'temporarily_unavailable',
+        })
+        expectNoRows(store)
+      },
+    )
+
+    it('token gate runs before the pin check', async () => {
+      const store: Store = {}
+      const res = await callBootstrap(
+        makeBootstrapApp(),
+        pinnedEnv(store, 'bogus'),
+        { primaryDomain: 'xid.test' },
+        { 'x-bootstrap-token': 'wrong' },
+      )
+      expect(res.status).toBe(401)
+      expectNoRows(store)
+    })
+
+    it('unset pin keeps accepting multi_tenant', async () => {
+      const store: Store = {}
+      const res = await callBootstrap(
+        makeBootstrapApp(),
+        pinnedEnv(store, undefined),
+        { primaryDomain: 'xid.test', mode: 'multi_tenant' },
+        token,
+      )
+      expect(res.status).toBe(201)
+      expect(store['instances']?.map((row) => row['mode'])).toEqual(['multi_tenant'])
+    })
   })
 
   it('缺失 adminEmail -> 400 validation_failed,不创建任何实体', async () => {
@@ -1541,3 +1667,144 @@ function base64ToBytes(b64: string): Uint8Array {
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
   return out
 }
+
+describe('bootstrap first-org Hosted Auth creation default', () => {
+  async function bootstrapIn(environment: string | undefined, body: Record<string, unknown> = {}) {
+    const store: Store = {}
+    const env = makeEnv({
+      DB: makeStatefulD1(store),
+      KEK: makeKekB64(),
+      BOOTSTRAP_TOKEN: 's3cret',
+      ...(environment === undefined ? {} : { ENVIRONMENT: environment }),
+    })
+    if (environment === undefined) asUnknown<{ ENVIRONMENT?: string }>(env).ENVIRONMENT = undefined
+    const res = await callBootstrap(
+      makeBootstrapApp(),
+      env,
+      { primaryDomain: 'xid.test', ...body },
+      { 'x-bootstrap-token': 's3cret' },
+    )
+    expect(res.status).toBe(201)
+    const raw = store['organizations']?.[0]?.['private_metadata']
+    const metadata = (typeof raw === 'string' ? JSON.parse(raw) : raw) as {
+      hostedAuth: typeof DEFAULT_HOSTED_AUTH_POLICY
+    }
+    return { env, hostedAuth: metadata.hostedAuth }
+  }
+
+  async function tenantFor(env: Env, email: string) {
+    const req = new Request('https://xid.test/auth/email-otp/send', {
+      headers: { host: 'xid.test' },
+    })
+    const resolved = await resolveInstanceLogin(
+      req,
+      { DB: env.DB },
+      { kind: 'email', value: email },
+    )
+    // single_tenant (the Lotsa mode) resolves every email to the one tenant as not_instance_entry.
+    if (!resolved.ok || !('tenant' in resolved.value)) throw new Error('resolve failed')
+    return resolved.value.tenant
+  }
+
+  function denialOf(fn: () => void): string | undefined {
+    try {
+      fn()
+      return undefined
+    } catch (err) {
+      if (isHostedAuthPolicyError(err)) return err.policyReason
+      throw err
+    }
+  }
+
+  it.each(['production', 'staging', 'Production', 'prod', '', undefined])(
+    'ENVIRONMENT=%s persists closed creation and keeps existing-user login',
+    async (environment) => {
+      const { hostedAuth } = await bootstrapIn(environment)
+      expect(hostedAuth.allowUserCreation).toBe(false)
+      expect(hostedAuth.magicLink).toEqual({
+        enabled: true,
+        allowLogin: true,
+        allowUserCreation: false,
+      })
+      expect(hostedAuth.emailOtp).toEqual({
+        enabled: true,
+        allowLogin: true,
+        allowUserCreation: false,
+      })
+      expect(hostedAuth.allowExistingUserLogin).toBe(true)
+      expect(hostedAuth.password.allowUserCreation).toBe(false)
+      expect(hostedAuth.enterpriseSso.allowJitUserCreation).toBe(false)
+    },
+  )
+
+  it.each(['development', 'test'])('ENVIRONMENT=%s keeps the open default', async (environment) => {
+    const { hostedAuth } = await bootstrapIn(environment)
+    expect(hostedAuth).toEqual(DEFAULT_HOSTED_AUTH_POLICY)
+  })
+
+  it('production bootstrap body cannot reopen creation', async () => {
+    const { hostedAuth } = await bootstrapIn('production', {
+      allowUserCreation: true,
+      hostedAuth: { allowUserCreation: true },
+      privateMetadata: { hostedAuth: DEFAULT_HOSTED_AUTH_POLICY },
+    })
+    expect(hostedAuth.allowUserCreation).toBe(false)
+    expect(hostedAuth.emailOtp.allowUserCreation).toBe(false)
+    expect(hostedAuth.magicLink.allowUserCreation).toBe(false)
+  })
+
+  // Real /auth/config on the instance host, checked with the same predicate the Lotsa smoke uses.
+  async function hostedAuthConfigFor(env: Env) {
+    const app = new Hono<XidHonoEnv>()
+    app.use('*', i18nMiddleware)
+    app.use('*', tenantMiddleware)
+    registerHostedAuthConfigRoutes(app)
+    const res = await app.request(
+      'https://xid.test/auth/config',
+      { headers: { host: 'xid.test' } },
+      env,
+    )
+    expect(res.status).toBe(200)
+    return (await res.json()) as Record<string, unknown>
+  }
+
+  it('production single_tenant /auth/config passes the Lotsa readiness predicate', async () => {
+    const { env } = await bootstrapIn('production', { mode: 'single_tenant' })
+    const config = await hostedAuthConfigFor(env)
+    expect(config).toMatchObject({
+      guest: null,
+      passkeyEntry: { identifierRequired: false, reregistrationRequired: false },
+    })
+    expect(defaultAuthConfigOk(config)).toBe(true)
+  })
+
+  it('production multi_tenant root /auth/config fails the Lotsa readiness predicate', async () => {
+    const { env } = await bootstrapIn('production', { mode: 'multi_tenant' })
+    // Unresolved root mints a guest capability through the challenge Durable Object.
+    asUnknown<{ WEBAUTHN_CHALLENGE: unknown }>(env).WEBAUTHN_CHALLENGE = {
+      idFromName: (name: string) => name,
+      get: () => ({ fetch: async () => new Response(null, { status: 201 }) }),
+    }
+    const config = await hostedAuthConfigFor(env)
+    expect(config).toMatchObject({ passkeyEntry: { identifierRequired: true } })
+    expect(config['guest']).not.toBeNull()
+    expect(defaultAuthConfigOk(config)).toBe(false)
+  })
+
+  it('production: precreated admin may log in; unknown email and pending invite claims may not create', async () => {
+    const { env } = await bootstrapIn('production')
+
+    const admin = await tenantFor(env, ADMIN_EMAIL)
+    expect(denialOf(() => assertMethodAllowed(admin, 'emailOtp', 'login'))).toBeUndefined()
+    expect(denialOf(() => assertMethodAllowed(admin, 'magicLink', 'login'))).toBeUndefined()
+
+    const stranger = await tenantFor(env, 'stranger@example.test')
+    expect(stranger.tenantId).toBe(admin.tenantId)
+    for (const method of ['emailOtp', 'magicLink'] as const) {
+      // Pending invitation claims use the same user_creation action (me-auth/invitation-claim.ts).
+      expect(denialOf(() => assertMethodAllowed(stranger, method, 'user_creation'))).toBe(
+        'global_user_creation_disabled',
+      )
+    }
+  })
+})

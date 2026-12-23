@@ -1,17 +1,15 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "xid",
-  "account_id": "86e4d320a5d69fb54f9721fb219a4902",
+  "account_id": "3bacf97f2a3fadbb565259e15e0a0612",
   "main": "worker/index.ts",
   "preview_urls": false,
   "keep_vars": true,
+  "workers_dev": false,
   "routes": [
-    // Core 保留 apex Custom Domain、tenant fallback，以及 Cloudflare for SaaS custom hostname
-    // 所需的 zone-wide fallback。Site 与 Console 的更具体 routes 优先。
-    // Site 与 Console 的具体 routes 由各自 wrangler.jsonc 唯一声明。
-    { "pattern": "xid.dev", "custom_domain": true },
-    { "pattern": "*.xid.dev/*", "zone_name": "xid.dev" },
-    { "pattern": "*/*", "zone_name": "xid.dev" },
+    // Lotsa single-host target: Core owns exactly this custom domain. Console and Site have no
+    // public routes; Core reaches them only through the SITE_WORKER / CONSOLE_WORKER bindings.
+    { "pattern": "xid.lotsa.ai", "custom_domain": true },
   ],
   "compatibility_date": "2025-04-08",
   // webcrypto_modern_algorithms: native ML-DSA-65, the only algorithm XID signs and verifies its own tokens with.
@@ -46,14 +44,14 @@
     {
       "binding": "DB",
       "database_name": "xid-db",
-      "database_id": "149e5997-e684-41d0-b483-afa6948479c3",
+      "database_id": "397559d2-1afa-4b24-b4df-e2ef88662d81",
       "migrations_dir": "../../packages/db/drizzle",
     },
   ],
   "kv_namespaces": [
     {
       "binding": "CACHE",
-      "id": "a827c644c20344aaa6c7760d76875122",
+      "id": "6e4d924a409c41fb8d1fe53791b87f16",
     },
   ],
   "r2_buckets": [
@@ -280,6 +278,9 @@
   },
   "vars": {
     "ENVIRONMENT": "production",
+    "EMAIL_FROM_ADDRESS": "no-reply@lotsa.ai",
+    "EMAIL_FROM_NAME": "Lotsa",
+    "BOOTSTRAP_INSTANCE_MODE": "single_tenant",
   },
   "env": {
     "staging": {

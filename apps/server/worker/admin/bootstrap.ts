@@ -7,13 +7,14 @@ import { schema } from '@xid-kit/db'
 import { errorMessages } from '@xid-kit/i18n'
 import { DEFAULT_HOSTED_AUTH_POLICY, PQ_SIGNING_ALG } from '@xid-kit/types'
 import { drizzle } from 'drizzle-orm/d1'
-import type { PqSigningKeyMaterial } from '@xid-kit/types'
+import type { HostedAuthPolicy, PqSigningKeyMaterial } from '@xid-kit/types'
 import type { Context, Hono } from 'hono'
 import * as v from 'valibot'
 import type { XidHonoEnv } from '../lib/types'
 import { createPersistedId } from '../lib/persisted-id'
 import { emailSchema, firstIssuePath, readJsonBody } from '../lib/validate'
 import { decodeKek } from '../oidc/shared'
+import { isDevOrTestEnvironment } from '../test-harness/dev-gate'
 
 const KEK_VERSION = 1
 
@@ -36,9 +37,12 @@ const DEFAULT_TOKEN_POLICY = {
 }
 
 // 字段全可选(缺省 env/Host);adminEmail 必填且无内置默认,防部署方误建归属他人的超管。
+const INSTANCE_MODES = ['single_tenant', 'multi_tenant'] as const
+type InstanceMode = (typeof INSTANCE_MODES)[number]
+
 const bootstrapBodySchema = v.object({
   primaryDomain: v.optional(v.string()),
-  mode: v.optional(v.picklist(['single_tenant', 'multi_tenant'])),
+  mode: v.optional(v.picklist(INSTANCE_MODES)),
   instanceName: v.optional(v.string()),
   defaultOrgName: v.optional(v.string()),
   defaultOrgSlug: v.optional(v.string()),
@@ -92,8 +96,21 @@ function json(c: Context<XidHonoEnv>, body: unknown, status: number): Response {
   })
 }
 
-function defaultOrgMetadata(): Record<string, unknown> {
-  return { hostedAuth: DEFAULT_HOSTED_AUTH_POLICY }
+// Outside explicit development/test (incl. missing ENVIRONMENT) the first org starts with public
+// account creation closed; existing-user login stays open so the precreated admin can sign in.
+const CLOSED_CREATION_HOSTED_AUTH_POLICY: HostedAuthPolicy = {
+  ...DEFAULT_HOSTED_AUTH_POLICY,
+  allowUserCreation: false,
+  magicLink: { ...DEFAULT_HOSTED_AUTH_POLICY.magicLink, allowUserCreation: false },
+  emailOtp: { ...DEFAULT_HOSTED_AUTH_POLICY.emailOtp, allowUserCreation: false },
+}
+
+function defaultOrgMetadata(env: Env): Record<string, unknown> {
+  return {
+    hostedAuth: isDevOrTestEnvironment(env)
+      ? DEFAULT_HOSTED_AUTH_POLICY
+      : CLOSED_CREATION_HOSTED_AUTH_POLICY,
+  }
 }
 
 export function registerBootstrapRoute(app: Hono<XidHonoEnv>): void {
@@ -106,6 +123,12 @@ async function handleBootstrap(c: Context<XidHonoEnv>): Promise<Response> {
   const bootstrapGate = requireBootstrapToken(c, { allowMissingSecret: true })
   if (bootstrapGate) {
     return bootstrapGate
+  }
+
+  // instances.mode is permanent; a set but unrecognized pin is a deploy error, refused before any read or write.
+  const pinnedMode = c.env.BOOTSTRAP_INSTANCE_MODE
+  if (pinnedMode !== undefined && !(INSTANCE_MODES as readonly string[]).includes(pinnedMode)) {
+    return temporarilyUnavailable(c)
   }
 
   const db = drizzle(c.env.DB, { schema })
@@ -125,7 +148,8 @@ async function handleBootstrap(c: Context<XidHonoEnv>): Promise<Response> {
   const body = parsedBody
 
   const primaryDomain = (body.primaryDomain ?? hostnameOf(c) ?? 'localhost').toLowerCase()
-  const mode = body.mode ?? 'single_tenant'
+  const mode: InstanceMode = body.mode ?? 'single_tenant'
+  if (pinnedMode !== undefined && mode !== pinnedMode) return validationFailedBody(c, 'mode')
 
   // 先内存生成 ids 与信封密钥,尚未落库。
   const instanceId = createPersistedId('instance')
@@ -135,7 +159,7 @@ async function handleBootstrap(c: Context<XidHonoEnv>): Promise<Response> {
   const adminEmail = body.adminEmail.trim().toLowerCase()
   const adminEmailId = `eml_${crypto.randomUUID()}`
   const signingKey = await prepareInstanceSigningKey(c)
-  if (!signingKey) return signingKeyUnavailable(c)
+  if (!signingKey) return temporarilyUnavailable(c)
   const instanceKid = signingKey.material.kid
   const now = Date.now()
 
@@ -162,6 +186,7 @@ async function handleBootstrap(c: Context<XidHonoEnv>): Promise<Response> {
       id: defaultOrgId,
       slug: defaultSlug,
       name: body.defaultOrgName ?? 'Default Organization',
+      metadata: defaultOrgMetadata(c.env),
       now,
     }),
     instanceSigningKeyStatement(c.env.DB, instanceId, signingKey),
@@ -225,7 +250,7 @@ async function handleBootstrapRepair(c: Context<XidHonoEnv>): Promise<Response> 
   const repaired: BootstrapRepairResult['repaired'] = []
   for (const row of rows.results) {
     const signingKey = await prepareInstanceSigningKey(c)
-    if (!signingKey) return signingKeyUnavailable(c)
+    if (!signingKey) return temporarilyUnavailable(c)
     await instanceSigningKeyStatement(c.env.DB, row.instance_id, signingKey).run()
     repaired.push({ instanceId: row.instance_id, kid: signingKey.material.kid })
   }
@@ -316,6 +341,7 @@ function topOrgStatement(
     id: string
     slug: string
     name: string
+    metadata: Record<string, unknown>
     now: number
   },
 ): D1PreparedStatement {
@@ -333,7 +359,7 @@ function topOrgStatement(
       input.instanceId,
       input.slug,
       input.name,
-      JSON.stringify(defaultOrgMetadata()),
+      JSON.stringify(input.metadata),
       input.now,
       input.now,
     )
@@ -365,7 +391,7 @@ async function prepareInstanceSigningKey(
   }
 }
 
-function signingKeyUnavailable(c: Context<XidHonoEnv>): Response {
+function temporarilyUnavailable(c: Context<XidHonoEnv>): Response {
   const body: ErrorBody = {
     code: 'temporarily_unavailable',
     message: c.get('i18n')._(errorMessages.temporarily_unavailable),

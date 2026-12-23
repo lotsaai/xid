@@ -15,6 +15,7 @@ import {
   runCleanupSteps,
   sha256Hex,
   sqlString,
+  refuseFixtureSuite,
 } from './production-auth.mjs'
 import {
   beginProductionEvidence,
@@ -171,6 +172,7 @@ async function establishEnterpriseSsoSession(samlResponse, session) {
 }
 
 export async function runProductionEnterpriseSsoSmoke() {
+  refuseFixtureSuite('smoke-production-enterprise-sso')
   const preSmokeContext = await beginProductionEvidence()
   const samlResponse = await readFileInputValue('XID_PRODUCTION_ENTERPRISE_SSO_SAML_RESPONSE')
 

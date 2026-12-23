@@ -365,6 +365,63 @@ export function verifyWorkerRouteConfigs(configs) {
   return errors
 }
 
+// Lotsa single-host target: the deployed configs, checked separately from the upstream
+// xid.dev ownership contract that verifyWorkerRouteConfigs enforces.
+export const LOTSA_CORE_CUSTOM_DOMAIN = 'xid.lotsa.ai'
+const ENV_OVERRIDE_KEYS = ['route', 'routes', 'workers_dev', 'preview_urls']
+
+export function verifyLotsaTargetConfigs(configs) {
+  const errors = []
+
+  for (const owner of OWNER_NAMES) {
+    const config = configs[owner]
+    if (!config || typeof config !== 'object') {
+      errors.push(`${owner}: config must be an object`)
+      continue
+    }
+    if (config.name !== EXPECTED_WORKER_NAMES[owner]) {
+      errors.push(`${owner}: name must be ${EXPECTED_WORKER_NAMES[owner]}`)
+    }
+    if (config.workers_dev !== false) errors.push(`${owner}: workers_dev must be false`)
+    if (config.preview_urls !== false) errors.push(`${owner}: preview_urls must be false`)
+    if (config.route !== undefined) errors.push(`${owner}: route is not allowed; use routes`)
+
+    for (const [envName, envConfig] of Object.entries(config.env ?? {})) {
+      for (const key of ENV_OVERRIDE_KEYS) {
+        if (envConfig && typeof envConfig === 'object' && key in envConfig) {
+          errors.push(`${owner}: env.${envName}.${key} must not override the target`)
+        }
+      }
+    }
+
+    if (owner === 'core') {
+      const routes = config.routes
+      const route = Array.isArray(routes) && routes.length === 1 ? routes[0] : null
+      const exact =
+        route !== null &&
+        typeof route === 'object' &&
+        Object.keys(route).length === 2 &&
+        route.pattern === LOTSA_CORE_CUSTOM_DOMAIN &&
+        route.custom_domain === true
+      if (!exact) {
+        errors.push(
+          `core: routes must be exactly [{ "pattern": "${LOTSA_CORE_CUSTOM_DOMAIN}", "custom_domain": true }]`,
+        )
+      }
+    } else if (config.routes !== undefined) {
+      errors.push(`${owner}: must have no public routes`)
+    }
+
+    const services = normalizeServices(config, owner, errors).map(serviceKey).sort()
+    const expectedServices = EXPECTED_WORKER_SERVICE_BINDINGS[owner].map(serviceKey).sort()
+    if (JSON.stringify(services) !== JSON.stringify(expectedServices)) {
+      errors.push(`${owner}: services must be exactly [${expectedServices.join(', ')}]`)
+    }
+  }
+
+  return errors
+}
+
 function parseConfigArguments(argv) {
   if (argv.length === 0) return { paths: DEFAULT_CONFIG_PATHS, explicit: false }
   if (argv.length % 2 !== 0) {
@@ -408,9 +465,12 @@ export function runWorkerRouteVerification(argv = []) {
       return [owner, parseJsonc(readFileSync(path, 'utf8'), path)]
     }),
   )
-  const errors = verifyWorkerRouteConfigs(configs)
+  const errors = verifyLotsaTargetConfigs(configs)
   if (errors.length > 0) throw new Error(errors.join('\n'))
-  return { status: 'PASS', detail: 'site, console, and core route configs match the contract' }
+  return {
+    status: 'PASS',
+    detail: `site, console, and core configs match the Lotsa ${LOTSA_CORE_CUSTOM_DOMAIN} target`,
+  }
 }
 
 function main() {

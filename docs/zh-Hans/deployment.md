@@ -1,4 +1,4 @@
-<!-- xid-translation source=docs/deployment.md source-commit=working-tree source-blob=58d270075d3aac6a1ec6f626c642003fbbe90e55 -->
+<!-- xid-translation source=docs/deployment.md source-commit=working-tree source-blob=5f0fd982fb221d313af3493f93ea762b0b0d2da3 -->
 
 > Translation of `docs/deployment.md` at commit `5d55b0c`. The English version is authoritative.
 > 本文是 [`docs/deployment.md`](../deployment.md) 的中文翻译,英文版为准。两版不一致时以英文版为准。
@@ -667,6 +667,7 @@ POST /admin/bootstrap
 - 必须在 D1 空库状态执行。
 - D1 已存在任意 `instances` 行时返回 `409 already_initialized`,不会重复创建。
 - 配置 `BOOTSTRAP_TOKEN` 后,请求必须带 `X-Bootstrap-Token`。
+- 配置可选 var `BOOTSTRAP_INSTANCE_MODE`(`single_tenant` 或 `multi_tenant`)后,请求 `mode`(缺省 `single_tenant`)与之不同返回 `400 validation_failed`,配置值无法识别返回 `503 temporarily_unavailable`。两者都在写入任何 row 之前拒绝。未配置时接受任一 mode。
 - 首次执行会创建 instance、default organization、instance ML-DSA-65 signing key、初始 super admin user、`instance_manager` manager assignment。
 - 这些 relational resource 在一个 D1 batch transaction 中提交。任一 statement 失败都会回滚完整 bootstrap,因此可以用同一请求重试,不会被半成品 `instances` row 卡住。
 - 初始 super admin user 的 `users.primary_email_id` 必须指向 `user_emails.is_primary=1` 的邮箱行。
@@ -704,10 +705,12 @@ pnpm --filter @xid-kit/server db:seed:local
 curl -X POST https://<your-domain>/admin/bootstrap \
   -H 'content-type: application/json' \
   -H 'X-Bootstrap-Token: <BOOTSTRAP_TOKEN>' \
-  --data '{"primaryDomain":"<your-domain>","mode":"multi_tenant","adminEmail":"<admin@your-domain>"}'
+  --data '{"primaryDomain":"<your-domain>","mode":"single_tenant","adminEmail":"<admin@your-domain>"}'
 ```
 
-单租户自托管把 `mode` 设为 `single_tenant`。
+这是单租户请求体,Lotsa 目标必须使用它(`docs/deployment/lotsa-target.md`)。省略 `mode` 同样表示
+`single_tenant`。只有在 `<slug>.<your-domain>` 子域上为各组织提供服务的实例才设 `"mode":"multi_tenant"`。
+bootstrap 只执行一次:之后的请求返回 409 `already_initialized`,因此错误的 `mode` 无法靠重发请求纠正。
 
 ## 构建与部署
 
@@ -854,6 +857,11 @@ hostname activation 后,才能称为 L4 verified。未实际验证的项目一�
 要对自己的部署运行,先把这些 pins 改成自己的三个 Workers,再用
 `XID_PRODUCTION_TENANT_ID` 指向你的 default organization,用 `XID_PRODUCTION_EMAIL`
 指向你控制的邮箱。
+
+本 fork 钉死 Lotsa single-host target(`docs/deployment/lotsa-target.md`)。在该 target 上,
+每个 `pnpm smoke:production*` suite 都会在入口、任何请求或子进程之前拒绝运行,因为它们会创建
+fixture、修改或清理生产数据;没有可绕过的 flag,harness 的 remote D1 只允许单条 `SELECT`。
+托管检查改用只发 GET 的 `pnpm smoke:lotsa:readonly`。它不是登录、恢复或 production P0 证据。
 
 `pnpm smoke:production` 覆盖 Core health、Nimbus public docs、internal docs 404、带 query
 string 的 exact Site 与 Console routes、wildcard tenant-host DNS 与 routing、Hosted Auth

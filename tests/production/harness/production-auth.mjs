@@ -1,69 +1,37 @@
 import { spawn } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
-import { isIP } from 'node:net'
 import { verifiedWranglerConfigArgs } from '../../../apps/server/scripts/production-target.mjs'
 
-export const DEFAULT_BASE_URL = 'https://xid.dev'
-export const DEFAULT_TENANT_BASE_URL = 'https://default.xid.dev'
+// Lotsa single-host target: one tenant on one exact host. No tenant subdomains, no wildcard routes.
+export const DEFAULT_BASE_URL = 'https://xid.lotsa.ai'
 
 export function productionBaseUrl(environment = process.env) {
   if (environment['XID_PRODUCTION_BASE_URL']?.trim()) {
-    throw new Error('production base URL override is forbidden; use https://xid.dev')
+    throw new Error(`production base URL override is forbidden; use ${DEFAULT_BASE_URL}`)
   }
   return DEFAULT_BASE_URL
 }
 
-export function productionSurfaceBaseUrl(variableName, environment = process.env, defaultBaseUrl) {
-  const configured = environment[variableName]?.trim()
-  if (!configured) return defaultBaseUrl ?? productionBaseUrl(environment)
-
-  let parsed
-  try {
-    parsed = new URL(configured)
-  } catch {
-    throw new Error(`${variableName} must be an absolute HTTP(S) origin`)
-  }
-  if (
-    (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') ||
-    parsed.username ||
-    parsed.password ||
-    parsed.pathname !== '/' ||
-    parsed.search ||
-    parsed.hash
-  ) {
-    throw new Error(`${variableName} must be an absolute HTTP(S) origin`)
-  }
-  return parsed.origin
-}
-
-export function productionTenantBaseUrl(environment = process.env) {
-  return productionSurfaceBaseUrl(
-    'XID_PRODUCTION_TENANT_BASE_URL',
-    environment,
-    DEFAULT_TENANT_BASE_URL,
-  )
-}
-
-export function productionWildcardProbeBaseUrl(
-  environment = process.env,
-  nonce = crypto.randomUUID(),
-) {
-  const tenantOrigin = new URL(productionTenantBaseUrl(environment))
-  const labels = tenantOrigin.hostname.split('.')
-  if (labels.length < 2 || isIP(tenantOrigin.hostname)) {
+// Site, Console and Core share the one exact host; a surface override would send live probes and
+// credentials to another origin, so any value fails closed.
+export function productionSurfaceBaseUrl(variableName, environment = process.env) {
+  if (environment[variableName]?.trim()) {
     throw new Error(
-      'XID_PRODUCTION_TENANT_BASE_URL must use a DNS hostname for the wildcard route probe',
+      `${variableName} is forbidden on the single-host target; use ${DEFAULT_BASE_URL}`,
     )
   }
+  return productionBaseUrl(environment)
+}
 
-  const normalizedNonce = String(nonce)
-    .toLowerCase()
-    .replaceAll(/[^a-z0-9]/gu, '')
-  if (!normalizedNonce) throw new Error('wildcard route probe nonce must contain a letter or digit')
-
-  labels[0] = `xid-preflight-${normalizedNonce.slice(0, 32)}`
-  tenantOrigin.hostname = labels.join('.')
-  return tenantOrigin.origin
+// The single tenant lives on the instance host itself; a separate tenant origin would imply
+// tenant subdomains, which this target does not route.
+export function productionTenantBaseUrl(environment = process.env) {
+  if (environment['XID_PRODUCTION_TENANT_BASE_URL']?.trim()) {
+    throw new Error(
+      `XID_PRODUCTION_TENANT_BASE_URL is forbidden on the single-host target; use ${DEFAULT_BASE_URL}`,
+    )
+  }
+  return productionBaseUrl(environment)
 }
 
 // 公开仓库不得内置真实收件地址;操作者必须显式注入自己控制的邮箱。
@@ -169,6 +137,24 @@ export async function run(command, args, options = {}) {
   return result.stdout
 }
 
+// Lotsa hosts real users: suites that create fixtures (users, Organizations, password sign-up),
+// mutate production data or delete it refuse before any request or subprocess. No override exists;
+// read-only hosted checks live in smoke-lotsa-readonly.mjs.
+export function refuseFixtureSuite(suite) {
+  throw new Error(
+    `${suite} refused on ${productionBaseUrl()}: it creates fixtures, mutates or deletes production data; run pnpm smoke:lotsa:readonly instead`,
+  )
+}
+
+// Every remote D1 statement from this harness is one SELECT, so no entry point (suite, cleanup,
+// sweep) can insert, update or delete production rows.
+export function assertReadOnlyD1(command) {
+  const statement = String(command).trim().replace(/;$/u, '')
+  if (!/^select\b/iu.test(statement) || statement.includes(';')) {
+    throw new Error('remote D1 refused: harness statements must be one read-only SELECT')
+  }
+}
+
 export function productionD1Args(command) {
   return [
     '--filter',
@@ -187,6 +173,7 @@ export function productionD1Args(command) {
 }
 
 export async function d1(command, name, { runCommand = run } = {}) {
+  assertReadOnlyD1(command)
   const maxAttempts = 3
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     try {

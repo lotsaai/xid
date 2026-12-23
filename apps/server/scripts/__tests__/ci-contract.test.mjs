@@ -10,6 +10,9 @@ import {
   PRODUCTION_WORKER_KEYS,
   readCloudflareSecurityRulesState,
   readConfiguredDeploymentTargets,
+  assertCoreResourcePins,
+  PRODUCTION_CORE_RESOURCES,
+  VERIFIED_WRANGLER_CONFIG_PATH,
   REQUIRED_CI_CHECKS,
   verifiedRemoteD1MigrationArgs,
 } from '../production-target.mjs'
@@ -245,6 +248,119 @@ describe('CI release contract', () => {
     expect(targets.core.databaseId).toMatch(/^[a-f0-9-]{36}$/u)
     expect(targets.console.databaseId).toBeNull()
     expect(targets.site.databaseId).toBeNull()
+  })
+
+  it('pins the Lotsa account and exact Core resources', () => {
+    const targets = readConfiguredDeploymentTargets()
+
+    for (const key of PRODUCTION_WORKER_KEYS) {
+      expect(targets[key].accountId).toBe('3bacf97f2a3fadbb565259e15e0a0612')
+    }
+    expect(targets.core.databaseId).toBe(PRODUCTION_CORE_RESOURCES.databaseId)
+    expect(PRODUCTION_CORE_RESOURCES).toMatchObject({
+      customDomain: 'xid.lotsa.ai',
+      cacheNamespaceId: '6e4d924a409c41fb8d1fe53791b87f16',
+      storageBucketName: 'xid-storage',
+      emailFromAddress: 'no-reply@lotsa.ai',
+      emailFromName: 'Lotsa',
+      bootstrapInstanceMode: 'single_tenant',
+    })
+  })
+
+  it.each([
+    ['missing database_id', /\s*"database_id": "[^"]+",/u, '', /database_id/u],
+    ['missing CACHE id', /\s*"id": "6e4d924a[^"]+",/u, '', /CACHE/u],
+    ['other bucket', '"bucket_name": "xid-storage"', '"bucket_name": "xid-public"', /STORAGE/u],
+    [
+      'extra route',
+      '{ "pattern": "xid.lotsa.ai", "custom_domain": true },',
+      '{ "pattern": "xid.lotsa.ai", "custom_domain": true }, { "pattern": "*/*", "zone_name": "lotsa.ai" },',
+      /routes/u,
+    ],
+    ['other sender', '"no-reply@lotsa.ai"', '"no-reply@xid.dev"', /EMAIL_FROM_ADDRESS/u],
+    ['workers.dev', '"workers_dev": false', '"workers_dev": true', /workers_dev/u],
+    ['Preview URLs', '"preview_urls": false', '"preview_urls": true', /preview_urls/u],
+    [
+      'commented-out database_id',
+      '"database_id": "397559d2',
+      '// "database_id": "397559d2',
+      /database_id/u,
+    ],
+    ['commented-out CACHE id', '"id": "6e4d924a', '// "id": "6e4d924a', /CACHE/u],
+    [
+      'commented-out route',
+      '{ "pattern": "xid.lotsa.ai", "custom_domain": true },',
+      '// { "pattern": "xid.lotsa.ai", "custom_domain": true },',
+      /routes/u,
+    ],
+    [
+      'commented-out sender name',
+      '"EMAIL_FROM_NAME": "Lotsa"',
+      '// "EMAIL_FROM_NAME": "Lotsa"',
+      /EMAIL_FROM_NAME/u,
+    ],
+    [
+      'commented-out ENVIRONMENT',
+      '"ENVIRONMENT": "production",\n    "EMAIL_FROM_ADDRESS"',
+      '// "ENVIRONMENT": "production",\n    "EMAIL_FROM_ADDRESS"',
+      /ENVIRONMENT/u,
+    ],
+    [
+      'commented-out workers.dev',
+      '"workers_dev": false',
+      '// "workers_dev": false',
+      /workers_dev/u,
+    ],
+    [
+      'commented-out bootstrap mode',
+      '"BOOTSTRAP_INSTANCE_MODE": "single_tenant"',
+      '// "BOOTSTRAP_INSTANCE_MODE": "single_tenant"',
+      /BOOTSTRAP_INSTANCE_MODE/u,
+    ],
+    [
+      'multi_tenant bootstrap mode',
+      '"BOOTSTRAP_INSTANCE_MODE": "single_tenant"',
+      '"BOOTSTRAP_INSTANCE_MODE": "multi_tenant"',
+      /BOOTSTRAP_INSTANCE_MODE/u,
+    ],
+    ['unparseable config', '"name": "xid",', '"name": "xid",,', /xid wrangler config/u],
+  ])('fails closed on %s', (_label, search, replacement, message) => {
+    const config = readFileSync(VERIFIED_WRANGLER_CONFIG_PATH, 'utf8')
+    const mutated = config.replace(search, replacement)
+
+    expect(mutated).not.toBe(config)
+    expect(() => assertCoreResourcePins(config)).not.toThrow()
+    expect(() => assertCoreResourcePins(mutated)).toThrow(message)
+  })
+
+  it.each([
+    [
+      'extra D1 binding',
+      (c) => c.d1_databases.push({ ...c.d1_databases[0], binding: 'DB2' }),
+      /DB binding/u,
+    ],
+    ['extra D1 field', (c) => (c.d1_databases[0].preview_database_id = 'x'), /DB binding/u],
+    ['other D1 name', (c) => (c.d1_databases[0].database_name = 'xid-db-2'), /DB binding/u],
+    ['extra KV namespace', (c) => c.kv_namespaces.push({ binding: 'OTHER', id: 'x' }), /CACHE/u],
+    ['extra R2 field', (c) => (c.r2_buckets[0].jurisdiction = 'eu'), /STORAGE/u],
+    ['extra route field', (c) => (c.routes[0].zone_name = 'lotsa.ai'), /routes/u],
+    ['string route', (c) => (c.routes = ['xid.lotsa.ai']), /routes/u],
+    ['legacy route key', (c) => (c.route = 'xid.lotsa.ai/*'), /route/u],
+    ['other sender name', (c) => (c.vars.EMAIL_FROM_NAME = 'XID'), /EMAIL_FROM_NAME/u],
+    ['staging ENVIRONMENT', (c) => (c.vars.ENVIRONMENT = 'staging'), /ENVIRONMENT/u],
+    ['development ENVIRONMENT', (c) => (c.vars.ENVIRONMENT = 'development'), /ENVIRONMENT/u],
+    ['missing ENVIRONMENT', (c) => delete c.vars.ENVIRONMENT, /ENVIRONMENT/u],
+    ['case-variant ENVIRONMENT', (c) => (c.vars.ENVIRONMENT = 'Production'), /ENVIRONMENT/u],
+    [
+      'missing bootstrap mode',
+      (c) => delete c.vars.BOOTSTRAP_INSTANCE_MODE,
+      /BOOTSTRAP_INSTANCE_MODE/u,
+    ],
+  ])('fails closed on parsed %s', (_label, mutate, message) => {
+    const config = parseJsonc(readFileSync(VERIFIED_WRANGLER_CONFIG_PATH, 'utf8'))
+    expect(() => assertCoreResourcePins(config)).not.toThrow()
+    mutate(config)
+    expect(() => assertCoreResourcePins(config)).toThrow(message)
   })
 
   it('binds the security manifest and remote migration command to verified production inputs', () => {
