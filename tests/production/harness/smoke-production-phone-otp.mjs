@@ -18,6 +18,7 @@ import {
   sweepSmokeResidue,
   verifyTokenConsumed,
   waitForLatestNotificationSent,
+  refuseFixtureSuite,
 } from './production-auth.mjs'
 import {
   beginProductionEvidence,
@@ -390,6 +391,7 @@ async function verifyPhoneOtp(organizationId, targetPhone, code) {
 }
 
 export async function runProductionPhoneOtpSmoke() {
+  refuseFixtureSuite('smoke-production-phone-otp')
   const preSmokeContext = await beginProductionEvidence()
   let organizationId = providedOrganizationId || null
   let primaryError = null

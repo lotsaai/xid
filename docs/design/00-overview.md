@@ -275,6 +275,28 @@ owner Membership, and `instance_manager` assignment MUST be created by one D1 ba
 Bootstrap provisions no classical signing key (chapter 10). A failed
 statement leaves no bootstrap resource rows and keeps the complete request retryable.
 
+The root Organization's Hosted Auth policy is persisted in that same batch. Outside an explicit
+`development` or `test` `ENVIRONMENT` (production, staging, and a missing or unrecognized value),
+bootstrap persists it with public user creation closed: the global `allowUserCreation` and each
+method's `allowUserCreation` are `false`, while existing-user login through Magic Link and Email
+OTP stays enabled. The precreated `adminEmail` user is already verified, so the initial manager
+signs in without any account creation; recovery, MFA and the bootstrap token gate are unchanged.
+The bootstrap request body cannot override this policy; unknown fields are dropped. New-user
+invitation claims count as user creation and therefore stay unavailable until a manager opens
+creation through the org auth policy API. `development` and `test` keep the open default. The
+default applies only to the policy written at first bootstrap: it does not change existing
+Organizations, Organizations created later, or the read-time fallback for an Organization whose
+stored policy is missing or malformed.
+
+The instance `mode` is fixed at first bootstrap and no API changes it later. A deployment can pin it
+with the optional Worker var `BOOTSTRAP_INSTANCE_MODE` (`single_tenant` or `multi_tenant`). When the
+var is set, bootstrap treats a missing request `mode` as `single_tenant`, as it always does, and
+rejects a request whose mode differs from the pin with 400 `validation_failed` (`mode`). A set but
+unrecognized value, including an empty string, is a deployment misconfiguration and returns 503
+`temporarily_unavailable`. Both checks run after the bootstrap token gate and before any row is
+written, so the request stays retryable. The request body cannot override the pin. When the var is
+unset, bootstrap accepts either request mode, as before. `/admin/bootstrap/repair` ignores the var.
+
 Note: under multi-tenancy the RPID MUST be the specific tenant subdomain and MUST NOT be set to the
 parent domain. Otherwise a user of tenant A would see their own passkeys on tenant B's sign-in page,
 which breaks both isolation and privacy.

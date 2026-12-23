@@ -18,7 +18,12 @@ import {
 } from '../packages/types/src/web-route-ownership.ts'
 import { PUBLIC_DOC_SLUGS } from '../packages/types/src/public-docs.ts'
 import { TENANT_ROUTE_PATTERNS } from '../apps/server/worker/tenant-routes.ts'
-import { parseJsonc, verifyWorkerRouteConfigs } from '../scripts/verify-worker-routes.mjs'
+import { readFileSync } from 'node:fs'
+import {
+  parseJsonc,
+  verifyLotsaTargetConfigs,
+  verifyWorkerRouteConfigs,
+} from '../scripts/verify-worker-routes.mjs'
 
 function expectOwner(url, owner, matchedRuleId) {
   const decision = resolveWebRouteOwnership(url)
@@ -292,5 +297,124 @@ describe('Wrangler route verifier', () => {
     expect(verifyWorkerRouteConfigs(configs)).toEqual(
       expect.arrayContaining(['core: name must be xid', 'site: preview_urls must be false']),
     )
+  })
+})
+
+function deployedWranglerConfigs() {
+  return Object.fromEntries(
+    [
+      ['site', 'apps/site/wrangler.jsonc'],
+      ['console', 'apps/console/wrangler.jsonc'],
+      ['core', 'apps/server/wrangler.jsonc'],
+    ].map(([owner, path]) => {
+      const url = new URL(`../${path}`, import.meta.url)
+      return [owner, parseJsonc(readFileSync(url, 'utf8'), path)]
+    }),
+  )
+}
+
+describe('Lotsa single-host target verifier', () => {
+  it('accepts the deployed configs', () => {
+    const configs = deployedWranglerConfigs()
+    expect(verifyLotsaTargetConfigs(configs)).toEqual([])
+    expect(configs.core.routes).toEqual([{ pattern: 'xid.lotsa.ai', custom_domain: true }])
+    expect(configs.site.routes).toBeUndefined()
+    expect(configs.console.routes).toBeUndefined()
+  })
+
+  it('rejects any Core route other than the sole xid.lotsa.ai custom domain', () => {
+    const coreRouteMutations = [
+      [],
+      [{ pattern: 'auth.lotsa.ai', custom_domain: true }],
+      [{ pattern: 'xid.lotsa.ai' }],
+      [{ pattern: 'xid.lotsa.ai', custom_domain: false }],
+      [{ pattern: 'xid.lotsa.ai', custom_domain: true, zone_name: 'lotsa.ai' }],
+      ['xid.lotsa.ai'],
+      [{ pattern: '*.xid.lotsa.ai/*', custom_domain: true }],
+      [{ pattern: 'xid.lotsa.ai/*', zone_name: 'lotsa.ai' }],
+      [
+        { pattern: 'xid.lotsa.ai', custom_domain: true },
+        { pattern: '*/*', zone_name: 'lotsa.ai' },
+      ],
+      [
+        { pattern: 'xid.lotsa.ai', custom_domain: true },
+        { pattern: 'xid.dev', custom_domain: true },
+      ],
+    ]
+    for (const routes of coreRouteMutations) {
+      const configs = deployedWranglerConfigs()
+      configs.core.routes = routes
+      expect(verifyLotsaTargetConfigs(configs)).toEqual([
+        'core: routes must be exactly [{ "pattern": "xid.lotsa.ai", "custom_domain": true }]',
+      ])
+    }
+
+    const configs = deployedWranglerConfigs()
+    delete configs.core.routes
+    configs.core.route = 'xid.lotsa.ai/*'
+    expect(verifyLotsaTargetConfigs(configs)).toEqual([
+      'core: route is not allowed; use routes',
+      'core: routes must be exactly [{ "pattern": "xid.lotsa.ai", "custom_domain": true }]',
+    ])
+  })
+
+  it('rejects public routes on Console and Site', () => {
+    const configs = deployedWranglerConfigs()
+    configs.console.routes = [{ pattern: 'xid.lotsa.ai/console/*', zone_name: 'lotsa.ai' }]
+    configs.site.routes = []
+    configs.site.route = { pattern: 'xid.lotsa.ai/docs', custom_domain: false }
+    expect(verifyLotsaTargetConfigs(configs)).toEqual([
+      'site: route is not allowed; use routes',
+      'site: must have no public routes',
+      'console: must have no public routes',
+    ])
+  })
+
+  it('requires workers.dev and Preview URLs explicitly disabled on all three Workers', () => {
+    for (const owner of ['site', 'console', 'core']) {
+      for (const mutate of [
+        (config) => delete config.workers_dev,
+        (config) => (config.workers_dev = true),
+        (config) => delete config.preview_urls,
+        (config) => (config.preview_urls = true),
+      ]) {
+        const configs = deployedWranglerConfigs()
+        mutate(configs[owner])
+        const errors = verifyLotsaTargetConfigs(configs)
+        expect(errors).toHaveLength(1)
+        expect(errors[0]).toMatch(
+          new RegExp(`^${owner}: (workers_dev|preview_urls) must be false$`),
+        )
+      }
+    }
+  })
+
+  it('rejects environment overrides of routes, workers.dev, or Preview URLs', () => {
+    const configs = deployedWranglerConfigs()
+    configs.core.env.staging.routes = [{ pattern: 'staging.lotsa.ai', custom_domain: true }]
+    configs.core.env.staging.workers_dev = true
+    configs.site.env = { staging: { preview_urls: true, route: 'xid.lotsa.ai/*' } }
+    expect(verifyLotsaTargetConfigs(configs)).toEqual([
+      'site: env.staging.route must not override the target',
+      'site: env.staging.preview_urls must not override the target',
+      'core: env.staging.routes must not override the target',
+      'core: env.staging.workers_dev must not override the target',
+    ])
+  })
+
+  it('keeps Console and Site binding-only behind the exact Core service bindings', () => {
+    const configs = deployedWranglerConfigs()
+    configs.core.services = configs.core.services.slice(1)
+    configs.site.services = [{ binding: 'CORE_WORKER', service: 'xid' }]
+    expect(verifyLotsaTargetConfigs(configs)).toEqual([
+      'site: services must be exactly []',
+      'core: services must be exactly [CONSOLE_WORKER:xid-console, SITE_WORKER:xid-site]',
+    ])
+  })
+
+  it('rejects renamed Workers', () => {
+    const configs = deployedWranglerConfigs()
+    configs.console.name = 'xid-console-lotsa'
+    expect(verifyLotsaTargetConfigs(configs)).toEqual(['console: name must be xid-console'])
   })
 })

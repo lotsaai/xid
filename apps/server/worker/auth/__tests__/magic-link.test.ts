@@ -278,6 +278,36 @@ describe('sendMagicLink', () => {
     expect(emailSend).toHaveBeenCalled()
   })
 
+  it('closed creation (Lotsa bootstrap shape): unknown email gets 200 with no user or mail; existing user still gets a link', async () => {
+    const tenant = makeTenant() as unknown as TenantVar
+    tenant.policy.hostedAuth.allowUserCreation = false
+    tenant.policy.hostedAuth.magicLink = {
+      enabled: true,
+      allowLogin: true,
+      allowUserCreation: false,
+    }
+    const unknownDb = magicLinkDb({ userEmails: { findOne: vi.fn().mockResolvedValue(null) } })
+    vi.mocked(createTenantDb).mockReturnValueOnce(unknownDb)
+    const emailSend = vi.fn()
+    const env = makeEnv({ emailSend })
+
+    const unknown = await postSend(sendContext(tenant), env)
+    expect(unknown.status).toBe(200)
+    expect(createPasswordlessEmailUser).not.toHaveBeenCalled()
+    expect(loadGuestConversionContext).not.toHaveBeenCalled()
+    expect(unknownDb.magicLinkTokens.insert).not.toHaveBeenCalled()
+    expect(signPqJwt).not.toHaveBeenCalled()
+    expect(emailSend).not.toHaveBeenCalled()
+
+    const existing = await postSend(sendContext(tenant), env)
+    expect(existing.status).toBe(200)
+    expect(createPasswordlessEmailUser).not.toHaveBeenCalled()
+    expect(emailSend).toHaveBeenCalledOnce()
+    expect(emailSend).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'magic_link', recipient: 'user@example.com' }),
+    )
+  })
+
   it('持有效 guest session 时不建号,email 挂到当前 guest user', async () => {
     vi.mocked(createTenantDb).mockReturnValue(
       magicLinkDb({ userEmails: { findOne: vi.fn().mockResolvedValue(null) } }),

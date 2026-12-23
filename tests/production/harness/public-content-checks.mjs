@@ -12,13 +12,16 @@ export const PUBLIC_DOC_SECTIONS = [
 ]
 
 export const PUBLIC_DOCS_PER_SECTION = 44
-export const PUBLIC_DOCS_TOTAL = 352
+// Site emits /pricing per locale in llms.txt, llms-full.txt and sitemap.xml, but the per-section
+// "Published pages" label (apps/site/src/lib/docs-agent-content.ts) does not count it.
+export const PUBLIC_PAGES_PER_SECTION = PUBLIC_DOCS_PER_SECTION + 1
+export const PUBLIC_DOCS_TOTAL = 360
 
 function registrySizeOk() {
   return (
     // +3: 首页、docs 枢纽、status;与 registry 文档合计为每 locale 固定条数。
     PUBLIC_DOC_SLUGS.length + 3 === PUBLIC_DOCS_PER_SECTION &&
-    PUBLIC_DOC_SECTIONS.length * PUBLIC_DOCS_PER_SECTION === PUBLIC_DOCS_TOTAL
+    PUBLIC_DOC_SECTIONS.length * PUBLIC_PAGES_PER_SECTION === PUBLIC_DOCS_TOTAL
   )
 }
 
@@ -108,6 +111,7 @@ function expectedSectionPaths(routeSegment) {
     publicDocIndexedPath(routeSegment),
     ...PUBLIC_DOC_SLUGS.map((slug) => publicDocIndexedPath(routeSegment, slug)),
     publicDocIndexedPath(routeSegment, 'status'),
+    publicDocIndexedPath(routeSegment, 'pricing'),
   ])
 }
 
@@ -120,6 +124,7 @@ function expectedSectionMarkdownUrls(routeSegment) {
     publicDocMarkdownUrl(routeSegment),
     ...PUBLIC_DOC_SLUGS.map((slug) => publicDocMarkdownUrl(routeSegment, slug)),
     publicDocMarkdownUrl(routeSegment, 'status'),
+    publicDocMarkdownUrl(routeSegment, 'pricing'),
   ])
 }
 

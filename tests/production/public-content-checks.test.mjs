@@ -50,6 +50,31 @@ describe('production public content checks', () => {
     expect(sitemapOk(injected)).toBe(false)
   })
 
+  it('rejects every surface when a locale pricing page is missing', async () => {
+    const [llms, llmsFull, sitemap, sectionLlms, sectionFull] = await Promise.all([
+      readFile(llmsPath, 'utf8'),
+      readFile(llmsFullPath, 'utf8'),
+      readFile(sitemapPath, 'utf8'),
+      readFile(new URL('../../apps/site/dist/ja/llms.txt', import.meta.url), 'utf8'),
+      readFile(new URL('../../apps/site/dist/ja/llms-full.txt', import.meta.url), 'utf8'),
+    ])
+    const dropLines = (body, needle) =>
+      body
+        .split('\n')
+        .filter((line) => !line.includes(needle))
+        .join('\n')
+
+    expect(llmsOk(dropLines(llms, 'https://xid.dev/ja/pricing/index.md'))).toBe(false)
+    expect(llmsFullOk(dropLines(llmsFull, '<!-- xid-doc-path: /ja/pricing -->'))).toBe(false)
+    expect(sitemapOk(dropLines(sitemap, '<loc>https://xid.dev/ja/pricing</loc>'))).toBe(false)
+    expect(llmsSectionOk(dropLines(sectionLlms, 'https://xid.dev/ja/pricing/index.md'), 'ja')).toBe(
+      false,
+    )
+    expect(
+      llmsSectionFullOk(dropLines(sectionFull, '<!-- xid-doc-path: /ja/pricing -->'), 'ja'),
+    ).toBe(false)
+  })
+
   it('rejects internal design targets', async () => {
     const llms = await readFile(llmsPath, 'utf8')
     const injected = `${llms}\n- [Internal](https://xid.dev/docs/design/00-overview)\n`

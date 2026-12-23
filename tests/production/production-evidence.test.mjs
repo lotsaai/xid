@@ -2,11 +2,12 @@ import { describe, expect, it } from 'vitest'
 import {
   EVIDENCE_KEYS,
   productionEvidenceReady,
+  productionGithubRepo,
   readProductionEvidenceFile,
 } from './harness/production-evidence.mjs'
 
 const context = {
-  baseUrl: 'https://xid.dev',
+  baseUrl: 'https://xid.lotsa.ai',
   head: 'head_current',
   workers: {
     core: {
@@ -31,8 +32,8 @@ const context = {
       activePercentage: 100,
     },
   },
-  accountId: '86e4d320a5d69fb54f9721fb219a4902',
-  databaseId: '149e5997-e684-41d0-b483-afa6948479c3',
+  accountId: '3bacf97f2a3fadbb565259e15e0a0612',
+  databaseId: '397559d2-1afa-4b24-b4df-e2ef88662d81',
   migrationDigest: 'a'.repeat(64),
   remoteD1Migrations: {
     state: 'APPLIED',
@@ -288,5 +289,17 @@ describe('production evidence readiness', () => {
         required,
       ),
     ).toBe(false)
+  })
+})
+
+describe('production evidence repository', () => {
+  it('pins evidence to lotsaai/xid and refuses any other repository override', () => {
+    expect(productionGithubRepo({})).toBe('lotsaai/xid')
+    expect(productionGithubRepo({ XID_GITHUB_REPO: ' lotsaai/xid ' })).toBe('lotsaai/xid')
+    for (const value of ['StringKe/xid', 'lotsaai/xid-fork', 'LotsaAI/xid']) {
+      expect(() => productionGithubRepo({ XID_GITHUB_REPO: value })).toThrow(
+        `XID_GITHUB_REPO must be lotsaai/xid; got ${value}`,
+      )
+    }
   })
 })

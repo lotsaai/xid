@@ -7,6 +7,7 @@ import {
   productionTenantBaseUrl,
   requireProductionEmail,
   sqlString,
+  refuseFixtureSuite,
 } from './production-auth.mjs'
 import { PUBLIC_DOC_ALIASES, PUBLIC_DOC_SLUGS } from '../../../packages/types/src/public-docs.ts'
 import {
@@ -18,7 +19,8 @@ import {
   sitemapOk,
 } from './public-content-checks.mjs'
 import { webRedirectLocationMatches, webRouteOwnerMatches } from './web-route-owner.mjs'
-import { runWildcardRouteProbe } from './wildcard-route-probe.mjs'
+import { runSingleHostRouteProbe } from './single-host-route-probe.mjs'
+import { defaultAuthConfigOk } from './hosted-auth-config-checks.mjs'
 
 const baseUrl = productionBaseUrl()
 const siteBaseUrl = productionSurfaceBaseUrl('XID_PRODUCTION_SITE_BASE_URL')
@@ -78,51 +80,6 @@ function publicDocsPathForSlug(slug) {
 
 function publicDocsCheckForSlug(slug) {
   return slug === 'enterprise-sso' ? enterpriseSsoDocsOk : publicDocsBodyOk
-}
-
-function defaultAuthConfigOk(json) {
-  return (
-    json?.resolution?.status === 'ready' &&
-    json?.identifierMode === 'email' &&
-    json?.requireVerifiedEmail === true &&
-    Array.isArray(json?.allowedEmailDomains) &&
-    json.allowedEmailDomains.length === 0 &&
-    Array.isArray(json?.blockedEmailDomains) &&
-    json.blockedEmailDomains.length === 0 &&
-    json?.forceSso === false &&
-    json?.allowUserCreation === true &&
-    json?.allowExistingUserLogin === true &&
-    json?.profileFields?.email === 'required' &&
-    json?.profileFields?.username === 'hidden' &&
-    json?.profileFields?.phone === 'hidden' &&
-    json?.profileFields?.name === 'hidden' &&
-    json?.profileFields?.givenName === 'hidden' &&
-    json?.profileFields?.familyName === 'hidden' &&
-    json?.methods?.magicLink?.enabled === true &&
-    json?.methods?.magicLink?.allowLogin === true &&
-    json?.methods?.magicLink?.allowUserCreation === true &&
-    json?.methods?.emailOtp?.enabled === true &&
-    json?.methods?.emailOtp?.allowLogin === true &&
-    json?.methods?.emailOtp?.allowUserCreation === true &&
-    json?.methods?.password?.enabled === false &&
-    json?.methods?.password?.allowLogin === false &&
-    json?.methods?.password?.allowUserCreation === false &&
-    json?.methods?.whatsappOtp?.enabled === false &&
-    json?.methods?.whatsappOtp?.allowLogin === false &&
-    json?.methods?.whatsappOtp?.allowUserCreation === false &&
-    json?.methods?.smsOtp?.enabled === false &&
-    json?.methods?.smsOtp?.allowLogin === false &&
-    json?.methods?.smsOtp?.allowUserCreation === false &&
-    json?.methods?.passkey?.enabled === false &&
-    json?.methods?.passkey?.allowLogin === false &&
-    json?.methods?.passkey?.allowUserCreation === false &&
-    json?.methods?.enterpriseSso?.enabled === false &&
-    json?.methods?.enterpriseSso?.allowLogin === false &&
-    json?.methods?.enterpriseSso?.allowJitUserCreation === false &&
-    json?.methods?.enterpriseSso?.domainDiscovery === false &&
-    Array.isArray(json?.socialProviders) &&
-    json.socialProviders.length === 0
-  )
 }
 
 function canonicalJson(value) {
@@ -406,6 +363,7 @@ const checks = [
   {
     name: 'well-known-llms',
     surface: 'core',
+    upstreamSite: true,
     path: '/.well-known/llms.txt?client=agent',
     expectStatus: 308,
     expectLocation: (location) =>
@@ -544,6 +502,11 @@ const checks = [
     expectJson: (json) => Array.isArray(json?.keys) && json.keys.length > 0,
   },
 ]
+
+// Site (marketing and docs) has no public route on the single-host target, so its checks stay
+// defined for upstream coverage but never run against the hosted Lotsa origin.
+const isUpstreamSiteCheck = (check) => check.surface === 'site' || check.upstreamSite === true
+const hostedChecks = checks.filter((check) => !isUpstreamSiteCheck(check))
 
 const gateChecks = [
   {
@@ -684,10 +647,11 @@ const phoneGateChecks = [
 ]
 
 export async function runProductionSmoke() {
+  refuseFixtureSuite('smoke-production')
   const results = []
   let failed = false
 
-  for (const check of checks) {
+  for (const check of hostedChecks) {
     const url = check.url ?? `${surfaceBaseUrls[check.surface]}${check.path}`
     try {
       const res = await fetch(url, { redirect: 'manual' })
@@ -731,8 +695,8 @@ export async function runProductionSmoke() {
     }
   }
 
-  const wildcardResults = await runWildcardRouteProbe()
-  for (const result of wildcardResults) {
+  const singleHostResults = await runSingleHostRouteProbe()
+  for (const result of singleHostResults) {
     if (result.status !== 'PASS') failed = true
     results.push(result)
   }

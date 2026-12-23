@@ -1,4 +1,4 @@
-<!-- xid-translation source=docs/design/00-overview.md source-commit=working-tree source-blob=86616241e05586da19546f85e1d3d8a262dade10 -->
+<!-- xid-translation source=docs/design/00-overview.md source-commit=working-tree source-blob=d1b3a68b9734fe55ab60b5068cf6a8198e555138 -->
 
 > Translation of `docs/design/00-overview.md` at commit `5d55b0c`. The English version is authoritative.
 > 本文是 [`docs/design/00-overview.md`](../../design/00-overview.md) 的中文翻译,英文版为准。两版不一致时以英文版为准。
@@ -216,6 +216,23 @@ instance、root Organization 与 quota、ML-DSA-65 signing key、初始 manager 
 Membership 以及 `instance_manager` assignment 必须由一个 D1 batch transaction 创建。
 Bootstrap 不创建任何 classical signing key(见第 10 章)。任一 statement 失败
 都不会留下 bootstrap resource row,完整请求可以安全重试。
+
+root Organization 的 Hosted Auth 策略在同一 batch 中写入。除显式 `development` 或 `test` 的
+`ENVIRONMENT` 外(production、staging,以及缺失或无法识别的值),bootstrap 写入的策略关闭公开建号:
+全局 `allowUserCreation` 与各 method 的 `allowUserCreation` 均为 `false`,已有用户经 Magic Link 与
+Email OTP 登录保持开启。预建的 `adminEmail` 用户已验证,初始 manager 无需建号即可登录;recovery、MFA
+与 bootstrap token 门控不变。bootstrap 请求体不能覆盖该策略,未知字段会被丢弃。新用户 invitation claim
+算作 user creation,因此在 manager 通过 org auth policy API 开放建号前保持不可用。`development` 与
+`test` 保留开放默认。该默认只作用于首次 bootstrap 写入的策略:不改变已有 Organization、之后创建的
+Organization,也不改变存储策略缺失或损坏时的读取回退。
+
+instance `mode` 在首次 bootstrap 时确定,之后没有 API 能修改。部署可以用可选 Worker var
+`BOOTSTRAP_INSTANCE_MODE`(`single_tenant` 或 `multi_tenant`)固定它。配置该 var 时,bootstrap
+照旧把缺省的请求 `mode` 视为 `single_tenant`,请求 mode 与固定值不同则返回 400 `validation_failed`
+(`mode`)。已配置但无法识别的值(包括空字符串)属于部署 misconfiguration,返回 503
+`temporarily_unavailable`。两项检查都在 bootstrap token 门控之后、写入任何 row 之前执行,请求保持可重试。
+请求体不能覆盖该固定值。未配置该 var 时,bootstrap 照旧接受任一请求 mode。`/admin/bootstrap/repair`
+忽略该 var。
 
 注意:多租户下 RPID 必须用具体租户子域,不能设父域,否则 A 租户用户在 B 租户登录页会看到自己的 passkey,违反隔离与隐私。
 

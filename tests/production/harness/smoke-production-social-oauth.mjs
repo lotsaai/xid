@@ -13,6 +13,7 @@ import {
   runCleanupSteps,
   sha256Hex,
   sqlString,
+  refuseFixtureSuite,
 } from './production-auth.mjs'
 import {
   beginProductionEvidence,
@@ -117,6 +118,7 @@ async function signOutSocialOauthSession(cookie) {
 }
 
 export async function runProductionSocialOauthSmoke() {
+  refuseFixtureSuite('smoke-production-social-oauth')
   const preSmokeContext = await beginProductionEvidence()
   const callbackUrl = await requireFileInputValue('XID_PRODUCTION_SOCIAL_OAUTH_CALLBACK_URL')
   const expectedProvider =

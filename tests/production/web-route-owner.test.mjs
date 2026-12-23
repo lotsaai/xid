@@ -73,11 +73,11 @@ describe('production web route owner contract', () => {
   })
 
   it('keeps every production harness wired to the split Worker contract', async () => {
-    const [httpHarness, browserHarness, readinessHarness, wildcardHarness] = await Promise.all([
+    const [httpHarness, browserHarness, readinessHarness, singleHostHarness] = await Promise.all([
       readFile(new URL('./harness/smoke-production.mjs', import.meta.url), 'utf8'),
       readFile(new URL('./harness/smoke-production-browser.mjs', import.meta.url), 'utf8'),
       readFile(new URL('./harness/goal-readiness-audit.mjs', import.meta.url), 'utf8'),
-      readFile(new URL('./harness/wildcard-route-probe.mjs', import.meta.url), 'utf8'),
+      readFile(new URL('./harness/single-host-route-probe.mjs', import.meta.url), 'utf8'),
     ])
 
     expect(httpHarness).toContain('../../../packages/types/src/public-docs.ts')
@@ -91,7 +91,7 @@ describe('production web route owner contract', () => {
     expect(httpHarness).toContain('/console/?source=production-smoke')
     expect(httpHarness).toContain('`${tenantBaseUrl}/console/?source=production-smoke`')
     expect(httpHarness).toContain('`${tenantBaseUrl}/auth/config?source=production-smoke`')
-    expect(httpHarness).toContain('runWildcardRouteProbe()')
+    expect(httpHarness).toContain('runSingleHostRouteProbe()')
     expect(httpHarness).toContain('webRouteOwnerMatches(res.headers, check.surface)')
     expect(httpHarness).not.toContain('x-xid-docs-route-status')
     expect(httpHarness).not.toContain('?locale=zh-Hans')
@@ -105,12 +105,31 @@ describe('production web route owner contract', () => {
       "checkAccountCompatibilityRoute(\n        page,\n        '/console/security',\n        '/account/security',",
     )
     expect(browserHarness).toContain("webRouteOwnerMatches(ownerResponse.headers, 'console')")
-    expect(readinessHarness).toContain("webRouteOwnerMatches(internalDocs.res.headers, 'site')")
-    expect(readinessHarness).toContain('runWildcardRouteProbe()')
+    // Site (marketing and docs) is upstream-only: the hosted browser smoke keeps auth and console only.
+    expect(browserHarness).not.toContain("webRouteOwnerMatches(ownerResponse.headers, 'site')")
+    expect(browserHarness).not.toContain('checkDocs(')
+    expect(browserHarness).not.toContain('checkWebManifestHttp')
+    expect(browserHarness).not.toContain('EVIDENCE_KEYS.publicDocsBrowser')
+    expect(browserHarness).not.toMatch(/https:\/\/xid\.dev/u)
+    expect(browserHarness).toContain('await checkSignInEmailOtpFlow(page)')
+    expect(browserHarness).toContain('await checkInstanceConsoleRoutes(page)')
+    expect(browserHarness).toContain('await checkPasswordSignInFlow(page, organizationId)')
+    expect(browserHarness).toContain('EVIDENCE_KEYS.productionBrowserP0')
+    expect(readinessHarness).not.toContain('publicDocsBrowser')
+    // Site checks stay defined for upstream coverage but never run against the hosted origin.
+    expect(httpHarness).toContain('for (const check of hostedChecks)')
+    expect(httpHarness).not.toContain('for (const check of checks)')
+    expect(httpHarness).toContain(
+      "const isUpstreamSiteCheck = (check) => check.surface === 'site' || check.upstreamSite === true",
+    )
+    expect(readinessHarness).not.toContain("webRouteOwnerMatches(internalDocs.res.headers, 'site')")
+    expect(readinessHarness).not.toMatch(/https:\/\/xid\.dev/u)
+    expect(readinessHarness).toContain('productionGithubRepo()')
+    expect(readinessHarness).toContain('runSingleHostRouteProbe()')
     expect(readinessHarness).not.toContain('x-xid-docs-route-status')
-    expect(wildcardHarness).toContain('productionWildcardProbeBaseUrl(environment, nonce)')
-    expect(wildcardHarness).toContain("webRouteOwnerMatches(res.headers, 'core')")
-    expect(wildcardHarness).toContain("webRouteOwnerMatches(res.headers, 'console')")
+    expect(singleHostHarness).toContain('productionTenantBaseUrl(environment)')
+    expect(singleHostHarness).toContain("webRouteOwnerMatches(res.headers, 'core')")
+    expect(singleHostHarness).toContain("webRouteOwnerMatches(res.headers, 'console')")
   })
 
   it('covers every Console SPA route in the production browser smoke', async () => {
