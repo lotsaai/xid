@@ -42,6 +42,7 @@
   "devDependencies": {
     "@astrojs/check": "catalog:",
     "@cloudflare/workers-types": "catalog:",
+    "@emnapi/runtime": "catalog:",
     "@lingui/babel-plugin-lingui-macro": "catalog:",
     "@lingui/vite-plugin": "catalog:",
     "@rolldown/plugin-babel": "catalog:",

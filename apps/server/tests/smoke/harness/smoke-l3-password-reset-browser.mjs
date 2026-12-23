@@ -6,6 +6,8 @@ import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { d1 } from './local-d1.mjs'
+import { pollUntil } from './poll-until.mjs'
+import { localSmokeOrigin, parseDeliveredResetLink } from './reset-link.mjs'
 import { closeChromeAndRemoveProfile } from './chrome-cleanup.mjs'
 import { trimTrailingSlashes } from '../../../../../tests/helpers/url.mjs'
 
@@ -15,13 +17,13 @@ const CHROME_PATH =
   process.env.XID_CHROME_PATH ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 
 const baseUrl = trimTrailingSlashes(process.env.XID_L3_BASE_URL ?? DEFAULT_BASE_URL)
+const expectedOrigin = localSmokeOrigin(baseUrl)
 const adminEmail = (process.env.XID_L3_ADMIN_EMAIL ?? 'admin@localhost.test').toLowerCase()
 const newPassword =
   process.env.XID_L3_RESET_PASSWORD ??
   `${DEFAULT_NEW_PASSWORD}${base64UrlEncode(crypto.getRandomValues(new Uint8Array(6)))}`
 
 const encoder = new TextEncoder()
-const P256_COORD_BYTES = 32
 
 function printResult(status, name, detail) {
   process.stdout.write(`${status} ${name}${detail ? ` ${detail}` : ''}\n`)
@@ -39,10 +41,6 @@ function base64UrlEncode(bytes) {
     .replaceAll('+', '-')
     .replaceAll('/', '_')
     .replaceAll('=', '')
-}
-
-function base64UrlEncodeString(value) {
-  return base64UrlEncode(new TextEncoder().encode(value))
 }
 
 function parseDevVars() {
@@ -64,11 +62,31 @@ async function fetchText(path, options = {}) {
   return { res, text }
 }
 
+// Diagnostics carry sizes, statuses and server error codes only: raw bodies can echo the token or password.
+function bodySummary(text) {
+  let code
+  try {
+    code = JSON.parse(text)?.code
+  } catch {
+    // Non-JSON bodies are reported by size only.
+  }
+  const safeCode = typeof code === 'string' && /^[a-z0-9_]{1,64}$/.test(code) ? ` code=${code}` : ''
+  return `bytes=${text.length}${safeCode}`
+}
+
+function eventSummary(events) {
+  return events.map((event) =>
+    [event.method, event.params?.type, event.params?.entry?.source, event.params?.entry?.level]
+      .filter(Boolean)
+      .join('/'),
+  )
+}
+
 function parseJson(text, name) {
   try {
     return JSON.parse(text)
   } catch {
-    throw new Error(`${name} returned non-json body: ${text.slice(0, 200)}`)
+    throw new Error(`${name} returned non-json body ${bodySummary(text)}`)
   }
 }
 
@@ -101,37 +119,6 @@ async function envelopeDecrypt(blob, kekRaw) {
   return new Uint8Array(plaintext)
 }
 
-async function importPrivateKey(alg, encryptedPrivateKey, kekRaw) {
-  const pkcs8 = await envelopeDecrypt(encryptedPrivateKey, kekRaw)
-  const importAlg =
-    alg === 'ES256'
-      ? { name: 'ECDSA', namedCurve: 'P-256' }
-      : {
-          name: alg === 'RS256' ? 'RSASSA-PKCS1-v1_5' : 'RSA-PSS',
-          hash: 'SHA-256',
-        }
-  const key = await crypto.subtle.importKey('pkcs8', pkcs8, importAlg, false, ['sign'])
-  pkcs8.fill(0)
-  return key
-}
-
-function signAlgParams(alg) {
-  if (alg === 'ES256') return { name: 'ECDSA', hash: 'SHA-256' }
-  if (alg === 'PS256') return { name: 'RSA-PSS', saltLength: P256_COORD_BYTES }
-  return { name: 'RSASSA-PKCS1-v1_5' }
-}
-
-async function signJwt(input, signingKey) {
-  const header = { typ: 'JWT', ...input.header }
-  const signingInput = `${base64UrlEncodeString(JSON.stringify(header))}.${base64UrlEncodeString(
-    JSON.stringify(input.payload),
-  )}`
-  const rawSig = new Uint8Array(
-    await crypto.subtle.sign(signAlgParams(header.alg), signingKey, encoder.encode(signingInput)),
-  )
-  return `${signingInput}.${base64UrlEncode(rawSig)}`
-}
-
 async function sha256Hex(input) {
   const digest = await crypto.subtle.digest('SHA-256', encoder.encode(input))
   return Array.from(new Uint8Array(digest))
@@ -151,7 +138,7 @@ async function ensureSeeded() {
     }),
   })
   if (res.status !== 201 && res.status !== 409) {
-    throw new Error(`bootstrap failed http=${res.status} body=${await res.text()}`)
+    throw new Error(`bootstrap failed http=${res.status} ${bodySummary(await res.text())}`)
   }
   printResult('PASS', 'bootstrap', `http=${res.status}`)
 }
@@ -184,8 +171,6 @@ async function loadAdminAndPolicy() {
   printResult('PASS', 'password reset policy fixture', `org=${row.tenant_id}`)
   return {
     tenantId: row.tenant_id,
-    userId: row.user_id,
-    issuer: baseUrl,
     originalMetadata,
   }
 }
@@ -199,55 +184,64 @@ async function restoreMetadata(fixture) {
   printResult('PASS', 'restore local hosted auth policy')
 }
 
-async function createResetTokenFixture(fixture) {
+// Local mail sink: EMAIL_PROVIDER=test accepts the reset email without sending it, and the delivered
+// payload stays KEK-encrypted in the local notification outbox. The token and link are never printed.
+// Rows that existed before this request are excluded. The new row stays: it is encrypted, and the
+// isolated runner discards its throwaway local D1 afterwards.
+async function requestDeliveredResetLink(fixture) {
   const vars = parseDevVars()
-  if (!vars.KEK) throw new Error('XID smoke KEK missing from the process environment')
-  const rows = await d1(
-    `SELECT kid, alg, private_key_iv, private_key_ciphertext, private_key_tag, kek_version FROM instance_signing_keys WHERE status = 'active' LIMIT 1;`,
-    'load active instance signing key',
-  )
-  const row = rows[0]
-  if (!row?.kid) throw new Error('active instance signing key not found')
-  const privateKey = await importPrivateKey(
-    row.alg,
+  const recipientHash = await sha256Hex(`${fixture.tenantId}:email:${adminEmail}`)
+  const deliveryFilter = `tenant_id = ${sqlString(fixture.tenantId)} AND channel = 'email' AND type = 'password_reset' AND recipient_hash = ${sqlString(recipientHash)}`
+  const priorIds = (
+    await d1(
+      `SELECT id FROM notification_delivery_outbox WHERE ${deliveryFilter};`,
+      'load prior reset deliveries',
+    )
+  ).map((row) => sqlString(row.id))
+  const newFilter = priorIds.length
+    ? `${deliveryFilter} AND id NOT IN (${priorIds.join(', ')})`
+    : deliveryFilter
+
+  const forgot = await fetchText('/auth/forgot-password', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email: adminEmail }),
+  })
+  if (forgot.res.status !== 200)
+    throw new Error(`forgot-password unexpected http=${forgot.res.status}`)
+  printResult('PASS', 'forgot-password accepted', `http=${forgot.res.status}`)
+
+  const rows = await pollUntil(
+    () =>
+      d1(
+        `SELECT id, status, payload_iv, payload_ciphertext, payload_tag FROM notification_delivery_outbox WHERE ${newFilter};`,
+        'load delivered reset email',
+      ),
     {
-      iv: parseBlob(row.private_key_iv, 'private_key_iv'),
-      ciphertext: parseBlob(row.private_key_ciphertext, 'private_key_ciphertext'),
-      tag: parseBlob(row.private_key_tag, 'private_key_tag'),
-      kekVersion: row.kek_version,
-      kid: row.kid,
-      alg: row.alg,
+      label: 'password reset email delivery',
+      isReady: (found) => found.length > 1 || found[0]?.status === 'delivered',
+    },
+  )
+  if (rows.length !== 1) throw new Error(`expected one new reset delivery, found ${rows.length}`)
+  const row = rows[0]
+  const plaintext = await envelopeDecrypt(
+    {
+      iv: parseBlob(row.payload_iv, 'payload_iv'),
+      ciphertext: parseBlob(row.payload_ciphertext, 'payload_ciphertext'),
+      tag: parseBlob(row.payload_tag, 'payload_tag'),
     },
     decodeKek(vars.KEK),
   )
-  const nowSec = Math.floor(Date.now() / 1000)
-  const exp = nowSec + 15 * 60
-  const token = await signJwt(
-    {
-      header: { alg: row.alg, kid: row.kid },
-      payload: {
-        iss: fixture.issuer,
-        sub: fixture.userId,
-        jti: base64UrlEncode(crypto.getRandomValues(new Uint8Array(16))),
-        iat: nowSec,
-        exp,
-        purpose: 'password_reset',
-        tenant_id: fixture.tenantId,
-      },
-    },
-    privateKey,
-  )
-  const tokenHash = await sha256Hex(token)
-  await d1(
-    `DELETE FROM password_reset_tokens WHERE user_id = ${sqlString(fixture.userId)} AND purpose = 'password_reset';`,
-    'delete old reset tokens',
-  )
-  await d1(
-    `INSERT INTO password_reset_tokens (id, tenant_id, user_id, token_hash, purpose, consumed_at, expires_at, created_at) VALUES (${sqlString(`prt_l3_${crypto.randomUUID()}`)}, ${sqlString(fixture.tenantId)}, ${sqlString(fixture.userId)}, ${sqlString(tokenHash)}, 'password_reset', NULL, ${exp * 1000}, ${Date.now()});`,
-    'insert reset token fixture',
-  )
-  printResult('PASS', 'password reset token fixture', `kid=${row.kid}`)
-  return { token, tokenHash }
+  let payload
+  try {
+    payload = JSON.parse(new TextDecoder().decode(plaintext))
+  } catch {
+    throw new Error('delivered reset payload is not JSON')
+  }
+  const link = parseDeliveredResetLink(payload?.link, expectedOrigin)
+  if (payload.token !== link.token) throw new Error('delivered reset link token mismatch')
+  printResult('PASS', 'password reset email delivered', `origin=${expectedOrigin}`)
+  return { path: link.path, token: link.token, tokenHash: await sha256Hex(link.token) }
 }
 
 async function verifyResetTokenConsumed(tokenHash) {
@@ -266,11 +260,13 @@ async function verifyTokenCannotReplay(token) {
     body: JSON.stringify({ token, password: 'AnotherLocalReset123!' }),
   })
   if (replay.res.status !== 400) {
-    throw new Error(`reset token replay unexpected http=${replay.res.status} body=${replay.text}`)
+    throw new Error(
+      `reset token replay unexpected http=${replay.res.status} ${bodySummary(replay.text)}`,
+    )
   }
   const body = parseJson(replay.text, 'reset replay')
   if (body?.code !== 'token_invalid') {
-    throw new Error(`reset token replay expected token_invalid: ${replay.text}`)
+    throw new Error(`reset token replay expected token_invalid: ${bodySummary(replay.text)}`)
   }
   const cookie = replay.res.headers.get('set-cookie') ?? ''
   if (cookie.includes('__Host-xid.rt.')) throw new Error('reset replay wrote session cookie')
@@ -370,7 +366,10 @@ class CdpPage {
       awaitPromise: true,
     })
     if (result.exceptionDetails) {
-      throw new Error(`Runtime.evaluate exception: ${JSON.stringify(result.exceptionDetails)}`)
+      const details = result.exceptionDetails
+      throw new Error(
+        `Runtime.evaluate exception class=${details.exception?.className ?? 'unknown'} line=${details.lineNumber} column=${details.columnNumber}`,
+      )
     }
     return result.result.value
   }
@@ -385,11 +384,11 @@ class CdpPage {
     throw new Error(`${name} timed out`)
   }
 
-  async navigate(path) {
+  async navigate(path, label = path) {
     this.events = []
     await this.send('Page.navigate', { url: `${baseUrl}${path}` })
-    await this.waitFor(() => document.readyState === 'complete', 15_000, `load ${path}`)
-    await this.waitFor(() => document.body.innerText.trim().length > 0, 15_000, `body ${path}`)
+    await this.waitFor(() => document.readyState === 'complete', 15_000, `load ${label}`)
+    await this.waitFor(() => document.body.innerText.trim().length > 0, 15_000, `body ${label}`)
   }
 
   async installFetchLog() {
@@ -403,12 +402,14 @@ class CdpPage {
         const init = args[1] || {};
         const url = typeof input === 'string' ? input : input?.url || '';
         const method = String(init.method || input?.method || 'GET').toUpperCase();
+        let path = '';
+        try {
+          path = new URL(url, location.href).pathname;
+        } catch {}
         const entry = {
-          url,
+          path,
           method,
           status: 'pending',
-          body: null,
-          error: null,
           startedAt: Date.now(),
           finishedAt: null,
         };
@@ -417,15 +418,9 @@ class CdpPage {
           const response = await originalFetch(...args);
           entry.status = response.status;
           entry.finishedAt = Date.now();
-          try {
-            entry.body = await response.clone().text();
-          } catch (error) {
-            entry.body = String(error);
-          }
           return response;
         } catch (error) {
           entry.status = 0;
-          entry.error = String(error);
           entry.finishedAt = Date.now();
           throw error;
         }
@@ -436,8 +431,7 @@ class CdpPage {
 
   async fetchLog() {
     return await this.evaluate(`(window.__xidFetchLog || []).filter((entry) => {
-      return String(entry.url).includes('/auth/reset-password') ||
-        String(entry.url).includes('/v1/me');
+      return entry.path.includes('/auth/reset-password') || entry.path.includes('/v1/me');
     })`)
   }
 
@@ -518,9 +512,15 @@ class CdpPage {
     }))`)
   }
 
+  async meStatus() {
+    return await this.evaluate(
+      `fetch('/v1/me', { credentials: 'include' }).then((res) => res.status, () => 0)`,
+    )
+  }
+
   async snapshot() {
     return await this.evaluate(`({
-      href: location.href,
+      href: location.origin + location.pathname,
       pathname: location.pathname,
       text: document.body.innerText,
       hasAuthenticatedConsole: document.querySelector('[data-smoke-authenticated-console]') !== null,
@@ -563,10 +563,10 @@ async function withChrome(fn) {
       'about:blank',
     ],
     // 主进程成为进程组 leader,清理时才能连 renderer / GPU / crashpad 一起杀(见 chrome-cleanup.mjs)
-    { detached: process.platform !== 'win32' },
+    // Chrome stderr is discarded, never captured: it can echo navigated URLs and so the reset token.
+    { detached: process.platform !== 'win32', stdio: 'ignore' },
   )
 
-  let stderr = ''
   let launchError = null
   let exitDetails = null
   chrome.once('error', (error) => {
@@ -574,9 +574,6 @@ async function withChrome(fn) {
   })
   chrome.once('exit', (code, signal) => {
     exitDetails = { code, signal }
-  })
-  chrome.stderr.on('data', (chunk) => {
-    stderr += chunk
   })
 
   try {
@@ -589,7 +586,6 @@ async function withChrome(fn) {
       await page.close()
     }
   } catch (error) {
-    if (stderr) process.stderr.write(stderr)
     const details = [
       launchError?.message,
       exitDetails ? `exit code=${exitDetails.code} signal=${exitDetails.signal}` : null,
@@ -618,12 +614,14 @@ function assertNoConsoleErrors(page, name) {
     return false
   })
   if (failures.length > 0) {
-    throw new Error(`${name} has console errors: ${JSON.stringify(failures).slice(0, 1000)}`)
+    throw new Error(
+      `${name} has console errors: count=${failures.length} kinds=${JSON.stringify(eventSummary(failures))}`,
+    )
   }
 }
 
-async function verifyBrowserPasswordReset(page, token) {
-  await page.navigate(`/reset-password?locale=en&token=${encodeURIComponent(token)}`)
+async function verifyBrowserPasswordReset(page, path) {
+  await page.navigate(path, '/reset-password')
   await page.evaluate(`localStorage.setItem('xid.locale', 'en')`)
   await page.installFetchLog()
   await page.waitFor(
@@ -642,26 +640,14 @@ async function verifyBrowserPasswordReset(page, token) {
     const cookies = await page
       .send('Network.getCookies', { urls: [`${baseUrl}/`] })
       .then((result) => result.cookies ?? [])
-    const debug = await page.evaluate(`(async () => {
-      const me = await fetch('/v1/me', { credentials: 'include' }).then(async (res) => ({
-        status: res.status,
-        body: await res.text(),
-      })).catch((err) => ({ status: 0, body: String(err) }));
-      return {
-        href: location.href,
-        text: document.body.innerText,
-        me,
-      };
-    })()`)
+    const pathname = await page.evaluate('location.pathname')
+    const meStatus = await page.meStatus()
     const fetchLog = await page.fetchLog()
     const cookieNames = cookies
       .map((cookie) => cookie.name)
       .filter((name) => String(name).startsWith('__Host-xid.rt.'))
     throw new Error(
-      `console redirect timed out: ${JSON.stringify({ ...debug, cookieNames, fetchLog }).slice(
-        0,
-        3000,
-      )}`,
+      `console redirect timed out: ${JSON.stringify({ pathname, meStatus, cookieNames, fetchLog })}`,
       { cause: error },
     )
   }
@@ -672,16 +658,17 @@ async function verifyBrowserPasswordReset(page, token) {
       'signed in UI',
     )
   } catch (error) {
-    const snapshot = await page.snapshot()
-    const me = await page.browserMe()
+    const pathname = await page.evaluate('location.pathname')
+    const meStatus = await page.meStatus()
     const fetchLog = await page.fetchLog()
     throw new Error(
       `signed in UI timed out: ${JSON.stringify({
-        snapshot,
-        me,
+        pathname,
+        meStatus,
         fetchLog,
-        events: page.events.slice(-20),
-      }).slice(0, 5000)}`,
+        eventCount: page.events.length,
+        events: eventSummary(page.events.slice(-20)),
+      })}`,
       { cause: error },
     )
   }
@@ -690,12 +677,16 @@ async function verifyBrowserPasswordReset(page, token) {
   const me = await page.browserMe()
   if (me.status !== 200) throw new Error(`/v1/me failed after reset http=${me.status}`)
   const meBody = parseJson(me.body, '/v1/me')
-  if (meBody.user?.email !== adminEmail) throw new Error(`/v1/me email mismatch: ${me.body}`)
+  if (meBody.user?.email !== adminEmail) {
+    throw new Error(`/v1/me email mismatch hasEmail=${typeof meBody.user?.email === 'string'}`)
+  }
   if (meBody.user?.instanceManager !== true) {
-    throw new Error(`/v1/me instanceManager false: ${me.body}`)
+    throw new Error(`/v1/me instanceManager not true type=${typeof meBody.user?.instanceManager}`)
   }
   if (!meBody.activeOrg?.id || !meBody.activeOrg?.name) {
-    throw new Error(`/v1/me activeOrg missing: ${me.body}`)
+    throw new Error(
+      `/v1/me activeOrg missing hasId=${Boolean(meBody.activeOrg?.id)} hasName=${Boolean(meBody.activeOrg?.name)}`,
+    )
   }
 
   const snapshot = await page.snapshot()
@@ -723,16 +714,19 @@ async function verifyBrowserPasswordReset(page, token) {
 
 export async function runL3PasswordResetBrowserSmoke() {
   let fixture
+  let token
   try {
     const health = await fetchText('/v1/health')
     if (health.res.status !== 200) {
-      throw new Error(`dev server not healthy http=${health.res.status} body=${health.text}`)
+      throw new Error(
+        `dev server not healthy http=${health.res.status} ${bodySummary(health.text)}`,
+      )
     }
     printResult('PASS', 'dev server health', `http=${health.res.status}`)
     await ensureSeeded()
     fixture = await loadAdminAndPolicy()
-    const token = await createResetTokenFixture(fixture)
-    await withChrome((page) => verifyBrowserPasswordReset(page, token.token))
+    token = await requestDeliveredResetLink(fixture)
+    await withChrome((page) => verifyBrowserPasswordReset(page, token.path))
     await verifyResetTokenConsumed(token.tokenHash)
     await verifyTokenCannotReplay(token.token)
     await restoreMetadata(fixture)
@@ -742,6 +736,11 @@ export async function runL3PasswordResetBrowserSmoke() {
     } catch (restoreError) {
       printResult('FAIL', 'restore local hosted auth policy', restoreError.message)
     }
-    throw error
+    // Page-derived diagnostics could echo the token; rethrow without it or its encoded form.
+    if (!token) throw error
+    const secrets = [token.token, encodeURIComponent(token.token)]
+    throw new Error(
+      secrets.reduce((message, secret) => message.replaceAll(secret, '[redacted]'), error.message),
+    )
   }
 }
